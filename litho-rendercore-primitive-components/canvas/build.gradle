@@ -25,9 +25,6 @@ android {
     buildToolsVersion rootProject.buildToolsVersion
     namespace 'com.facebook.primitive.canvas'
 
-    // We're on an old version of Robolectric which requires this, sadly.
-    useLibrary 'org.apache.http.legacy'
-
     defaultConfig {
         minSdkVersion rootProject.minSdkVersion
     }
