@@ -121,6 +121,7 @@ import com.facebook.samples.litho.kotlin.canvas.DrawStrokedShapeCanvasKComponent
 import com.facebook.samples.litho.kotlin.canvas.DrawTransparentHoleCanvasKComponent
 import com.facebook.samples.litho.kotlin.canvas.SimpleImageViewExamplePrimitiveComponent
 import com.facebook.samples.litho.kotlin.collection.ChangeableItemsCollectionKComponent
+import com.facebook.samples.litho.kotlin.collection.ChildGroupsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.CollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.DepsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.FriendsCollectionKComponent
@@ -458,6 +459,10 @@ class Demos {
                         SingleDemo(
                             name = "Modular Collection",
                             component = ModularCollectionKComponent(),
+                        ),
+                        SingleDemo(
+                            name = "Child Groups",
+                            component = ChildGroupsCollectionKComponent(),
                         ),
                         SingleDemo(name = "Friends", component = FriendsCollectionKComponent()),
                         SingleDemo(
