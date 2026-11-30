@@ -227,6 +227,13 @@ class LazyCollection(
               firstVisibleIndex,
               lastVisibleIndex,
           )
+          childGroupRanges?.dispatchDataRendered(
+              isDataChanged,
+              isMounted,
+              monoTimestampMs,
+              firstVisibleIndex,
+              lastVisibleIndex,
+          )
           onDataRendered?.invoke(
               isDataChanged,
               isMounted,

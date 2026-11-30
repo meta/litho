@@ -50,6 +50,7 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
   private val nearEndCalls = AtomicInteger()
   private val viewports = mutableListOf<List<Int>>()
   private val emptyViewports = mutableListOf<List<Int>>()
+  private val renderedRanges = mutableListOf<IntRange>()
 
   private inner class Feed(private val feedRows: Int) : KComponent() {
     override fun ComponentScope.render(): Component =
@@ -58,16 +59,17 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
             Text("top $it", style = Style.height(20.px))
           }
           childGroup(id = "empty") {
-            onNearEnd { error("an empty group never fires onNearEnd") }
-            onViewportChanged { first, last, total, firstFully, lastFully ->
+            onNearEnd = OnNearCallback { error("an empty group never fires onNearEnd") }
+            onViewportChanged = { first, last, total, firstFully, lastFully ->
               emptyViewports.add(listOf(first, last, total, firstFully, lastFully))
             }
           }
           childGroup(id = "feed") {
-            onNearEnd { nearEndCalls.incrementAndGet() }
-            onViewportChanged { first, last, total, firstFully, lastFully ->
+            onNearEnd = OnNearCallback { nearEndCalls.incrementAndGet() }
+            onViewportChanged = { first, last, total, firstFully, lastFully ->
               viewports.add(listOf(first, last, total, firstFully, lastFully))
             }
+            onDataRendered = { _, _, _, first, last -> renderedRanges.add(first..last) }
             children(items = 0 until feedRows, id = { it }) {
               Text("$it", style = Style.height(20.px))
             }
@@ -160,12 +162,12 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
       object : KComponent() {
         override fun ComponentScope.render(): Component = LazyList {
           childGroup(id = "outer") {
-            onViewportChanged { first, last, total, _, _ ->
+            onViewportChanged = { first, last, total, _, _ ->
               reports.add("outer:$first,$last,$total")
             }
             child(Text("outer row", style = Style.height(20.px)), id = "outer-row")
             childGroup(id = "inner") {
-              onViewportChanged { first, last, total, _, _ ->
+              onViewportChanged = { first, last, total, _, _ ->
                 reports.add("inner:$first,$last,$total")
               }
               children(items = 0 until 10, id = { it }) { Text("$it", style = Style.height(20.px)) }
@@ -179,8 +181,28 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
     assertThat(reports.take(2)).containsExactly("outer:0,4,11", "inner:0,3,10")
   }
 
+  @Test
+  fun onDataRendered_reportsGroupLocalVisibleRows_afterEachUpdate() {
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Feed(feedRows = 10) }
+    view.rerender(Feed(feedRows = 10))
+    assertThat(renderedRanges.last()).isEqualTo(0..(lastVisiblePosition() - 2))
+    val renders = renderedRanges.size
+
+    view.rerender(Feed(feedRows = 11))
+    view.rerender(Feed(feedRows = 11))
+
+    assertThat(renderedRanges.size).isGreaterThan(renders)
+  }
+
   private fun lastVisiblePosition(): Int =
       (controller.recyclerView?.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
+
+  // Robolectric does not draw, so a re-render is what dispatches queued rendered callbacks.
+  private fun TestLithoView.rerender(root: Component) {
+    lithoTestRule.idle()
+    setRoot(root)
+    lithoTestRule.idle()
+  }
 
   private fun TestLithoView.scroll(root: Component, scroll: () -> Unit) {
     lithoTestRule.act(this) { scroll() }

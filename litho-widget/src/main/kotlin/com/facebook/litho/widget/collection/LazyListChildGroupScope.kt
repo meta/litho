@@ -33,21 +33,22 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
 
   override val children: LazyCollectionChildren = LazyCollectionChildren()
 
-  internal var onNearEnd: OnNearCallback? = null
-    private set
+  /**
+   * Called when the group's last row comes within [OnNearCallback.offset] rows of the viewport
+   * while some of its rows are visible. It fires once until the group's row count changes, or the
+   * list scrolls back away from the group's end. An empty group never fires it, so load the first
+   * page from product code. Group events are not dispatched on circular lists.
+   */
+  var onNearEnd: OnNearCallback? = null
 
   /**
-   * Calls [callback] when the group's last row comes within [offset] rows of the viewport while
-   * some of its rows are visible. It fires once until the group's row count changes, or the list
-   * scrolls back away from the group's end. An empty group never fires it, so load the first page
-   * from product code. Group events are not dispatched on circular lists.
+   * Reports the group's visible and fully visible indices and its total row count. Indices count
+   * only the group's rows, and -1 means none are visible. After the initial report, it runs again
+   * when one of these five values changes or when one of the group's visible rows changes, like
+   * `@OnViewportChanged` after a data change, but not for changes elsewhere in the list or to the
+   * group's offscreen rows. Circular lists do not dispatch this event.
    */
-  fun onNearEnd(offset: Int = 0, callback: () -> Unit) {
-    check(onNearEnd == null) { "onNearEnd can be declared at most once per child group" }
-    onNearEnd = OnNearCallback(offset, callback)
-  }
-
-  internal var onViewportChanged:
+  var onViewportChanged:
       ((
           firstVisibleIndex: Int,
           lastVisibleIndex: Int,
@@ -56,33 +57,23 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
           lastFullyVisibleIndex: Int,
       ) -> Unit)? =
       null
-    private set
 
   /**
-   * Reports the group's visible and fully visible indices and its total row count. Indices count
-   * only the group's rows, and -1 means none are visible. After the initial report, [callback] runs
-   * again when one of these five values changes or when one of the group's visible rows changes,
-   * like `@OnViewportChanged` after a data change, but not for changes elsewhere in the list or to
-   * the group's offscreen rows. Circular lists do not dispatch this event.
+   * Called after an update to the list is drawn, like `@OnDataRendered` on a section, with the
+   * group-local indices of its visible rows, or -1 when none is visible.
    */
-  fun onViewportChanged(
-      callback:
-          (
-              firstVisibleIndex: Int,
-              lastVisibleIndex: Int,
-              totalCount: Int,
-              firstFullyVisibleIndex: Int,
-              lastFullyVisibleIndex: Int,
-          ) -> Unit,
-  ) {
-    check(onViewportChanged == null) {
-      "onViewportChanged can be declared at most once per child group"
-    }
-    onViewportChanged = callback
-  }
+  var onDataRendered:
+      ((
+          isDataChanged: Boolean,
+          isMounted: Boolean,
+          monoTimestampMs: Long,
+          firstVisibleIndex: Int,
+          lastVisibleIndex: Int,
+      ) -> Unit)? =
+      null
 
   internal val hasEvents: Boolean
-    get() = onNearEnd != null || onViewportChanged != null
+    get() = onNearEnd != null || onViewportChanged != null || onDataRendered != null
 
   internal fun rangeOf(
       start: Int,
@@ -96,6 +87,7 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
         state,
         onNearEnd,
         onViewportChanged,
+        onDataRendered,
         rows = if (onViewportChanged != null) rows.rowsBetween(start, end) else emptyList(),
     )
   }

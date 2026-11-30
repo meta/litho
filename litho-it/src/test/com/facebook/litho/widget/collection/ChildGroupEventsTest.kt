@@ -42,8 +42,8 @@ class ChildGroupEventsTest {
           end,
           state,
           onNearEnd = null,
-          onViewportChanged = { first, last, total, ff, lf ->
-            viewports.add(listOf(first, last, total, ff, lf))
+          onViewportChanged = { first, last, total, firstFully, lastFully ->
+            viewports.add(listOf(first, last, total, firstFully, lastFully))
           },
           rows = rows,
       ),

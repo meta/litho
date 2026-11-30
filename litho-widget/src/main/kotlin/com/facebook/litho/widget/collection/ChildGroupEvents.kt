@@ -37,6 +37,15 @@ internal class ChildGroupRange(
             lastFullyVisibleIndex: Int,
         ) -> Unit)? =
         null,
+    val onDataRendered:
+        ((
+            isDataChanged: Boolean,
+            isMounted: Boolean,
+            monoTimestampMs: Long,
+            firstVisibleIndex: Int,
+            lastVisibleIndex: Int,
+        ) -> Unit)? =
+        null,
     val rows: List<CollectionChild> = emptyList(),
 )
 
@@ -171,6 +180,25 @@ private fun ChildGroupRange.checkNearEnd(
   } else if (state.nearEndFiredAtCount != count) {
     state.nearEndFiredAtCount = count
     nearEnd.callback()
+  }
+}
+
+/** Calls each group's onDataRendered with the group-local part of the list's visible rows. */
+internal fun List<ChildGroupRange>.dispatchDataRendered(
+    isDataChanged: Boolean,
+    isMounted: Boolean,
+    monoTimestampMs: Long,
+    firstVisibleIndex: Int,
+    lastVisibleIndex: Int,
+) {
+  for (range in this) {
+    range.onDataRendered?.invoke(
+        isDataChanged,
+        isMounted,
+        monoTimestampMs,
+        range.localFirst(firstVisibleIndex, lastVisibleIndex),
+        range.localLast(firstVisibleIndex, lastVisibleIndex),
+    )
   }
 }
 
