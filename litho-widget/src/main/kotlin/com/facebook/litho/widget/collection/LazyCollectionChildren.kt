@@ -164,6 +164,9 @@ class LazyCollectionChildren {
     hasGeneratedIds = hasGeneratedIds || children.hasGeneratedIds
   }
 
+  internal fun rowsBetween(start: Int, end: Int): List<CollectionChild> =
+      collectionChildrenBuilder.subList(start, end).toList()
+
   /** Adds [child], whose id is already final. */
   internal fun addResolved(child: CollectionChild) {
     collectionChildrenBuilder.add(child)

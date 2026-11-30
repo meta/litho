@@ -47,11 +47,58 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
     onNearEnd = OnNearCallback(offset, callback)
   }
 
-  internal val hasEvents: Boolean
-    get() = onNearEnd != null
+  internal var onViewportChanged:
+      ((
+          firstVisibleIndex: Int,
+          lastVisibleIndex: Int,
+          totalCount: Int,
+          firstFullyVisibleIndex: Int,
+          lastFullyVisibleIndex: Int,
+      ) -> Unit)? =
+      null
+    private set
 
-  internal fun rangeOf(start: Int, end: Int, state: ChildGroupEventState): ChildGroupRange =
-      ChildGroupRange(start, end, state, onNearEnd)
+  /**
+   * Reports the group's visible and fully visible indices and its total row count. Indices count
+   * only the group's rows, and -1 means none are visible. After the initial report, [callback] runs
+   * again when one of these five values changes or when one of the group's visible rows changes,
+   * like `@OnViewportChanged` after a data change, but not for changes elsewhere in the list or to
+   * the group's offscreen rows. Circular lists do not dispatch this event.
+   */
+  fun onViewportChanged(
+      callback:
+          (
+              firstVisibleIndex: Int,
+              lastVisibleIndex: Int,
+              totalCount: Int,
+              firstFullyVisibleIndex: Int,
+              lastFullyVisibleIndex: Int,
+          ) -> Unit,
+  ) {
+    check(onViewportChanged == null) {
+      "onViewportChanged can be declared at most once per child group"
+    }
+    onViewportChanged = callback
+  }
+
+  internal val hasEvents: Boolean
+    get() = onNearEnd != null || onViewportChanged != null
+
+  internal fun rangeOf(
+      start: Int,
+      rows: LazyCollectionChildren,
+      state: ChildGroupEventState,
+  ): ChildGroupRange {
+    val end = rows.size
+    return ChildGroupRange(
+        start,
+        end,
+        state,
+        onNearEnd,
+        onViewportChanged,
+        rows = if (onViewportChanged != null) rows.rowsBetween(start, end) else emptyList(),
+    )
+  }
 }
 
 /** A group declared with [LazyListChildrenScope.childGroup], after [position] rows. */

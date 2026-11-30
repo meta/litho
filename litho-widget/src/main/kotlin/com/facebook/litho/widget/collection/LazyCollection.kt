@@ -184,7 +184,12 @@ class LazyCollection(
               firstVisibleIndex,
               lastVisibleIndex,
           )
-          childGroupRanges?.dispatchViewportChanged(firstVisibleIndex, lastVisibleIndex)
+          childGroupRanges?.dispatchViewportChanged(
+              firstVisibleIndex,
+              lastVisibleIndex,
+              firstFullyVisibleIndex,
+              lastFullyVisibleIndex,
+          )
           if (!useNewInfra) {
             onNearEnd?.let {
               if (lastVisibleIndex >= totalCount - 1 - it.offset) {
@@ -496,7 +501,7 @@ private fun ComponentScope.useAppendRows(
       useAppendRows(scope.children, key, into, groupIds)
       if (scope.hasEvents) {
         val state = useState { ChildGroupEventState() }.value
-        into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into.size, state))
+        into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into, state))
       }
     }
   }

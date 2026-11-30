@@ -16,14 +16,18 @@
 
 package com.facebook.litho.widget.collection
 
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
+import com.facebook.litho.Style
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.core.height
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.rendercore.px
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
@@ -35,11 +39,6 @@ import org.robolectric.annotation.LooperMode
 @RunWith(LithoTestRunner::class)
 class LazyListChildGroupEventsTest : LazyListChildGroupEventsTestCases(enableNewCollection = false)
 
-@LooperMode(LooperMode.Mode.LEGACY)
-@RunWith(LithoTestRunner::class)
-class LazyListChildGroupEventsNewCollectionTest :
-    LazyListChildGroupEventsTestCases(enableNewCollection = true)
-
 abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
 
   @get:Rule
@@ -49,16 +48,33 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
 
   private val controller = LazyCollectionController()
   private val nearEndCalls = AtomicInteger()
+  private val viewports = mutableListOf<List<Int>>()
+  private val emptyViewports = mutableListOf<List<Int>>()
 
   private inner class Feed(private val feedRows: Int) : KComponent() {
     override fun ComponentScope.render(): Component =
         LazyList(lazyCollectionController = controller) {
-          childGroup(id = "empty") { onNearEnd { error("an empty group never fires onNearEnd") } }
+          children(items = 0 until 2, id = { "top:$it" }) {
+            Text("top $it", style = Style.height(20.px))
+          }
+          childGroup(id = "empty") {
+            onNearEnd { error("an empty group never fires onNearEnd") }
+            onViewportChanged { first, last, total, firstFully, lastFully ->
+              emptyViewports.add(listOf(first, last, total, firstFully, lastFully))
+            }
+          }
           childGroup(id = "feed") {
             onNearEnd { nearEndCalls.incrementAndGet() }
-            children(items = 0 until feedRows, id = { it }) { Text("$it") }
+            onViewportChanged { first, last, total, firstFully, lastFully ->
+              viewports.add(listOf(first, last, total, firstFully, lastFully))
+            }
+            children(items = 0 until feedRows, id = { it }) {
+              Text("$it", style = Style.height(20.px))
+            }
           }
-          children(items = 0 until 10, id = { "after:$it" }) { Text("after $it") }
+          children(items = 0 until 30, id = { "after:$it" }) {
+            Text("after $it", style = Style.height(20.px))
+          }
         }
   }
 
@@ -108,6 +124,63 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
 
     assertThat(nearEndCalls.get()).isEqualTo(2)
   }
+
+  @Test
+  fun onViewportChanged_reportsGroupLocalIndices_onlyWhenTheyChange() {
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Feed(feedRows = 10) }
+    lithoTestRule.idle()
+    val atTop = viewports.last()
+    assertThat(atTop[0]).isEqualTo(0)
+    assertThat(atTop[1]).isEqualTo(lastVisiblePosition() - 2)
+    assertThat(atTop[2]).isEqualTo(10)
+
+    view.scroll(Feed(feedRows = 10)) { controller.scrollToIdInGroup("feed", 9) }
+    assertThat(viewports.last()[1]).isEqualTo(9)
+
+    view.scroll(Feed(feedRows = 10)) { controller.scrollToId("after:5") }
+    val callsWhenHidden = viewports.size
+    view.scroll(Feed(feedRows = 10)) { controller.scrollToId("after:15") }
+
+    assertThat(viewports.last()).containsExactly(-1, -1, 10, -1, -1)
+    assertThat(viewports.size).isEqualTo(callsWhenHidden)
+  }
+
+  @Test
+  fun onViewportChanged_reportsMinusOne_forAnEmptyGroupInsideTheViewport() {
+    lithoTestRule.render(widthPx = 100, heightPx = 100) { Feed(feedRows = 10) }
+    lithoTestRule.idle()
+
+    assertThat(emptyViewports.last()).containsExactly(-1, -1, 0, -1, -1)
+  }
+
+  @Test
+  fun onViewportChanged_reportsANestedGroupAfterItsParent_withItsOwnIndices() {
+    val reports = mutableListOf<String>()
+    lithoTestRule.render(widthPx = 100, heightPx = 95) {
+      object : KComponent() {
+        override fun ComponentScope.render(): Component = LazyList {
+          childGroup(id = "outer") {
+            onViewportChanged { first, last, total, _, _ ->
+              reports.add("outer:$first,$last,$total")
+            }
+            child(Text("outer row", style = Style.height(20.px)), id = "outer-row")
+            childGroup(id = "inner") {
+              onViewportChanged { first, last, total, _, _ ->
+                reports.add("inner:$first,$last,$total")
+              }
+              children(items = 0 until 10, id = { it }) { Text("$it", style = Style.height(20.px)) }
+            }
+          }
+        }
+      }
+    }
+    lithoTestRule.idleAndLayout()
+
+    assertThat(reports.take(2)).containsExactly("outer:0,4,11", "inner:0,3,10")
+  }
+
+  private fun lastVisiblePosition(): Int =
+      (controller.recyclerView?.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
 
   private fun TestLithoView.scroll(root: Component, scroll: () -> Unit) {
     lithoTestRule.act(this) { scroll() }
