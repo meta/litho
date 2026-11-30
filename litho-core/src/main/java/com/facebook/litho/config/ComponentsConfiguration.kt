@@ -431,7 +431,11 @@ internal constructor(
      */
     @JvmField var useOwnJobInComponentCoroutineScope: Boolean = false
 
-    /** Apps install [com.facebook.litho.ActivityScopedTreeReleaser] only when this is set. */
+    /**
+     * Apps install [com.facebook.litho.ActivityScopedTreeReleaser] only when this is set, and set
+     * it before installing it: [com.facebook.litho.ComponentTree] checks it before touching the
+     * releaser, so the releaser's class is never loaded when it is off.
+     */
     @JvmField var releaseActivityTreesOnDestroy: Boolean = false
 
     /** Section handles held by product code hold their SectionTree weakly. */

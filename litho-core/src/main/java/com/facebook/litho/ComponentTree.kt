@@ -439,7 +439,10 @@ open class ComponentTree protected constructor(builder: Builder) :
     }
 
     ComponentTreeRegistry.register(this)
-    if (ActivityScopedTreeReleaser.isInstalled) {
+    if (
+        ComponentsConfiguration.releaseActivityTreesOnDestroy &&
+            ActivityScopedTreeReleaser.isInstalled
+    ) {
       ActivityScopedTreeReleaser.onTreeCreated(this, androidContext)
     }
   }

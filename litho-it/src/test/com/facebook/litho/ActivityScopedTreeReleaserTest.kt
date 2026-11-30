@@ -20,6 +20,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.MutableContextWrapper
 import androidx.test.core.app.ApplicationProvider
+import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.widget.SimpleMountSpecTester
 import com.facebook.rendercore.ErrorReporter
@@ -40,6 +41,8 @@ class ActivityScopedTreeReleaserTest {
 
   private val application: Application = ApplicationProvider.getApplicationContext()
   private val previousErrorReporter = ErrorReporter.instance
+  private val previousReleaseActivityTreesOnDestroy =
+      ComponentsConfiguration.releaseActivityTreesOnDestroy
   private val reports = mutableListOf<Report>()
 
   @Before
@@ -47,12 +50,14 @@ class ActivityScopedTreeReleaserTest {
     ErrorReporter.provide { _, categoryKey, message, cause, _, _ ->
       reports += Report(categoryKey, message, cause)
     }
+    ComponentsConfiguration.releaseActivityTreesOnDestroy = true
     ActivityScopedTreeReleaser.install(application)
   }
 
   @After
   fun tearDown() {
     ActivityScopedTreeReleaser.reset(application)
+    ComponentsConfiguration.releaseActivityTreesOnDestroy = previousReleaseActivityTreesOnDestroy
     ErrorReporter.provide(previousErrorReporter)
   }
 
@@ -215,6 +220,18 @@ class ActivityScopedTreeReleaserTest {
   @Test
   fun `releases nothing when not installed`() {
     ActivityScopedTreeReleaser.reset(application)
+    val activity = createActivity()
+    val tree = createTree(activity.get())
+
+    activity.destroy()
+    idlePastDelay()
+
+    assertThat(tree.isReleased).isFalse()
+  }
+
+  @Test
+  fun `trees built while the config flag is off are not tracked`() {
+    ComponentsConfiguration.releaseActivityTreesOnDestroy = false
     val activity = createActivity()
     val tree = createTree(activity.get())
 
