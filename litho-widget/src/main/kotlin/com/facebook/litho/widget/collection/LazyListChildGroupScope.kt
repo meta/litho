@@ -72,8 +72,18 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
       ) -> Unit)? =
       null
 
+  /**
+   * Called once an update to the list is applied and the RecyclerView can see its rows, like
+   * `@OnDataBound` on a section.
+   */
+  var onDataBound: (() -> Unit)? = null
+
   internal val hasEvents: Boolean
-    get() = onNearEnd != null || onViewportChanged != null || onDataRendered != null
+    get() =
+        onNearEnd != null ||
+            onViewportChanged != null ||
+            onDataRendered != null ||
+            onDataBound != null
 
   internal fun rangeOf(
       start: Int,
@@ -88,6 +98,7 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
         onNearEnd,
         onViewportChanged,
         onDataRendered,
+        onDataBound,
         rows = if (onViewportChanged != null) rows.rowsBetween(start, end) else emptyList(),
     )
   }

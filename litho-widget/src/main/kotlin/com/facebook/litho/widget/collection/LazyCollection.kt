@@ -142,6 +142,15 @@ class LazyCollection(
         layout.recyclerConfiguration.recyclerBinderConfiguration.recyclerBinderConfig.isCircular
     // A circular list shows virtual positions, which don't map back to its children.
     val childGroupRanges = children.childGroupRanges.takeUnless { isCircular }
+    val combinedOnDataBound: (() -> Unit)? =
+        if (childGroupRanges?.any { it.onDataBound != null } != true) {
+          onDataBound
+        } else {
+          {
+            childGroupRanges.dispatchDataBound()
+            onDataBound?.invoke()
+          }
+        }
     val savesScrollPosition = saveScrollPosition && useNewInfra && !isCircular
     @OptIn(ExperimentalLithoApi::class)
     val scrollPosition =
@@ -295,7 +304,7 @@ class LazyCollection(
           touchInterceptor = touchInterceptor,
           itemTouchListener = itemTouchListener,
           startupLogger = startupLogger,
-          onDataBound = onDataBound,
+          onDataBound = combinedOnDataBound,
           onDataRendered = combinedOnDataRendered,
           onNearEnd = onNearEnd,
           onScrollListeners = combinedScrollListeners,
@@ -353,7 +362,7 @@ class LazyCollection(
                         ),
                     )
               }
-              .apply { onDataBound?.let { onDataBound(it) } }
+              .apply { combinedOnDataBound?.let { onDataBound(it) } }
               .onViewportChanged(combinedOnViewportChanged)
               .onPullToRefresh(onPullToRefresh)
               .onDataRendered(combinedOnDataRendered)

@@ -51,6 +51,7 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
   private val viewports = mutableListOf<List<Int>>()
   private val emptyViewports = mutableListOf<List<Int>>()
   private val renderedRanges = mutableListOf<IntRange>()
+  private val boundCalls = AtomicInteger()
 
   private inner class Feed(private val feedRows: Int) : KComponent() {
     override fun ComponentScope.render(): Component =
@@ -70,6 +71,7 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
               viewports.add(listOf(first, last, total, firstFully, lastFully))
             }
             onDataRendered = { _, _, _, first, last -> renderedRanges.add(first..last) }
+            onDataBound = { boundCalls.incrementAndGet() }
             children(items = 0 until feedRows, id = { it }) {
               Text("$it", style = Style.height(20.px))
             }
@@ -192,6 +194,18 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
     view.rerender(Feed(feedRows = 11))
 
     assertThat(renderedRanges.size).isGreaterThan(renders)
+  }
+
+  @Test
+  fun onDataBound_isCalled_afterEachUpdateIsApplied() {
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Feed(feedRows = 10) }
+    view.rerender(Feed(feedRows = 10))
+    val bound = boundCalls.get()
+    assertThat(bound).isGreaterThan(0)
+
+    view.rerender(Feed(feedRows = 11))
+
+    assertThat(boundCalls.get()).isGreaterThan(bound)
   }
 
   private fun lastVisiblePosition(): Int =

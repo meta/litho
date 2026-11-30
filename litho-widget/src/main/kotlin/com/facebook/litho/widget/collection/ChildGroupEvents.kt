@@ -46,6 +46,7 @@ internal class ChildGroupRange(
             lastVisibleIndex: Int,
         ) -> Unit)? =
         null,
+    val onDataBound: (() -> Unit)? = null,
     val rows: List<CollectionChild> = emptyList(),
 )
 
@@ -180,6 +181,12 @@ private fun ChildGroupRange.checkNearEnd(
   } else if (state.nearEndFiredAtCount != count) {
     state.nearEndFiredAtCount = count
     nearEnd.callback()
+  }
+}
+
+internal fun List<ChildGroupRange>.dispatchDataBound() {
+  for (range in this) {
+    range.onDataBound?.invoke()
   }
 }
 
