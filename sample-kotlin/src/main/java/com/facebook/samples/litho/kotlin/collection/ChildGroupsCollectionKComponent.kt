@@ -29,6 +29,7 @@ import com.facebook.litho.view.onClick
 import com.facebook.litho.widget.collection.LazyList
 import com.facebook.litho.widget.collection.LazyListChildrenScope
 
+// start_child_groups_example
 /**
  * Each post is a child group that owns its expanded state, so a tap changes only that post's rows.
  */
@@ -38,6 +39,8 @@ class ChildGroupsCollectionKComponent : KComponent() {
     posts.forEach { post -> postGroup(post) }
   }
 }
+
+// end_child_groups_example
 
 private class Post(val id: String, val title: String, val paragraphs: List<String>)
 
@@ -50,6 +53,7 @@ private val posts =
       )
     }
 
+// start_child_group_helper_example
 private fun LazyListChildrenScope.postGroup(post: Post) {
   childGroup(id = post.id) {
     val expanded = useState { false }
@@ -68,3 +72,4 @@ private fun LazyListChildrenScope.postGroup(post: Post) {
     )
   }
 }
+// end_child_group_helper_example

@@ -1,0 +1,52 @@
+---
+id: lazycollections-child-groups
+title: Child Groups
+keywords:
+    - child group
+    - childGroup
+    - group section spec
+    - lazy list state
+---
+
+A child group is a named set of rows in a `LazyList` that can own state. Its rows are placed where the group is declared, so the screen still shows one flat list, and the group adds no view. Child groups are the Kotlin replacement for a `@GroupSectionSpec`.
+
+Child groups require `ComponentsConfiguration.enableLazyListChildGroups`. It is off by default; while it is off, lists and components that do not use child groups keep their existing behaviour.
+
+## Declaring a group
+
+Call `childGroup(id) { ... }` wherever rows are declared. The body is a `LazyListChildGroupScope`: it declares rows and nested groups the same way as the top level of a list, and it can call hooks. Their state belongs to the group, so each post below keeps its own expanded state.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/ChildGroupsCollectionKComponent.kt start=start_child_groups_example end=end_child_groups_example
+```
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/ChildGroupsCollectionKComponent.kt start=start_child_group_helper_example end=end_child_group_helper_example
+```
+
+Write reusable helpers as extensions of `LazyListChildrenScope`, as `postGroup` does, so they can be called both at the top level of a list and inside another group. A helper on `LazyListScope` only works at the top level.
+
+A group body runs whenever the list renders. A state update inside a group re-renders the list; rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
+
+## Ids and scrolling
+
+A row id only needs to be unique within its group, so two groups can both have a row called `"title"`. A group id must be unique across the whole list.
+
+To scroll to a row inside a group, pass both ids to the controller: `controller.scrollToIdInGroup(post.id, "title")`. For a row in a nested group, pass the id of the group that declares the row, not an enclosing group's. Rows outside any group keep using `scrollToId(id)`.
+
+Group ids are list-wide, not scoped to their parent: a `"comments"` group inside `"event"` and another inside `"post"` share the id `"comments"`. This is a bug and is reported. The first group in list order keeps the id, so `scrollToIdInGroup("comments", 123)` scrolls to its row; a later group with the same id cannot be reached that way. When an earlier group with that id is added or removed, the later group's row ids change, and its hook state can move to or from the other group. Give each group an id that is unique across the list, such as `"event:comments"` or `"comments:${post.id}"`.
+
+## Group events
+
+Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. Group events are not dispatched on circular lists.
+
+| Event | Replaces | Behaviour |
+|---|---|---|
+| `onNearEnd = OnNearCallback(offset) { }` | `@OnViewportChanged` used to load more | Fires when the group's last row comes within `offset` rows of the viewport while some of its rows are visible, so jumping past the group does not fire it. Fires once, then again when the group's row count changes or the list scrolls back away from its end. An empty group never fires it, so load the first page from product code. |
+| `onViewportChanged = { first, last, total, firstFully, lastFully -> }` | The visible range and row count from `@OnViewportChanged` | Indices count only the group's rows, and -1 means none are visible. After the initial report, it fires again when one of the five values changes or when one of the group's visible rows changes, but not for changes elsewhere in the list or to the group's offscreen rows. |
+| `onDataRendered = { isDataChanged, isMounted, timestampMs, first, last -> }` | `@OnDataRendered` | Called whenever the list-level callback is, with that callback's visible range in the group's own indices. |
+| `onDataBound = { }` | `@OnDataBound` | Called whenever the list-level callback is. |
+
+To watch only some of a group's rows, such as its items but not a trailing loading row, wrap them in a nested group.
+
+Like `@OnViewportChanged` after a data change, `onViewportChanged` fires again when a data change replaces or updates one of the group's visible rows, even if the five values stay the same, so a handler that reads the group's visible rows by index keeps working. Unlike Sections, a data change elsewhere in the list, such as rows inserted above the group, does not call it.
+
+Use `onNearEnd` for pagination triggered by reaching the tail. If a cursor or request guard can become eligible while the group stays near the end, track whether the viewport is near the end and recheck the guarded request when eligibility changes.

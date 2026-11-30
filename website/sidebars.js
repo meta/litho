@@ -91,6 +91,7 @@ module.exports = {
         'lazycollections/lazycollections-layout',
         'lazycollections/lazycollections-interactions',
         'lazycollections/lazycollections-working-with-updates',
+        'lazycollections/lazycollections-child-groups',
       ],
       'Managing State & Side Effects': [
         'state-and-side-effects/hooks-intro',
