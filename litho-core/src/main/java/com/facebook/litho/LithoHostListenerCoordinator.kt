@@ -24,6 +24,7 @@ import com.facebook.litho.animation.StyleTransitionProperty
 import com.facebook.rendercore.MountDelegateTarget
 import com.facebook.rendercore.extensions.ExtensionState
 import com.facebook.rendercore.extensions.VisibleBoundsCallbacks
+import com.facebook.rendercore.incrementalmount.EmptyVisibleRectIntent
 import com.facebook.rendercore.incrementalmount.GapWorkerMode
 import com.facebook.rendercore.incrementalmount.IncrementalMountExtension
 import com.facebook.rendercore.incrementalmount.IncrementalMountExtension.IncrementalMountExtensionState
@@ -138,6 +139,17 @@ class LithoHostListenerCoordinator(private val mountDelegateTarget: MountDelegat
     )
 
     incrementalMountExtensionState = null
+  }
+
+  /**
+   * Says what an empty rect means to the passes that follow, until it is set back to
+   * [EmptyVisibleRectIntent.UNSPECIFIED]; see
+   * [IncrementalMountExtension.setEmptyVisibleRectIntent].
+   */
+  internal fun setEmptyVisibleRectIntent(emptyVisibleRectIntent: EmptyVisibleRectIntent) {
+    incrementalMountExtensionState?.let { extensionState ->
+      IncrementalMountExtension.setEmptyVisibleRectIntent(extensionState, emptyVisibleRectIntent)
+    }
   }
 
   internal fun enableVisibilityProcessing(lithoView: BaseMountingView) {

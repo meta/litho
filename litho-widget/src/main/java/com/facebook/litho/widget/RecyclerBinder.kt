@@ -4582,11 +4582,12 @@ class RecyclerBinder private constructor(builder: Builder) :
 
           if (requestMountForPrefetchedItems) {
             // Try to pre-mount components marked as excludeFromIncrementalMount.
-            MountHelper.requestMount(
-                checkNotNull(componentTreeHolder.componentTree),
-                emptyRect,
-                false,
-            )
+            val componentTree = checkNotNull(componentTreeHolder.componentTree)
+            if (componentTree.lithoConfiguration.componentsConfig.preciseVisibleBoundsRequests) {
+              MountHelper.requestMountForExcludedItems(componentTree)
+            } else {
+              MountHelper.requestMount(componentTree, emptyRect, false)
+            }
           }
         } else if (holder is BaseViewHolder) {
           if (!holder.isLithoViewType) {

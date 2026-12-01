@@ -105,6 +105,20 @@ internal constructor(
     /** What a LithoView using this configuration unmounts when it is detached from the window. */
     @JvmField val unmountOnDetach: UnmountOnDetach = UnmountOnDetach.Never,
     /**
+     * When true, a visible-bounds request on this tree means what its caller meant, in every gap
+     * worker mode:
+     * - A mount with an empty rect that only premounts what is excluded from incremental mount
+     *   never unmounts anything. That is `MountHelper.requestMount`, which `RecyclerBinder` runs at
+     *   every bind, and the mount that registers the tree for premount. Without it, rebinding an
+     *   attached row in `GapWorkerMode.OFF` unmounts what it shows, and the next layout mounts it
+     *   all again.
+     * - A request that arrives while a `BaseMountingView` is mounting, and is queued until the
+     *   mount ends, is applied with its own rect also when the tree did not change; without it the
+     *   rect is dropped and content entering it stays unmounted. A newer request with a viewport
+     *   replaces the requests still queued.
+     */
+    @JvmField val preciseVisibleBoundsRequests: Boolean = false,
+    /**
      * When true, a released [com.facebook.litho.ComponentTree] detaches itself from its
      * [com.facebook.litho.StateUpdaterDelegator], so it can be garbage collected while the
      * delegator's owner (such as a ComponentTreeHolder) is alive.
@@ -797,6 +811,11 @@ internal constructor(
 
     fun unmountOnDetach(unmountOnDetach: UnmountOnDetach): Builder = apply {
       config = config.copy(unmountOnDetach = unmountOnDetach)
+    }
+
+    /** See [ComponentsConfiguration.preciseVisibleBoundsRequests]. */
+    fun preciseVisibleBoundsRequests(enabled: Boolean): Builder = apply {
+      config = config.copy(preciseVisibleBoundsRequests = enabled)
     }
 
     fun detachStateUpdaterOnTreeRelease(enabled: Boolean): Builder = apply {

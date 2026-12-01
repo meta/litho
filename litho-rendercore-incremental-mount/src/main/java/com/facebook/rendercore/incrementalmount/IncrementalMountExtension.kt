@@ -18,6 +18,7 @@ package com.facebook.rendercore.incrementalmount
 
 import android.graphics.Rect
 import android.util.Log
+import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
 import androidx.collection.MutableLongObjectMap
 import androidx.collection.MutableLongSet
@@ -124,6 +125,11 @@ class IncrementalMountExtension(
     if (localVisibleRect != null) {
       noteShownFromTop(extensionState, localVisibleRect, isMeasured = false)
     }
+    // Such a mount keeps what is mounted with no visible rect, so the next empty pass, e.g. a
+    // detach, must not be skipped as one that has nothing to unmount.
+    state.keptItemsWithoutVisibleRect =
+        state.emptyVisibleRectIntent == EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY &&
+            state.previousLocalVisibleRect.isEmpty
 
     state.currentReason = VisibilityChangeReason.UNKNOWN
 
@@ -1039,7 +1045,11 @@ class IncrementalMountExtension(
       }
 
       val visibleRect = requireNotNull(localVisibleRect)
-      if (visibleRect.isEmpty && state.previousLocalVisibleRect.isEmpty) {
+      if (
+          visibleRect.isEmpty &&
+              state.previousLocalVisibleRect.isEmpty &&
+              !state.keptItemsWithoutVisibleRect
+      ) {
         if (IncrementalMountExtensionConfigs.isDebugLoggingEnabled) {
           Log.d(DEBUG_TAG, "Skipping: Visible area is 0")
         }
@@ -1075,6 +1085,9 @@ class IncrementalMountExtension(
       }
 
       setVisibleRect(state, visibleRect)
+      if (!visibleRect.isEmpty) {
+        state.keptItemsWithoutVisibleRect = false
+      }
     } finally {
       resetCurrentVisibleBoundsOperation(state)
       if (isTracing) {
@@ -1272,6 +1285,15 @@ class IncrementalMountExtension(
 
     /** Tracks the most recent visibility change reason from onVisibleBoundsChanged. */
     internal var currentReason: VisibilityChangeReason = VisibilityChangeReason.UNKNOWN
+
+    /** What an empty rect means to the pass in progress; see [setEmptyVisibleRectIntent]. */
+    internal var emptyVisibleRectIntent: EmptyVisibleRectIntent = EmptyVisibleRectIntent.UNSPECIFIED
+
+    /**
+     * Whether a mount with [EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY] kept items while the
+     * visible rect is empty, until a pass with a visible rect.
+     */
+    internal var keptItemsWithoutVisibleRect: Boolean = false
   }
 
   companion object {
@@ -1293,6 +1315,21 @@ class IncrementalMountExtension(
         IncrementalMountExtension(GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT)
     private val OffscreenDrainInstance =
         IncrementalMountExtension(GapWorkerMode.COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN)
+
+    /**
+     * Says what an empty visible rect means to the passes of this tree, until it is set back to
+     * [EmptyVisibleRectIntent.UNSPECIFIED]. The caller sets it around one pass, a mount from its
+     * [beforeMount] or a visible-bounds pass, and sets it back when that pass ends, also when the
+     * pass returns early or throws.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @JvmStatic
+    fun setEmptyVisibleRectIntent(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        emptyVisibleRectIntent: EmptyVisibleRectIntent,
+    ) {
+      extensionState.state.emptyVisibleRectIntent = emptyVisibleRectIntent
+    }
 
     @JvmStatic
     fun getInstance(mode: GapWorkerMode): IncrementalMountExtension =
@@ -1736,15 +1773,20 @@ class IncrementalMountExtension(
     }
 
     // Registering for premount mounts with an empty rect, which means "mount nothing new", not
-    // "nothing is visible": a rebind of an attached row must not unmount what is on screen.
+    // "nothing is visible": a rebind of an attached row must not unmount what is on screen. So does
+    // a mount whose caller says so, in every mode.
     private fun isUnmeasuredEmptyPass(
         extensionState: ExtensionState<IncrementalMountExtensionState>,
         localVisibleRect: Rect?,
     ): Boolean {
       val state = extensionState.state
+      val isEmpty = localVisibleRect == null || localVisibleRect.isEmpty
+      if (isEmpty && state.emptyVisibleRectIntent == EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY) {
+        return true
+      }
       return state.premountLifecycle != null &&
           state.isRegisteredWithGapWorker &&
-          (localVisibleRect == null || localVisibleRect.isEmpty) &&
+          isEmpty &&
           !isMeasuredViewportReason(state.currentReason)
     }
 
