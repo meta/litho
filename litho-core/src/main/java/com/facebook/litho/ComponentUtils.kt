@@ -83,22 +83,6 @@ object ComponentUtils {
     }
   }
 
-  @JvmStatic
-  fun arePropsEquivalent(props1: Array<*>, props2: Array<*>): Boolean {
-    if (props1.size != props2.size) return false
-
-    for (i in props1.indices) {
-      val prop1 = props1[i]
-      val prop2 = props2[i]
-      if (prop1 is Component && prop2 is Component) {
-        if (!isEquivalent(prop1, prop2)) return false
-      } else if (!areObjectsEquivalent(prop1, prop2)) {
-        return false
-      }
-    }
-    return true
-  }
-
   /**
    * Given two object instances of the same type, this method accesses all their internal fields, to
    * check if they are equivalent. There's special equality code to handle special class types e.g.

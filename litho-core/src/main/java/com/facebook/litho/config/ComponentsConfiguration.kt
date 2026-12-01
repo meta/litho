@@ -200,7 +200,6 @@ internal constructor(
      * again. Only enable it where no parent re-measures at the size it was first given.
      */
     @JvmField val exactSameSpecsCheckIgnoresUnspecifiedSize: Boolean = false,
-    @JvmField val componentEqualityMode: ComponentEqualityMode = ComponentEqualityMode.DEFAULT,
 
     /**
      * When enabled the framework will add an additional binder to Host RenderUnits to clean up view
