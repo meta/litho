@@ -16,7 +16,6 @@
 
 package com.facebook.litho.testing.viewtree
 
-import android.os.Build
 import android.text.TextUtils
 import android.view.View
 import android.widget.ImageView
@@ -73,9 +72,7 @@ object ViewExtractors {
           drawables.add(d.toString())
         }
         input.background?.let { drawables.add(it.toString()) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          input.foreground?.let { drawables.add(it.toString()) }
-        }
+        input.foreground?.let { drawables.add(it.toString()) }
         String.format(
             "Found drawables: \"%s\", view is %s",
             TextUtils.join("\", \"", drawables),

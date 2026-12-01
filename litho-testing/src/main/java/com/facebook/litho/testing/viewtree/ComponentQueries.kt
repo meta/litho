@@ -17,7 +17,6 @@
 package com.facebook.litho.testing.viewtree
 
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.view.View
 import com.facebook.litho.ComponentHost
 import com.facebook.litho.MatrixDrawable
@@ -125,9 +124,7 @@ internal object ComponentQueries {
   private fun satisfiesPredicate(host: ComponentHost, predicate: Predicate<Drawable>): Boolean {
     val drawables = ArrayList(host.drawables)
     host.background?.let { drawables.add(it) }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      host.foreground?.let { drawables.add(it) }
-    }
+    host.foreground?.let { drawables.add(it) }
     if (drawables.any { predicate.apply(it) }) {
       return true
     }
