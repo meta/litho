@@ -17,7 +17,6 @@
 package com.facebook.litho.utils
 
 import android.graphics.Paint
-import android.graphics.drawable.Drawable
 import android.icu.text.BreakIterator
 import android.os.Build
 import android.text.Layout
@@ -27,17 +26,11 @@ import androidx.annotation.ColorInt
 import androidx.annotation.DoNotInline
 import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
-import com.facebook.litho.ViewAttributes
 
 object VersionedAndroidApis {
 
   @RequiresApi(Build.VERSION_CODES.M)
   object M {
-    @DoNotInline
-    fun setForeground(attrs: ViewAttributes, foreground: Drawable?) {
-      attrs.foreground = foreground
-    }
-
     @DoNotInline
     @JvmStatic
     fun getEllipsisOffsetFromPaintAdvance(

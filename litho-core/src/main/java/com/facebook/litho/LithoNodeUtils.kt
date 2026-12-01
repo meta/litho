@@ -17,7 +17,6 @@
 package com.facebook.litho
 
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.util.SparseArray
 import androidx.core.util.isNotEmpty
 import androidx.core.view.ViewCompat
@@ -28,7 +27,6 @@ import com.facebook.litho.annotations.ImportantForAccessibility
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.drawable.BorderColorDrawable
 import com.facebook.litho.host.HostViewAttributesCleanupBinder
-import com.facebook.litho.utils.VersionedAndroidApis
 import com.facebook.rendercore.BinderKey
 import com.facebook.rendercore.MountState
 import com.facebook.rendercore.RenderUnit
@@ -532,9 +530,7 @@ object LithoNodeUtils {
     nodeInfo?.copyInto(attrs)
 
     attrs.background = lithoNode.background
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      VersionedAndroidApis.M.setForeground(attrs, lithoNode.foreground)
-    }
+    attrs.foreground = lithoNode.foreground
     attrs.layoutDirection = lithoNode.layoutDirection
     attrs.layerType = lithoNode.layerType
     attrs.layoutPaint = lithoNode.layerPaint
