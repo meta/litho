@@ -28,7 +28,6 @@ import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
 import com.facebook.litho.Style
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.core.padding
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.layout.flexbox.Column
@@ -54,7 +53,6 @@ class HostPlaygroundActivity : NavigatableDemoActivity() {
 }
 
 /** A Fragment whose root component is hosted with a [com.facebook.litho.surface.LithoHost]. */
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("BadSuperClassFragment.FbFragment")
 class HostPlaygroundFragment : Fragment() {
   private val host by lithoHost()
@@ -83,7 +81,6 @@ class HostPlaygroundFragment : Fragment() {
  * A dialog whose tree is built from content set in `onCreate`, before the dialog exists, and shown
  * from `onCreateDialog`.
  */
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("BadSuperClassDialogFragment.FbDialogFragment")
 class HostPlaygroundDialogFragment : DialogFragment() {
   private val host by lithoHost()

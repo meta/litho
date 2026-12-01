@@ -35,7 +35,6 @@ import com.facebook.litho.LithoView
 import com.facebook.litho.LithoVisibilityEventsController
 import com.facebook.litho.ThreadUtils
 import com.facebook.litho.TreePropContainer
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.debug.DebugInfoReporter
 import com.facebook.rendercore.LogLevel
@@ -64,7 +63,6 @@ import java.util.WeakHashMap
  * properties and keep their order stable. Declaring one once the owner is created, as in
  * `onCreateView`, is reported: each run creates another host and tree.
  */
-@ExperimentalLithoApi
 class LithoHost
 internal constructor(
     private val key: String,
@@ -372,7 +370,6 @@ internal constructor(
  * The [LithoView] uses the Fragment's Context, so a DialogFragment's tree uses the Activity's theme
  * rather than the dialog's.
  */
-@ExperimentalLithoApi
 fun Fragment.lithoHost(
     componentsConfiguration: ComponentsConfiguration? = null,
     visibilityController: LithoVisibilityEventsController? = null,
@@ -397,7 +394,6 @@ fun Fragment.lithoHost(
  *
  * Visibility works as for [Fragment.lithoHost].
  */
-@ExperimentalLithoApi
 fun ComponentActivity.lithoHost(
     componentsConfiguration: ComponentsConfiguration? = null,
     visibilityController: LithoVisibilityEventsController? = null,

@@ -42,7 +42,6 @@ import com.facebook.litho.LithoVisibilityEventsControllerDelegate
 import com.facebook.litho.State
 import com.facebook.litho.TreeProp
 import com.facebook.litho.TreePropContainer
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.testing.BackgroundLayoutLooperRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
@@ -63,7 +62,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowLooper
 
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("KComponentSyncUpdateDetector")
 @RunWith(LithoTestRunner::class)
 class LithoHostTest {
