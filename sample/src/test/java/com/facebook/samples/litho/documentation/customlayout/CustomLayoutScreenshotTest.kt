@@ -261,6 +261,22 @@ class CustomLayoutScreenshotTest {
       CommentReactionLayoutExample(CommentLength.MEDIUM),
   )
 
+  @Test
+  fun `profile header, wide`() = assertMatchesGolden(
+      "custom-layout-profile-header-wide.png",
+      296,
+      LayoutDirection.LTR,
+      ProfileHeaderLayoutExample(),
+  )
+
+  @Test
+  fun `profile header, narrow`() = assertMatchesGolden(
+      "custom-layout-profile-header-narrow.png",
+      180,
+      LayoutDirection.LTR,
+      ProfileHeaderLayoutExample(),
+  )
+
   /**
    * Renders [sample] exactly [widthDp] wide in [direction], on white with an 8 dp margin, and
    * compares it with the golden [fileName], or records it there in record mode.

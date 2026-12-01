@@ -34,6 +34,7 @@ import com.facebook.samples.litho.documentation.customlayout.CustomLayoutDemo
 import com.facebook.samples.litho.documentation.customlayout.EqualSplitLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FacepileLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FlowRowLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.ProfileHeaderLayoutExample
 import com.facebook.samples.litho.integration.actionhandler.ActionHandlerComponent
 import com.facebook.samples.litho.integration.dataflow.DataFlowComponent
 import com.facebook.samples.litho.integration.listpagination.PaginatedGridComponent
@@ -669,6 +670,17 @@ class Demos {
                                         },
                                     samplesTitle = "Comment",
                                     selectedSample = 1,
+                                ),
+                        ),
+                        SingleDemo(
+                            name = "Profile Header",
+                            component =
+                                CustomLayoutDemo(
+                                    caption =
+                                        "Narrow or widen the width: the cover keeps its shape, so " +
+                                            "its height changes, and the avatar stays centred on " +
+                                            "the cover's bottom edge, half over the cover.",
+                                    sample = ProfileHeaderLayoutExample(),
                                 ),
                         ),
                     ),
