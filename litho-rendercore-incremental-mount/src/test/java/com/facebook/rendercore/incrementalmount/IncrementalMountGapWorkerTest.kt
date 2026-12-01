@@ -363,6 +363,54 @@ class IncrementalMountGapWorkerTest {
     assertThat(addedFixture.resultsReturned).containsExactly(PremountResult.EXHAUSTED)
   }
 
+  // A tree that tracks its lifecycle and is added again during its own ask, e.g. because the ask
+  // queued work for it after it last looked, stays for the next frame although the ask exhausted.
+  @Test
+  fun `a delegate added again during its own exhausted ask stays when its tree tracks its lifecycle`() {
+    assertThat(asksAfterAddedDuringOwnAsk(tracksTreeLifecycle = true))
+        .containsExactly(PremountResult.EXHAUSTED, PremountResult.EXHAUSTED)
+  }
+
+  // The same without the switch: the exhausted delegate is dropped despite the new add.
+  @Test
+  fun `a delegate added again during its own exhausted ask is dropped without the switch`() {
+    assertThat(asksAfterAddedDuringOwnAsk(tracksTreeLifecycle = false))
+        .containsExactly(PremountResult.EXHAUSTED)
+  }
+
+  /**
+   * Registers a delegate whose first ask exhausts after adding itself to the worker again, runs two
+   * frames and returns the results its asks returned.
+   */
+  private fun asksAfterAddedDuringOwnAsk(tracksTreeLifecycle: Boolean): List<PremountResult> {
+    lateinit var worker: IncrementalMountGapWorker
+    lateinit var fixture: CostAwareFixture
+    var addedAgain = false
+    fixture =
+        createCostAwareFixture(
+            PremountResult.EXHAUSTED,
+            PremountResult.EXHAUSTED,
+            afterDispatch = {
+              if (!addedAgain) {
+                addedAgain = true
+                worker.add(fixture.extensionState.mountDelegate, null, costAware = true)
+              }
+            },
+        )
+    IncrementalMountExtension.setTreeSettings(
+        fixture.extensionState,
+        maxPendingOffscreenReleases = null,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+    )
+    worker = createWorker({ 0L }, fixture.dispatcher)
+    worker.add(fixture.extensionState.mountDelegate, null, costAware = true)
+
+    worker.run()
+    worker.run()
+
+    return fixture.resultsReturned
+  }
+
   @Test
   fun `a tree takes the cost-aware route only when its mode asks for it`() {
     RenderCoreConfig.useGapWorkerExtensionState = false

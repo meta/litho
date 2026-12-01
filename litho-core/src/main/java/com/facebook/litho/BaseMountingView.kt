@@ -338,6 +338,9 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       isAttached = true
       attachLifecycleOwner()
       onAttached()
+      // Here rather than in onAttached, which subclasses replace. Also covers a RecyclerView
+      // attached again, whose rows get no adapter callback, and the end of a temporary detach.
+      lithoHostListenerCoordinator?.onRootAttachedToWindow()
     }
   }
 
@@ -1318,6 +1321,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
         coordinator.enableIncrementalMount(
             config?.gapWorkerMode ?: GapWorkerMode.OFF,
             config?.maxPendingOffscreenReleases,
+            config?.gapWorkerTracksTreeLifecycle == true,
         )
       } else {
         coordinator.disableIncrementalMount()

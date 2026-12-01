@@ -150,8 +150,11 @@ internal class CostAwarePremountScan {
   fun hasCompletedFullPass(outputCount: Int): Boolean =
       topIndex !in 0 until outputCount && bottomIndex !in 0 until outputCount
 
-  /** Drops all scheduling progress, as when the input is replaced. */
-  fun reset() {
+  /**
+   * Drops all scheduling progress, as when the input is replaced. With [keepPendingSample], the
+   * mount in flight and its cost sample are kept.
+   */
+  fun reset(keepPendingSample: Boolean = false) {
     frameSequence = Long.MIN_VALUE
     topIndex = 0
     bottomIndex = -1
@@ -161,9 +164,11 @@ internal class CostAwarePremountScan {
     walkedBottoms = 0
     inspectedIds.clear()
     isInitialized = false
-    mountInProgressId = IncrementalMountOutput.NO_HOST_ID
-    pendingContentType = null
-    pendingMountStartNs = 0L
+    if (!keepPendingSample) {
+      mountInProgressId = IncrementalMountOutput.NO_HOST_ID
+      pendingContentType = null
+      pendingMountStartNs = 0L
+    }
   }
 
   private companion object {

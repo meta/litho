@@ -127,13 +127,25 @@ class LithoHostListenerCoordinator(private val mountDelegateTarget: MountDelegat
   internal fun enableIncrementalMount(
       mode: GapWorkerMode,
       maxPendingOffscreenReleases: Int? = null,
+      gapWorkerTracksTreeLifecycle: Boolean = false,
   ) {
     val extensionState =
         incrementalMountExtensionState
             ?: mountDelegateTarget
                 .registerMountExtension(IncrementalMountExtension.getInstance(mode))
                 .also { registered -> incrementalMountExtensionState = registered }
-    IncrementalMountExtension.setTreeSettings(extensionState, maxPendingOffscreenReleases)
+    IncrementalMountExtension.setTreeSettings(
+        extensionState,
+        maxPendingOffscreenReleases,
+        gapWorkerTracksTreeLifecycle,
+    )
+  }
+
+  /** See [IncrementalMountExtension.onRootAttachedToWindow]. */
+  internal fun onRootAttachedToWindow() {
+    incrementalMountExtensionState?.let { extensionState ->
+      IncrementalMountExtension.onRootAttachedToWindow(extensionState)
+    }
   }
 
   internal fun disableIncrementalMount() {

@@ -53,6 +53,12 @@ internal constructor(
      * Null uses the process-wide `IncrementalMountExtensionConfigs.maxPendingOffscreenReleases`.
      */
     @JvmField val maxPendingOffscreenReleases: Int? = null,
+    /**
+     * When true, the gap worker keeps up with this tree's lifecycle: layouts, its own asks, the
+     * tree leaving and coming back on screen, detaches and the hosts its releases leave empty. Only
+     * matters with a [gapWorkerMode] other than OFF; the commits that use it describe each part.
+     */
+    @JvmField val gapWorkerTracksTreeLifecycle: Boolean = false,
     /** The handler [ComponentTree] will be used to run the pre-allocation process */
     @JvmField val preAllocationHandler: PreAllocationHandler? = null,
     /** Whether the [com.facebook.rendercore.MountState] can be mounted using incremental mount. */
@@ -775,6 +781,11 @@ internal constructor(
     /** See [ComponentsConfiguration.maxPendingOffscreenReleases]. */
     fun maxPendingOffscreenReleases(maxPending: Int?): Builder = apply {
       config = config.copy(maxPendingOffscreenReleases = maxPending)
+    }
+
+    /** See [ComponentsConfiguration.gapWorkerTracksTreeLifecycle]. */
+    fun gapWorkerTracksTreeLifecycle(enabled: Boolean): Builder = apply {
+      config = config.copy(gapWorkerTracksTreeLifecycle = enabled)
     }
 
     fun componentHostPoolingPolicy(poolingPolicy: PoolingPolicy): Builder = apply {

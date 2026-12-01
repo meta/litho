@@ -73,10 +73,11 @@ class IncrementalMountExtension(
         lifecycle.startSession()
       }
       state.isRegisteredWithGapWorker = true
+      state.attachedSinceRegistration = false
+      noteAttachedSinceRegistration(extensionState)
       stopOffscreenDrain(extensionState)
       state.scrolledPastTop = false
-      val worker: IncrementalMountGapWorker = getGapWorker(extensionState)
-      worker.add(extensionState.mountDelegate, frameTimeMs, gapWorkerMode.requestsCostAwareRoute)
+      wakeGapWorker(extensionState, frameTimeMs)
     }
   }
 
@@ -87,6 +88,7 @@ class IncrementalMountExtension(
       val state = extensionState.state
       state.premountLifecycle?.stopSession()
       state.isRegisteredWithGapWorker = false
+      state.attachedSinceRegistration = false
       clearOffscreenDrain(state)
       val worker: IncrementalMountGapWorker = getGapWorker(extensionState)
       worker.remove(extensionState.mountDelegate)
@@ -117,6 +119,9 @@ class IncrementalMountExtension(
         premountSession,
     )
     state.input = input
+    if (input !== previousInput) {
+      state.inputChangedSinceLastMount = true
+    }
     resetCostAwareSchedulerState(state)
     state.previousLocalVisibleRect.setEmpty()
     state.needsSeenSweep = true
@@ -125,6 +130,7 @@ class IncrementalMountExtension(
     if (localVisibleRect != null) {
       noteShownFromTop(extensionState, localVisibleRect, isMeasured = false)
     }
+    noteAttachedSinceRegistration(extensionState)
     // Such a mount keeps what is mounted with no visible rect, so the next empty pass, e.g. a
     // detach, must not be skipped as one that has nothing to unmount.
     state.keptItemsWithoutVisibleRect =
@@ -151,6 +157,19 @@ class IncrementalMountExtension(
 
     setupPreviousMountableOutputData(state, state.previousLocalVisibleRect)
     resetCostAwareSchedulerState(state)
+
+    val inputChanged = state.inputChangedSinceLastMount
+    state.inputChangedSinceLastMount = false
+    if (
+        inputChanged &&
+            state.tracksTreeLifecycle &&
+            useGapWorker &&
+            state.isRegisteredWithGapWorker &&
+            state.input != null
+    ) {
+      // The worker drops a tree once it has nothing left to premount; this layout can add some.
+      wakeGapWorker(extensionState)
+    }
 
     if (isTracing) {
       extensionState.tracer.endSection()
@@ -199,6 +218,9 @@ class IncrementalMountExtension(
     if (lifecycle != null && lifecycle.currentSession() == null) {
       return false
     }
+    if (isAway(extensionState)) {
+      return false
+    }
 
     val count = state.input?.getIncrementalMountOutputCount() ?: 0
     return state.previousBottomsIndex > 0 || state.previousTopsIndex < count
@@ -231,6 +253,10 @@ class IncrementalMountExtension(
     clearPendingPremountSample(extensionState)
     if (state.premountLifecycle != null && state.premountLifecycle.currentSession() == null) {
       return PremountResult.STALE
+    }
+    // Checked on every ask, so a tree that leaves in the middle of a frame stops at once.
+    if (isAway(extensionState)) {
+      return PremountResult.EXHAUSTED
     }
     val input = state.input
     if (input == null) {
@@ -452,6 +478,11 @@ class IncrementalMountExtension(
     }
   }
 
+  /** Whether the gap worker keeps up with this tree's lifecycle; see [setTreeSettings]. */
+  internal fun tracksTreeLifecycle(
+      extensionState: ExtensionState<IncrementalMountExtensionState>,
+  ): Boolean = extensionState.state.tracksTreeLifecycle
+
   internal fun hasQueuedOffscreenReleases(
       extensionState: ExtensionState<IncrementalMountExtensionState>,
   ): Boolean = extensionState.state.premountLifecycle?.pendingReleases?.isNotEmpty() == true
@@ -491,6 +522,51 @@ class IncrementalMountExtension(
   private fun isRootInUse(extensionState: ExtensionState<IncrementalMountExtensionState>): Boolean {
     val root = extensionState.rootHost
     return root.isAttachedToWindow || root.parent != null
+  }
+
+  /**
+   * Whether this tree's root was attached to a window since the tree registered for premount, and
+   * is no longer attached, e.g. its row moved into a RecyclerView view cache, or its whole
+   * RecyclerView was detached, which keeps the row's parent. Whether the row was ever on screen
+   * does not matter. The gap worker premounts nothing into it then. A tree bound ahead of the
+   * screen and never attached, such as a RecyclerView prefetch, is not away.
+   */
+  private fun isAway(extensionState: ExtensionState<IncrementalMountExtensionState>): Boolean {
+    val state = extensionState.state
+    return state.tracksTreeLifecycle &&
+        state.attachedSinceRegistration &&
+        !extensionState.rootHost.isAttachedToWindow
+  }
+
+  /** Records that this registered tree's root is attached to a window; see [isAway]. */
+  private fun noteAttachedSinceRegistration(
+      extensionState: ExtensionState<IncrementalMountExtensionState>,
+  ) {
+    val state = extensionState.state
+    if (
+        !state.attachedSinceRegistration &&
+            state.tracksTreeLifecycle &&
+            state.isRegisteredWithGapWorker &&
+            extensionState.rootHost.isAttachedToWindow
+    ) {
+      state.attachedSinceRegistration = true
+    }
+  }
+
+  /** See [onRootAttachedToWindow]. */
+  private fun handleRootAttachedToWindow(
+      extensionState: ExtensionState<IncrementalMountExtensionState>,
+  ) {
+    val state = extensionState.state
+    if (!state.tracksTreeLifecycle || !useGapWorker || !state.isRegisteredWithGapWorker) {
+      return
+    }
+    noteAttachedSinceRegistration(extensionState)
+    // In use again: stop emptying it, and let the worker premount what it skipped while away.
+    if (state.offscreenDrain != OffscreenDrain.NONE) {
+      stopOffscreenDrain(extensionState)
+    }
+    wakeGapWorker(extensionState)
   }
 
   /**
@@ -1002,7 +1078,9 @@ class IncrementalMountExtension(
   }
 
   private fun resetCostAwareSchedulerState(state: IncrementalMountExtensionState) {
-    state.costAwareScan.reset()
+    // A pass that a premounted item's own mount runs on this tree must not drop the cost sample of
+    // that mount, which the gap worker reads once the mount returns.
+    state.costAwareScan.reset(keepPendingSample = state.tracksTreeLifecycle)
     state.starvation.reset()
   }
 
@@ -1045,6 +1123,7 @@ class IncrementalMountExtension(
       }
 
       val visibleRect = requireNotNull(localVisibleRect)
+      noteAttachedSinceRegistration(extensionState)
       if (
           visibleRect.isEmpty &&
               state.previousLocalVisibleRect.isEmpty &&
@@ -1300,6 +1379,15 @@ class IncrementalMountExtension(
      * [IncrementalMountExtensionConfigs.maxPendingOffscreenReleases]; see [setTreeSettings].
      */
     internal var maxPendingOffscreenReleases: Int? = null
+
+    /** Whether the gap worker keeps up with this tree's lifecycle; see [setTreeSettings]. */
+    internal var tracksTreeLifecycle: Boolean = false
+
+    /** Whether [beforeMount] got a new input that [afterMount] has not handled yet. */
+    internal var inputChangedSinceLastMount: Boolean = false
+
+    /** Whether this tree's root was attached to a window since it registered; see [isAway]. */
+    internal var attachedSinceRegistration: Boolean = false
   }
 
   companion object {
@@ -1341,14 +1429,35 @@ class IncrementalMountExtension(
      * Gives this tree its own settings. [maxPendingOffscreenReleases] caps the off-screen items it
      * queues for the gap worker to release, null for the process-wide
      * [IncrementalMountExtensionConfigs.maxPendingOffscreenReleases], `0` to release them at once.
+     * [tracksTreeLifecycle] makes the gap worker keep up with the tree's lifecycle: layouts, its
+     * own asks, leaving and coming back on screen, detaches, and the hosts its releases leave
+     * empty.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @JvmStatic
     fun setTreeSettings(
         extensionState: ExtensionState<IncrementalMountExtensionState>,
         maxPendingOffscreenReleases: Int?,
+        tracksTreeLifecycle: Boolean = false,
     ) {
-      extensionState.state.maxPendingOffscreenReleases = maxPendingOffscreenReleases
+      val state = extensionState.state
+      state.maxPendingOffscreenReleases = maxPendingOffscreenReleases
+      state.tracksTreeLifecycle = tracksTreeLifecycle
+    }
+
+    /**
+     * The root of this tree was attached to a window, e.g. a prefetched row was laid out, its row
+     * came back from a RecyclerView view cache, its RecyclerView was attached again, or a temporary
+     * detach ended. For a registered tree that tracks its lifecycle, this stops a drain in progress
+     * and wakes the gap worker, which premounted nothing into the tree while it was away. What
+     * scrolling released stays released.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @JvmStatic
+    fun onRootAttachedToWindow(extensionState: ExtensionState<IncrementalMountExtensionState>) {
+      (extensionState.extension as IncrementalMountExtension).handleRootAttachedToWindow(
+          extensionState,
+      )
     }
 
     @JvmStatic
@@ -1714,7 +1823,7 @@ class IncrementalMountExtension(
       }
       pending.add(output.id)
       // The worker drops a tree once it has nothing to premount, so it has to be woken again.
-      getGapWorker(extensionState).add(extensionState.mountDelegate, null, costAware = true)
+      wakeGapWorker(extensionState)
       traceInstant(extensionState, TRACE_PENDING_RELEASE_QUEUED, output.id)
       return false
     }
@@ -1997,6 +2106,23 @@ class IncrementalMountExtension(
           binarySearchTopBoundary(localVisibleRect.bottom, byTopBounds, mountableOutputCount)
       state.previousBottomsIndex =
           binarySearchBottomBoundary(localVisibleRect.top, byBottomBounds, mountableOutputCount)
+    }
+
+    /**
+     * Adds this tree to the gap worker, or keeps it there, on the route its mode asks for. The
+     * worker drops a tree once it has nothing left to do, so whatever gives it new work wakes it.
+     */
+    private fun wakeGapWorker(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        frameTimeMs: Long? = null,
+    ) {
+      val extension = extensionState.extension as IncrementalMountExtension
+      getGapWorker(extensionState)
+          .add(
+              extensionState.mountDelegate,
+              frameTimeMs,
+              extension.gapWorkerMode.requestsCostAwareRoute,
+          )
     }
 
     /** This tree's cap on queued off-screen releases; see [setTreeSettings]. */

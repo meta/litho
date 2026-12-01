@@ -148,6 +148,14 @@ private constructor(
 
   private var isRunning: Boolean = false
 
+  /**
+   * The delegate whose ask is running, and whether it was added again during that ask, e.g. because
+   * the ask queued a release, requested a drain or committed a layout on its own tree; see
+   * [premount].
+   */
+  private var delegateBeingAsked: MountDelegate? = null
+  private var addedDuringOwnAsk: Boolean = false
+
   // Main-thread confined. A DisplayManager.DisplayListener would make this a cross-thread write.
   private var display: Display? = null
 
@@ -228,7 +236,18 @@ private constructor(
         if (delegate !in delegates) {
           continue
         }
-        if (!premountNext(delegate, deadlineNs, frameSequence)) {
+        delegateBeingAsked = delegate
+        addedDuringOwnAsk = false
+        val hasWorkLeft =
+            try {
+              premountNext(delegate, deadlineNs, frameSequence)
+            } finally {
+              delegateBeingAsked = null
+            }
+        // What the ask concluded can be stale: work added for this tree during the ask, after the
+        // ask last looked, would otherwise be dropped with the tree.
+        val keep = hasWorkLeft || (addedDuringOwnAsk && tracksTreeLifecycle(delegate))
+        if (!keep) {
           delegates.remove(delegate)
           costAwareDelegates.remove(delegate)
           drainCandidates.remove(delegate)
@@ -270,6 +289,15 @@ private constructor(
       drainCandidates.remove(delegate)
     }
     return draining
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun tracksTreeLifecycle(delegate: MountDelegate): Boolean {
+    val extensionState = delegate.getGapWorkerExtensionState() ?: return false
+    val extension = extensionState.extension as? IncrementalMountExtension ?: return false
+    return extension.tracksTreeLifecycle(
+        extensionState as ExtensionState<IncrementalMountExtension.IncrementalMountExtensionState>,
+    )
   }
 
   /** returns `true` iff there are still items left to mount */
@@ -439,6 +467,9 @@ private constructor(
    * the cost-aware path; see [GapWorkerMode.requestsCostAwareRoute].
    */
   fun add(root: MountDelegate, frameTimeMs: Long?, costAware: Boolean = false) {
+    if (root === delegateBeingAsked) {
+      addedDuringOwnAsk = true
+    }
     delegates.add(root)
     if (costAware) {
       costAwareDelegates.add(root)

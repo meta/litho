@@ -2889,6 +2889,78 @@ class IncrementalMountExtensionTest {
     }
   }
 
+  // A visible-bounds pass that a premounted item's own mount runs on the same tree keeps the cost
+  // sample of that mount, so the gap worker still records what the item cost.
+  @Test
+  fun `cost-aware premount records its cost sample when its mount re-enters a pass`() {
+    assertThat(costSamplesWhenPremountReentersAPass(tracksTreeLifecycle = true))
+        .containsExactly(REENTERING_CONTENT_TYPE)
+  }
+
+  // Old behaviour, switch off: the nested pass clears the sample, so nothing is recorded.
+  @Test
+  fun `cost-aware premount loses its cost sample when its mount re-enters a pass without the fix`() {
+    assertThat(costSamplesWhenPremountReentersAPass(tracksTreeLifecycle = false)).isEmpty()
+  }
+
+  /**
+   * Shows the top item of a cost-aware tree, then runs one gap worker frame, whose premount of the
+   * item below runs a visible-bounds pass on the same tree from the item's mount. Returns the
+   * content types the worker recorded a cost for.
+   */
+  private fun costSamplesWhenPremountReentersAPass(tracksTreeLifecycle: Boolean): List<Any> {
+    val top = output(id = 1, index = 1, top = 0, bottom = 20)
+    val below =
+        output(id = 2, index = 2, top = 200, bottom = 220, contentType = REENTERING_CONTENT_TYPE)
+    lateinit var fixture: CostAwarePremountFixture
+    fixture =
+        createCostAwareFixture(
+            listOf(top, below),
+            mode = GapWorkerMode.COST_AWARE_PREMOUNT,
+            onCreateById = mapOf(below.id to { scroll(fixture, Rect(0, 0, 10, 30)) }),
+        )
+    IncrementalMountExtension.setTreeSettings(
+        fixture.extensionState,
+        maxPendingOffscreenReleases = null,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+    )
+    scroll(fixture, Rect(0, 0, 10, 30))
+    val recorded = mutableListOf<Any>()
+    val recordingEstimator =
+        object : PremountCostEstimator {
+          override fun estimateNs(contentType: Any): Long? = null
+
+          override fun record(contentType: Any, actualNs: Long) {
+            recorded.add(contentType)
+          }
+        }
+    IncrementalMountGapWorker.resetWorkerForTesting()
+    try {
+      // A clock that is not 0: a sample that starts at 0 counts as no sample.
+      val worker =
+          IncrementalMountGapWorker.get(
+              null,
+              fixture.extensionState.tracer,
+              { 1_000L },
+              recordingEstimator,
+          ) { extension, extensionState, deadlineNs, frameSequence, nanoTime, estimator ->
+            extension.premountNextForGapWorker(
+                extensionState,
+                deadlineNs,
+                frameSequence,
+                nanoTime,
+                estimator,
+            )
+          }
+      worker.add(fixture.extensionState.mountDelegate, null, costAware = true)
+      worker.run()
+    } finally {
+      IncrementalMountGapWorker.resetWorkerForTesting()
+    }
+    assertThat(fixture.extensionState.ownsReference(below.id)).describedAs("premounted").isTrue()
+    return recorded
+  }
+
   private fun withAdvancePremountCursorOnlyIfUnchanged(enabled: Boolean, test: () -> Unit) {
     val saved = IncrementalMountExtensionConfigs.advancePremountCursorOnlyIfUnchanged
     IncrementalMountExtensionConfigs.advancePremountCursorOnlyIfUnchanged = enabled
@@ -3031,6 +3103,8 @@ class IncrementalMountExtensionTest {
   companion object {
     /** These tests do not care what the content type is, only that there is one. */
     private val DEFAULT_CONTENT_TYPE = Any()
+
+    private val REENTERING_CONTENT_TYPE = Any()
 
     private const val ONE_SECOND_NS = 1_000_000_000L
     private const val TWO_SECONDS_NS = 2_000_000_000L
