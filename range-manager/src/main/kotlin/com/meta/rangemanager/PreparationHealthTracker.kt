@@ -16,7 +16,7 @@
 
 package com.meta.rangemanager
 
-import android.util.Log
+import com.facebook.debug.log.BLog
 
 /**
  * Default implementation of [PreparationHealthObserver] that accumulates aggregate metrics for
@@ -85,7 +85,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun onItemRegistered(key: Any) {
-    Log.d(TAG, "[$surfaceName] REGISTERED key=$key")
+    BLog.d(TAG, "[$surfaceName] REGISTERED key=$key")
     registeredCount++
     val keyStr = key.toString()
     if (keyStr.isNotEmpty()) {
@@ -95,7 +95,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun onItemPrepared(key: Any, source: PreparationSource) {
-    Log.d(TAG, "[$surfaceName] PREPARED key=$key source=$source")
+    BLog.d(TAG, "[$surfaceName] PREPARED key=$key source=$source")
     preparedCount++
     val keyStr = key.toString()
     preparedKeys.add(keyStr)
@@ -112,7 +112,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun onItemBound(key: Any, wasPrepared: Boolean) {
-    Log.d(TAG, "[$surfaceName] BOUND key=$key wasPrepared=$wasPrepared")
+    BLog.d(TAG, "[$surfaceName] BOUND key=$key wasPrepared=$wasPrepared")
     boundCount++
     if (!hasFirstBind) {
       hasFirstBind = true
@@ -131,7 +131,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun onItemUnprepared(key: Any, reason: UnprepareReason) {
-    Log.d(TAG, "[$surfaceName] UNPREPARED key=$key reason=$reason")
+    BLog.d(TAG, "[$surfaceName] UNPREPARED key=$key reason=$reason")
     unpreparedCount++
     val keyStr = key.toString()
     preparedKeys.remove(keyStr)
@@ -141,7 +141,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun reportEvent(key: Any, event: PreparationHealthEvent) {
-    Log.d(TAG, "[$surfaceName] ${event.failureType} key=$key details=${event.details}")
+    BLog.d(TAG, "[$surfaceName] ${event.failureType} key=$key details=${event.details}")
     mutablePreparationFailures.add(
         PreparationFailure(
             type = event.failureType,
@@ -153,7 +153,7 @@ class PreparationHealthTracker(
 
   @Synchronized
   override fun onFirstScroll() {
-    Log.d(TAG, "[$surfaceName] FIRST_SCROLL preparedCount=$preparedCount")
+    BLog.d(TAG, "[$surfaceName] FIRST_SCROLL preparedCount=$preparedCount")
     if (!hasScrolled) {
       hasScrolled = true
       initialLoadPrepCount = preparedCount
