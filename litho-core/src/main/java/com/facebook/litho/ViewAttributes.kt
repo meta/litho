@@ -1210,10 +1210,6 @@ class ViewAttributes {
 
     private fun setViewForeground(view: View, foreground: Drawable?) {
       if (foreground != null) {
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          ("MountState has a ViewAttributes with foreground however the current Android version doesn't support foreground on Views")
-        }
-        //noinspection AndroidLintNewApi
         view.foreground = foreground
       }
     }
@@ -1226,10 +1222,6 @@ class ViewAttributes {
     }
 
     fun unsetForeground(view: View) {
-      check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        ("MountState has a ViewAttributes with foreground however the current Android version doesn't support foreground on Views")
-      }
-      //noinspection AndroidLintNewApi
       view.foreground = null
     }
 

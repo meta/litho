@@ -19,26 +19,13 @@
 package com.facebook.litho
 
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.view.View
 import com.facebook.litho.drawable.ComparableColorDrawable
 
 fun setViewForeground(view: View, foreground: Drawable?) {
-  foreground?.let { foregroundDrawable ->
-    check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      ("MountState has a ViewNodeInfo with foreground however " +
-          "the current Android version doesn't support foreground on Views")
-    }
-    //noinspection AndroidLintNewApi
-    view.foreground = foregroundDrawable
-  }
+  foreground?.let { foregroundDrawable -> view.foreground = foregroundDrawable }
 }
 
 fun setViewForeground(view: View, foregroundColor: Int) {
-  check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-    ("MountState has a ViewNodeInfo with foreground however " +
-        "the current Android version doesn't support foreground on Views")
-  }
-  //noinspection AndroidLintNewApi
   view.foreground = ComparableColorDrawable.create(foregroundColor)
 }
