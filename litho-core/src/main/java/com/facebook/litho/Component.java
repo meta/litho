@@ -2317,10 +2317,8 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
 
     /**
      * Ports {@link android.view.View#setStateListAnimator(android.animation.StateListAnimator)}
-     * into components world. However, since the aforementioned view's method is available only on
-     * API 21 and above, calling this method on lower APIs will have no effect. On the legit
-     * versions, on the other hand, calling this method will lead to the component being wrapped
-     * into a view
+     * into components world. Calling this method will lead to the component being wrapped into a
+     * view.
      */
     public T stateListAnimator(@Nullable StateListAnimator stateListAnimator) {
       mComponent.getOrCreateCommonProps().stateListAnimator(stateListAnimator);
@@ -2329,10 +2327,8 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
 
     /**
      * Ports {@link android.view.View#setStateListAnimator(android.animation.StateListAnimator)}
-     * into components world. However, since the aforementioned view's method is available only on
-     * API 21 and above, calling this method on lower APIs will have no effect. On the legit
-     * versions, on the other hand, calling this method will lead to the component being wrapped
-     * into a view
+     * into components world. Calling this method will lead to the component being wrapped into a
+     * view.
      */
     public T stateListAnimatorRes(@DrawableRes int resId) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -91,18 +91,12 @@ class TextDrawableTruncationTest {
       layoutText: CharSequence = mountedText,
   ): TextDrawable {
     val paint = TextPaint().apply { textSize = 30f }
-    // Use the deprecated StaticLayout constructor (API 1+) rather than StaticLayout.Builder
-    // (API 23+): this module's minSdk is 21.
-    @Suppress("DEPRECATION")
-    val layout = StaticLayout(
-        layoutText,
-        paint,
-        10_000,
-        Layout.Alignment.ALIGN_NORMAL,
-        /* spacingmult = */ 1f,
-        /* spacingadd = */ 0f,
-        /* includepad = */ false,
-    )
+    val layout =
+        StaticLayout.Builder.obtain(layoutText, 0, layoutText.length, paint, 10_000)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(/* spacingAdd= */ 0f, /* spacingMult= */ 1f)
+            .setIncludePad(false)
+            .build()
     return TextDrawable().apply {
       mount(
           mountedText,

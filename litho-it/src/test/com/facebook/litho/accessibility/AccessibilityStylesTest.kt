@@ -628,7 +628,7 @@ class AccessibilityStylesTest {
     )
   }
 
-  // The constructor requires API 30; the factory remains necessary for the API 21 minimum.
+  // The constructor requires API 30; the factory remains necessary for the API 23 minimum.
   @SuppressLint("DeprecatedMethod")
   @Suppress("DEPRECATION")
   private fun newFocusedAccessibilityEvent(): AccessibilityEvent =

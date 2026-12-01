@@ -528,7 +528,7 @@ private object VisitedHookKeysPool {
 
   // LithoThreadLocal fast-paths the main and default layout (resolve) threads with plain field
   // access, avoiding java.lang.ThreadLocal's map lookup on the per-render borrow/release hot path
-  // (and sidesteps ThreadLocal.withInitial, which is API 26 while litho-core minSdk is 21). The
+  // (and sidesteps ThreadLocal.withInitial, which is API 26 while litho-core minSdk is 23). The
   // free-list is a plain ArrayList used as a stack (add / removeAt) to avoid ArrayDeque's
   // addLast/removeLast, which trip the API 35 SequencedCollection NewApi lint.
   private val pool = LithoThreadLocal<ArrayList<MutableList<HookKey>>>()

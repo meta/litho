@@ -22,7 +22,6 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -33,7 +32,6 @@ import android.text.style.ClickableSpan
 import android.text.style.ImageSpan
 import android.view.MotionEvent
 import android.view.View
-import androidx.annotation.RequiresApi
 import androidx.core.text.TextDirectionHeuristicCompat
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -612,7 +610,6 @@ class TextSpecTest {
     assertThat<Drawable?>(testMountableCharSequence.unmountDrawable).isSameAs(drawable)
   }
 
-  @RequiresApi(Build.VERSION_CODES.M)
   @Test
   fun testCustomEllipsisDoesNotSplitReplacementSpan() {
     val text = SpannableStringBuilder("aXY😀b")

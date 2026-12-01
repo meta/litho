@@ -309,7 +309,6 @@ class ViewStylesTest {
   }
 
   @Test
-  @RequiresApi(Build.VERSION_CODES.M)
   fun foreground_whenSet_isRespected() {
     val testLithoView =
         lithoTestRule.render(widthSpec = unspecified(), heightSpec = unspecified()) {
