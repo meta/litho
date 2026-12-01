@@ -82,7 +82,6 @@ import com.facebook.litho.annotations.PropDefault
 import com.facebook.litho.annotations.Reason
 import com.facebook.litho.annotations.ResType
 import com.facebook.litho.config.ComponentsConfiguration
-import com.facebook.litho.utils.VersionedAndroidApis.M.getEllipsisOffsetFromPaintAdvance
 import com.facebook.litho.utils.VersionedAndroidApis.Q.breakIteratorGetPreceding
 import com.facebook.litho.widget.TextDrawable.TextOffsetOnTouchListener
 import com.facebook.litho.widget.TextStylesHelper.DEFAULT_BREAK_STRATEGY
@@ -1005,28 +1004,20 @@ object TextComponentSpec {
     val isRtlLayout = layoutDirection == YogaDirection.RTL
     val fixRtlTruncation =
         !isRtlLayout && isRtl && ComponentsConfiguration.fixRtlCustomEllipsisTruncation
-    var ellipsisOffset: Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          val advance =
-              when {
-                isRtlLayout -> layoutWidth - customEllipsisTextWidth
-                fixRtlTruncation -> layoutWidth - ellipsisTarget
-                else -> ellipsisTarget
-              }
-          val offset = getEllipsisOffsetFromPaintAdvance(
-              newLayout,
-              text,
-              isRtl,
-              ellipsizedLineNumber,
-              advance,
-          )
-          // The advance conversion for RTL rounds inward by one character; adjust to avoid
-          // over-truncation. This is safe because ellipsisStart bounds check below prevents
-          // exceeding the line.
-          if (fixRtlTruncation && offset > 0) offset + 1 else offset
-        } else {
-          newLayout.getOffsetForHorizontal(ellipsizedLineNumber, ellipsisTarget)
+    val advance =
+        when {
+          isRtlLayout -> layoutWidth - customEllipsisTextWidth
+          fixRtlTruncation -> layoutWidth - ellipsisTarget
+          else -> ellipsisTarget
         }
+    val paintAdvanceOffset =
+        getEllipsisOffsetFromPaintAdvance(newLayout, text, isRtl, ellipsizedLineNumber, advance)
+    // The advance conversion for RTL rounds inward by one character; adjust to avoid
+    // over-truncation. This is safe because ellipsisStart bounds check below prevents
+    // exceeding the line.
+    var ellipsisOffset: Int =
+        if (fixRtlTruncation && paintAdvanceOffset > 0) paintAdvanceOffset + 1
+        else paintAdvanceOffset
 
     if (ellipsisOffset > 0) {
       // Since the offset adjustment was for the original implementation with
@@ -1538,6 +1529,26 @@ object TextComponentSpec {
       }
     }
     return TextAlignment.TEXT_START
+  }
+
+  private fun getEllipsisOffsetFromPaintAdvance(
+      layout: Layout,
+      text: CharSequence?,
+      isRtl: Boolean,
+      line: Int,
+      advance: Float,
+  ): Int {
+    val lineStart = layout.getLineStart(line)
+    val lineEnd = layout.getLineEnd(line)
+    return layout.paint.getOffsetForAdvance(
+        text,
+        lineStart,
+        lineEnd,
+        lineStart,
+        lineEnd,
+        isRtl,
+        advance,
+    )
   }
 
   private fun getTextDirection(
