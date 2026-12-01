@@ -87,6 +87,13 @@ object RenderCoreConfig {
   @JvmField var postFinishComposingTextToMainThread: () -> Boolean = { false }
 
   /**
+   * When this returns true, a touch on an enabled multiline text input whose text overflows its
+   * height keeps a scrollable ancestor from taking a vertical drag the text can still scroll, so
+   * the drag scrolls the text. It's read each time such a touch starts.
+   */
+  @JvmField var enableTextInputOverflowScroll: () -> Boolean = { false }
+
+  /**
    * Master switch for debug-only tooling that is too costly to run in production. When enabled,
    * RenderCore:
    * - logs mount statistics ([MountState.mountStats]);
