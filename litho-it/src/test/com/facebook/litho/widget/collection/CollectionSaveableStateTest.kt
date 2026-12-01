@@ -47,7 +47,6 @@ import com.facebook.litho.State
 import com.facebook.litho.Style
 import com.facebook.litho.TreePropContainer
 import com.facebook.litho.TreeState
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
 import com.facebook.litho.core.width
@@ -88,7 +87,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
-@OptIn(ExperimentalLithoApi::class)
 @RunWith(LithoTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 class CollectionSaveableStateTest {

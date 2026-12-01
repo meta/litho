@@ -14,15 +14,12 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalLithoApi::class)
-
 package com.facebook.litho
 
 import android.content.Context
 import android.os.Bundle
 import androidx.core.os.bundleOf
 import androidx.test.core.app.ApplicationProvider
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.state.ComponentState
 
 /**

@@ -17,13 +17,11 @@
 package com.facebook.litho
 
 import androidx.annotation.RestrictTo
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.annotations.Hook
 import com.facebook.litho.state.StateReadRecorder
 import java.util.Objects
 
 /** Converts a value to and from a representation supported by Android saved state. */
-@ExperimentalLithoApi
 interface Saver<T> {
   fun save(value: T): Any?
 
@@ -31,7 +29,6 @@ interface Saver<T> {
 }
 
 /** Creates a [Saver] from its save and restore operations. */
-@ExperimentalLithoApi
 fun <T> Saver(save: (T) -> Any?, restore: (Any?) -> T): Saver<T> =
     object : Saver<T> {
       override fun save(value: T): Any? = save.invoke(value)
@@ -130,7 +127,6 @@ internal class SaveableStateSlot(
  * Without an owning registry, this behaves like [useState]: the value lasts for the current
  * ComponentTree and is not restored after it is released.
  */
-@ExperimentalLithoApi
 @Hook
 fun <T> ComponentScope.useSaveableState(
     key: String? = null,

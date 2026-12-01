@@ -3556,7 +3556,6 @@ open class ComponentTree protected constructor(builder: Builder) :
      * save two trees with the same root, and the next tree with this key takes over its values even
      * when it replaces this tree while the screen is still visible. Nested trees ignore it.
      */
-    @ExperimentalLithoApi
     fun withSaveableStateKey(key: String): Builder {
       require(key.isNotEmpty()) { "A ComponentTree saveable-state key cannot be empty" }
       saveableStateKey = key

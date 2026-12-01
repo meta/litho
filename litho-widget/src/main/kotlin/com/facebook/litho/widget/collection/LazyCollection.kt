@@ -28,7 +28,6 @@ import com.facebook.litho.Handle
 import com.facebook.litho.KComponent
 import com.facebook.litho.LithoStartupLogger
 import com.facebook.litho.Style
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.annotations.Hook
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.debug.DebugInfoReporter
@@ -152,7 +151,6 @@ class LazyCollection(
           }
         }
     val savesScrollPosition = saveScrollPosition && useNewInfra && !isCircular
-    @OptIn(ExperimentalLithoApi::class)
     val scrollPosition =
         if (savesScrollPosition) {
           useSaveableState(saver = SavedScrollPosition.saver) { SavedScrollPosition() }.value

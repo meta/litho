@@ -25,7 +25,6 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.state.StateReadRecorder
 import com.facebook.litho.testing.LithoTestRule
@@ -44,7 +43,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
 
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("KComponentSyncUpdateDetector")
 @RunWith(LithoTestRunner::class)
 class ComponentTreeSaveableStateOwnerTest {

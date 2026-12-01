@@ -21,7 +21,6 @@ import android.os.BadParcelableException
 import android.os.Bundle
 import android.os.Parcel
 import android.os.Parcelable
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.debug.LithoDebugEvent
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.rendercore.debug.DebugEvent
@@ -38,7 +37,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
 
-@OptIn(ExperimentalLithoApi::class)
 @RunWith(LithoTestRunner::class)
 class LithoSaveableStateRegistryTest {
 

@@ -36,7 +36,6 @@ import com.facebook.litho.EmptyComponent
 import com.facebook.litho.KComponent
 import com.facebook.litho.LithoView
 import com.facebook.litho.State
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.useSaveableState
 import com.facebook.rendercore.ErrorReporter
@@ -51,7 +50,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.shadows.ShadowLooper
 
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("KComponentSyncUpdateDetector")
 @RunWith(LithoTestRunner::class)
 class LithoViewModelRetentionTest {

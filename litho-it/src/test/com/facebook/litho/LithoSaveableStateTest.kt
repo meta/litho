@@ -18,7 +18,6 @@ package com.facebook.litho
 
 import android.annotation.SuppressLint
 import android.os.Bundle
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.state.StateReadRecorder
@@ -37,7 +36,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
 
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("KComponentSyncUpdateDetector")
 @RunWith(LithoTestRunner::class)
 class LithoSaveableStateTest {

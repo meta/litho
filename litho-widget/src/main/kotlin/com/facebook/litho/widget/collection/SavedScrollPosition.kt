@@ -21,7 +21,6 @@ import androidx.annotation.UiThread
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.Saver
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.widget.LithoRecyclerView.OnAfterLayoutListener
 
 /**
@@ -88,7 +87,6 @@ private constructor(
     /** Nothing recorded; a packed position is never negative, as its index isn't. */
     private const val NO_POSITION: Long = -1L
 
-    @OptIn(ExperimentalLithoApi::class)
     val saver: Saver<SavedScrollPosition> = Saver(
         save = { holder ->
           val position = holder.position

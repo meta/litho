@@ -26,7 +26,6 @@ import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.savedstate.SavedStateRegistryOwner
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -40,7 +39,6 @@ import org.robolectric.android.controller.ActivityController
  * Root trees in real Fragments, created with the Fragment or its Activity as host. Screen A is
  * edited, then covered, popped or recreated.
  */
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("KComponentSyncUpdateDetector")
 @RunWith(LithoTestRunner::class)
 class ComponentTreeSaveableStateFragmentTest {

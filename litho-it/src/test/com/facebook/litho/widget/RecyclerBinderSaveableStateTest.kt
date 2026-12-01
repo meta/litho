@@ -38,7 +38,6 @@ import com.facebook.litho.LithoVisibilityEventsController
 import com.facebook.litho.State
 import com.facebook.litho.Style
 import com.facebook.litho.TreeState
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
 import com.facebook.litho.eventHandlerWithReturn
@@ -67,7 +66,6 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.GraphicsMode
 
 /** `useSaveableState` in the rows of `RecyclerBinder` collections (`enableNewCollection` off). */
-@OptIn(ExperimentalLithoApi::class)
 @RunWith(LithoTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 class RecyclerBinderSaveableStateTest {

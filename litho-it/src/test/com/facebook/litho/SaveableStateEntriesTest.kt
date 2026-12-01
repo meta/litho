@@ -18,7 +18,6 @@ package com.facebook.litho
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.state.ComponentState
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.rendercore.utils.NoDeps
@@ -26,7 +25,6 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 
-@OptIn(ExperimentalLithoApi::class)
 @RunWith(LithoTestRunner::class)
 class SaveableStateEntriesTest {
 

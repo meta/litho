@@ -34,7 +34,6 @@ import com.facebook.litho.KComponent
 import com.facebook.litho.LithoView
 import com.facebook.litho.Saver
 import com.facebook.litho.Style
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.core.padding
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.layout.flexbox.Column
@@ -72,7 +71,6 @@ class SaveableStatePlaygroundActivity : NavigatableDemoActivity() {
   }
 }
 
-@OptIn(ExperimentalLithoApi::class)
 @SuppressLint("BadSuperClassFragment.FbFragment")
 class SaveableStatePlaygroundFragment : Fragment() {
   private var headerTree: ComponentTree? = null
@@ -117,7 +115,6 @@ class SaveableStatePlaygroundFragment : Fragment() {
   }
 }
 
-@OptIn(ExperimentalLithoApi::class)
 private class SaveableHeaderComponent : KComponent() {
   override fun ComponentScope.render(): Component {
     val taps = useSaveableState { 0 }
@@ -130,7 +127,6 @@ private class SaveableHeaderComponent : KComponent() {
   }
 }
 
-@OptIn(ExperimentalLithoApi::class)
 private class SaveableStatePlaygroundComponent(
     private val onRecreate: () -> Unit,
 ) : KComponent() {
@@ -234,7 +230,6 @@ private class ScrollPosition(initialOffset: Int) {
 }
 
 /** Shows a saved and an unsaved count side by side, so recreation shows which one survives. */
-@OptIn(ExperimentalLithoApi::class)
 private class CounterComponent : KComponent() {
   override fun ComponentScope.render(): Component {
     val savedCount = useSaveableState { 0 }
