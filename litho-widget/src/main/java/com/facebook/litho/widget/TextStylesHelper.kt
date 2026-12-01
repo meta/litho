@@ -254,13 +254,9 @@ object TextStylesHelper {
       } else if (attr == R.styleable.Text_android_fontFamily) {
         fontFamily = a.getString(attr)
       } else if (attr == R.styleable.Text_android_breakStrategy) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          breakStrategy?.set(a.getInt(attr, DEFAULT_BREAK_STRATEGY))
-        }
+        breakStrategy?.set(a.getInt(attr, DEFAULT_BREAK_STRATEGY))
       } else if (attr == R.styleable.Text_android_hyphenationFrequency) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          hyphenationFrequency?.set(a.getInt(attr, DEFAULT_HYPHENATION_FREQUENCY))
-        }
+        hyphenationFrequency?.set(a.getInt(attr, DEFAULT_HYPHENATION_FREQUENCY))
       } else if (attr == R.styleable.Text_android_justificationMode) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           justificationMode?.set(a.getInt(attr, DEFAULT_JUSTIFICATION_MODE))
