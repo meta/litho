@@ -18,7 +18,6 @@ package com.facebook.litho
 
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.util.Pair
 import android.util.SparseArray
 import android.view.View
@@ -266,7 +265,7 @@ class DynamicPropsManager : DynamicValue.OnValueChangeListener<Any?> {
               content.rotationY = 0f
             }
         KEY_FOREGROUND_COLOR ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && content.foreground != null) {
+            if (content.foreground != null) {
               setViewForeground(content, null)
             }
         KEY_VISIBILITY ->
