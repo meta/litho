@@ -473,7 +473,7 @@ class IncrementalMountExtension(
         if (output != null && !isVisibleInLatestLayout(state, id)) {
           releaseQueuedItem(extensionState, output, draining)
         } else {
-          state.premountLifecycle?.pendingReleasesWithoutRecord?.remove(id)
+          state.premountLifecycle.pendingReleasesWithoutRecord.remove(id)
         }
       }
       if (draining && pending.isEmpty()) {
