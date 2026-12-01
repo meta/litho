@@ -655,6 +655,176 @@ class BaseMountingViewIncrementalMountContractsTest {
     return afterRequest to afterDetach
   }
 
+  // In the modes with a premount lifecycle, a detach with UnmountOnDetach.Always unmounts
+  // everything incremental mount can unmount, whatever lastVisibilityReason is. This view was
+  // bound, registered and laid out but never scrolled, so lastVisibilityReason is UNKNOWN.
+  @Test
+  fun `detach with UnmountOnDetach Always unmounts a registered view that was never scrolled`() {
+    assertThat(
+        detachAfterRegisterWithoutScroll(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+            tracksTreeLifecycle = true,
+        ),
+    )
+        .containsExactly(false, false, false)
+  }
+
+  @Test
+  fun `detach with UnmountOnDetach Always unmounts a registered drain view that was never scrolled`() {
+    assertThat(
+        detachAfterRegisterWithoutScroll(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN,
+            tracksTreeLifecycle = true,
+        ),
+    )
+        .containsExactly(false, false, false)
+  }
+
+  // Old behaviour, switch off: the layout's visibility reason makes the detach a pass that keeps
+  // everything.
+  @Test
+  fun `detach with UnmountOnDetach Always keeps a registered view that was never scrolled without the fix`() {
+    assertThat(
+        detachAfterRegisterWithoutScroll(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+            tracksTreeLifecycle = false,
+        ),
+    )
+        .containsExactly(true, true, true)
+  }
+
+  // Items premounted ahead of the screen and never seen go too: nothing is visible after a detach.
+  @Test
+  fun `detach with UnmountOnDetach Always unmounts premounted items that were never seen`() {
+    assertThat(detachAfterPremountingOffscreenItems(tracksTreeLifecycle = true))
+        .containsExactly(false, false, false)
+  }
+
+  // Old behaviour, switch off: the premounted item stays, as after a measured empty pass.
+  @Test
+  fun `detach with UnmountOnDetach Always keeps premounted items that were never seen without the fix`() {
+    assertThat(detachAfterPremountingOffscreenItems(tracksTreeLifecycle = false)[1])
+        .describedAs("item 1 mounted")
+        .isTrue()
+  }
+
+  // The view scrolled out before the detach, so the last measured pass left an empty rect; the
+  // detach still releases the premounted items.
+  @Test
+  fun `detach with UnmountOnDetach Always unmounts premounted items after a scroll to an empty rect`() {
+    assertThat(detachAfterScrollToEmptyRect(tracksTreeLifecycle = true))
+        .containsExactly(false, false, false)
+  }
+
+  // Old behaviour, switch off: the "visible area is 0" shortcut skips the detach.
+  @Test
+  fun `detach with UnmountOnDetach Always keeps premounted items after a scroll to an empty rect without the fix`() {
+    assertThat(detachAfterScrollToEmptyRect(tracksTreeLifecycle = false)[1])
+        .describedAs("item 1 mounted")
+        .isTrue()
+  }
+
+  // Control: the same detach after a measured pass does unmount, without the fix.
+  @Test
+  fun `detach with UnmountOnDetach Always unmounts a registered view after a scroll`() {
+    val lithoView = show(
+        config(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+            UnmountOnDetach.Always,
+        ),
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, VIEW_HEIGHT))
+
+    container.removeView(lithoView)
+
+    assertThat(mountedItems()).containsExactly(false, false, false)
+  }
+
+  // Unmounting everything at a detach applies only to the modes with a premount lifecycle: PREMOUNT
+  // keeps off-screen content until teardown by design, also on a detach with UnmountOnDetach.Always
+  // and the switch on.
+  @Test
+  fun `detach with UnmountOnDetach Always keeps a registered PREMOUNT view after a scroll`() {
+    val lithoView =
+        show(config(GapWorkerMode.PREMOUNT, UnmountOnDetach.Always, tracksTreeLifecycle = true))
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, VIEW_HEIGHT))
+
+    container.removeView(lithoView)
+
+    assertThat(mountedItems()).containsExactly(true, true, true)
+  }
+
+  /** Shows, registers and detaches a view that was never scrolled; returns what stays mounted. */
+  private fun detachAfterRegisterWithoutScroll(
+      gapWorkerMode: GapWorkerMode,
+      tracksTreeLifecycle: Boolean,
+  ): List<Boolean> {
+    val lithoView = show(config(gapWorkerMode, UnmountOnDetach.Always, tracksTreeLifecycle))
+    lithoView.onRegisterForPremount(0L)
+    assertThat(mountedItems()).containsExactly(true, true, true)
+
+    container.removeView(lithoView)
+
+    return mountedItems()
+  }
+
+  /**
+   * Shows only item 0, premounts item 1 through the gap worker's legacy route, then detaches;
+   * returns what stays mounted. Item 2 is mounted in the same ask too, but not as premounted.
+   */
+  private fun detachAfterPremountingOffscreenItems(tracksTreeLifecycle: Boolean): List<Boolean> {
+    val lithoView = show(
+        config(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+            UnmountOnDetach.Always,
+            tracksTreeLifecycle,
+        ),
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 10))
+    assertThat(mountedItems()).containsExactly(true, false, false)
+    premountAll(lithoView)
+    assertThat(mountedItems()[1]).describedAs("item 1 premounted").isTrue()
+
+    container.removeView(lithoView)
+
+    return mountedItems()
+  }
+
+  /**
+   * Shows item 0, premounts the rest, scrolls to an empty rect with a measured pass, then detaches;
+   * returns what stays mounted.
+   */
+  private fun detachAfterScrollToEmptyRect(tracksTreeLifecycle: Boolean): List<Boolean> {
+    val lithoView = show(
+        config(
+            GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+            UnmountOnDetach.Always,
+            tracksTreeLifecycle,
+        ),
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 10))
+    premountAll(lithoView)
+    assertThat(mountedItems()[1]).describedAs("item 1 premounted").isTrue()
+    scroll(lithoView, Rect())
+
+    container.removeView(lithoView)
+
+    return mountedItems()
+  }
+
+  private fun premountAll(lithoView: LithoView) {
+    val mountDelegate = requireNotNull(lithoView.mountDelegateTarget.getMountDelegate())
+    var asks = 0
+    while (mountDelegate.hasItemToMount() && asks < 10) {
+      mountDelegate.premountNext()
+      asks++
+    }
+  }
+
   private fun mountedItems(): List<Boolean> = contents.map { content -> content?.parent != null }
 
   private fun scroll(lithoView: LithoView, rect: Rect) {
@@ -664,10 +834,12 @@ class BaseMountingViewIncrementalMountContractsTest {
   private fun config(
       gapWorkerMode: GapWorkerMode,
       unmountOnDetach: UnmountOnDetach = UnmountOnDetach.Never,
+      tracksTreeLifecycle: Boolean = false,
   ): ComponentsConfiguration =
       ComponentsConfiguration.defaultInstance.copy(
           gapWorkerMode = gapWorkerMode,
           unmountOnDetach = unmountOnDetach,
+          gapWorkerTracksTreeLifecycle = tracksTreeLifecycle,
           preciseVisibleBoundsRequests = preciseVisibleBoundsRequests,
           pauseMountingWhileHidden = false,
       )

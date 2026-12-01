@@ -86,6 +86,10 @@ class IncrementalMountExtension(
   ) {
     if (useGapWorker) {
       val state = extensionState.state
+      if (state.tracksTreeLifecycle) {
+        // Owed releases, e.g. those of a detach, would otherwise stay mounted until teardown.
+        releaseQueuedOffscreenForGapWorker(extensionState, Long.MAX_VALUE) { 0L }
+      }
       state.premountLifecycle?.stopSession()
       state.isRegisteredWithGapWorker = false
       state.attachedSinceRegistration = false
@@ -440,7 +444,9 @@ class IncrementalMountExtension(
 
   /**
    * Releases queued off-screen items, oldest first, until [deadlineNs]. While the tree is drained,
-   * empty hosts and never-seen premounted items are released too.
+   * empty hosts and never-seen premounted items are released too. A tree that tracks its lifecycle
+   * also has the hosts its releases leave empty queued at the front, so they go through this same
+   * deadline check.
    */
   internal fun releaseQueuedOffscreenForGapWorker(
       extensionState: ExtensionState<IncrementalMountExtensionState>,
@@ -465,7 +471,9 @@ class IncrementalMountExtension(
         val id = pending.removeAt(0)
         val output = state.input?.getIncrementalMountOutputForId(id)
         if (output != null && !isVisibleInLatestLayout(state, id)) {
-          maybeReleaseOffscreenReference(extensionState, output, true, draining)
+          releaseQueuedItem(extensionState, output, draining)
+        } else {
+          state.premountLifecycle?.pendingReleasesWithoutRecord?.remove(id)
         }
       }
       if (draining && pending.isEmpty()) {
@@ -566,7 +574,35 @@ class IncrementalMountExtension(
     if (state.offscreenDrain != OffscreenDrain.NONE) {
       stopOffscreenDrain(extensionState)
     }
+    cancelReleasesOwedToLeaving(extensionState)
     wakeGapWorker(extensionState)
+  }
+
+  /**
+   * Drops from the queue what is there only because the tree left the screen, e.g. at a detach:
+   * back in the window, the tree keeps those items mounted, and the next passes handle them like
+   * any other item.
+   */
+  private fun cancelReleasesOwedToLeaving(
+      extensionState: ExtensionState<IncrementalMountExtensionState>,
+  ) {
+    val lifecycle = extensionState.state.premountLifecycle ?: return
+    val withoutRecord = lifecycle.pendingReleasesWithoutRecord
+    if (withoutRecord.isEmpty()) {
+      return
+    }
+    val pending = lifecycle.pendingReleases
+    var kept = 0
+    for (i in 0 until pending.size) {
+      val id = pending[i]
+      if (id in withoutRecord) {
+        traceInstant(extensionState, TRACE_PENDING_RELEASE_CANCELLED, id)
+      } else {
+        pending[kept++] = id
+      }
+    }
+    pending.removeRange(kept, pending.size)
+    withoutRecord.clear()
   }
 
   /**
@@ -1127,7 +1163,8 @@ class IncrementalMountExtension(
       if (
           visibleRect.isEmpty &&
               state.previousLocalVisibleRect.isEmpty &&
-              !state.keptItemsWithoutVisibleRect
+              !state.keptItemsWithoutVisibleRect &&
+              state.emptyVisibleRectIntent != EmptyVisibleRectIntent.NOTHING_VISIBLE
       ) {
         if (IncrementalMountExtensionConfigs.isDebugLoggingEnabled) {
           Log.d(DEBUG_TAG, "Skipping: Visible area is 0")
@@ -1713,6 +1750,9 @@ class IncrementalMountExtension(
         output: IncrementalMountOutput,
         isMounting: Boolean,
         draining: Boolean = false,
+        releasePremounted: Boolean = draining,
+        recordReleased: Boolean = true,
+        releaseEmptyHost: Boolean = draining,
     ): Boolean {
       val id = output.id
       if (!extensionState.ownsReference(id)) {
@@ -1730,10 +1770,10 @@ class IncrementalMountExtension(
       // A drain queues children before their hosts, so a host that still holds items here holds
       // ones the drain could not release, such as items another extension keeps mounted, and
       // stays.
-      if (content is Host && (!draining || content.mountItemCount > 0)) {
+      if (content is Host && (!releaseEmptyHost || content.mountItemCount > 0)) {
         return false
       }
-      val decision = lifecycle.beginOffscreenRelease(session, id, releasePremounted = draining)
+      val decision = lifecycle.beginOffscreenRelease(session, id, releasePremounted, recordReleased)
       if (
           decision == PremountLifecycle.ReleaseDecision.RETAIN ||
               decision == PremountLifecycle.ReleaseDecision.STALE
@@ -1783,31 +1823,115 @@ class IncrementalMountExtension(
             reason = releaseReason,
         ) {}
       }
-      return !extensionState.ownsReference(id)
+      val released = !extensionState.ownsReference(id)
+      // A drain queued the hosts itself, after their children.
+      if (
+          released && state.tracksTreeLifecycle && state.offscreenDrain != OffscreenDrain.DRAINING
+      ) {
+        queueHostLeftEmpty(extensionState, output, recordReleased)
+      }
+      return released
+    }
+
+    /**
+     * After [output] was released off screen, queues its host for the gap worker if that release
+     * left it empty. Hosts are never queued by the scroll path, which keeps a host while it holds
+     * children, so without this an emptied host stays mounted until the tree is torn down, e.g. by
+     * a RecyclerView recycle inside a scroll frame. It goes at the front of the queue, so it is
+     * released next, under the same deadline, and its own host can follow. It records RELEASED only
+     * if the release of [output] did.
+     */
+    private fun queueHostLeftEmpty(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        output: IncrementalMountOutput,
+        recordReleased: Boolean,
+    ) {
+      val hostId = output.hostId
+      if (hostId == IncrementalMountOutput.NO_HOST_ID || isRootItem(hostId)) {
+        return
+      }
+      val state = extensionState.state
+      val lifecycle = state.premountLifecycle ?: return
+      val hostOutput = state.input?.getIncrementalMountOutputForId(hostId) ?: return
+      val content = getContentById(extensionState, hostId)
+      if (
+          hostOutput.excludeFromIncrementalMount() ||
+              !extensionState.ownsReference(hostId) ||
+              content !is Host ||
+              content.mountItemCount > 0
+      ) {
+        return
+      }
+      val pending = lifecycle.pendingReleases
+      pending.remove(hostId)
+      pending.add(0, hostId)
+      if (recordReleased) {
+        lifecycle.pendingReleasesWithoutRecord.remove(hostId)
+      } else {
+        lifecycle.pendingReleasesWithoutRecord.add(hostId)
+      }
+      wakeGapWorker(extensionState)
+    }
+
+    /**
+     * Releases an item taken from the queue: an item that scrolled off, an empty host queued by
+     * [queueHostLeftEmpty], or, while draining, anything the drain queued.
+     */
+    private fun releaseQueuedItem(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        output: IncrementalMountOutput,
+        draining: Boolean,
+    ): Boolean {
+      val state = extensionState.state
+      val releasesEmptyHost =
+          draining ||
+              (state.tracksTreeLifecycle && getContentById(extensionState, output.id) is Host)
+      val recordReleased =
+          state.premountLifecycle?.pendingReleasesWithoutRecord?.remove(output.id) != true
+      return maybeReleaseOffscreenReference(
+          extensionState,
+          output,
+          true,
+          draining,
+          // Queued without a record: it left with its tree, premounted or not.
+          releasePremounted = releasesEmptyHost || !recordReleased,
+          recordReleased = recordReleased,
+          releaseEmptyHost = releasesEmptyHost,
+      )
     }
 
     /**
      * The scroll path's release: queues the item for the gap worker when the tree allows it,
-     * otherwise releases it now. Returns whether the reference was released now.
+     * otherwise releases it now. Returns whether the reference was released now. With
+     * [leftWithTree] the item goes because its tree left the screen, not because the user scrolled
+     * past it: a premounted item goes too, and its release records nothing; see
+     * [EmptyVisibleRectIntent.NOTHING_VISIBLE].
      */
     private fun releaseOrQueueOffscreenReference(
         extensionState: ExtensionState<IncrementalMountExtensionState>,
         output: IncrementalMountOutput,
-        localVisibleRect: Rect,
+        localVisibleRect: Rect?,
+        isMounting: Boolean = true,
+        leftWithTree: Boolean = false,
     ): Boolean {
       val maxPending = maxPendingOffscreenReleases(extensionState.state)
       val lifecycle = extensionState.state.premountLifecycle
       if (maxPending <= 0 || lifecycle == null) {
-        return maybeReleaseOffscreenReference(extensionState, output, true)
+        return releaseOffscreenReferenceNow(extensionState, output, isMounting, leftWithTree)
       }
       val pending = lifecycle.pendingReleases
       // Re-checked after every overflow release: its unmount callbacks can unregister the tree or
       // run a nested visibility pass that refills the queue.
       while (true) {
-        if (!canQueueOffscreenRelease(extensionState, lifecycle, output.id)) {
-          return maybeReleaseOffscreenReference(extensionState, output, true)
+        if (!canQueueOffscreenRelease(extensionState, lifecycle, output.id, leftWithTree)) {
+          return releaseOffscreenReferenceNow(extensionState, output, isMounting, leftWithTree)
         }
         if (pending.contains(output.id)) {
+          // Queued as scrolled past before it became PREMOUNTED, e.g. by a pass nested in its own
+          // premount mount: that release would keep it, so it now goes with its tree.
+          if (leftWithTree && lifecycle.stateOf(output.id) == PremountLifecycle.State.PREMOUNTED) {
+            lifecycle.pendingReleasesWithoutRecord.add(output.id)
+          }
           return false
         }
         if (pending.size < maxPending) {
@@ -1817,27 +1941,53 @@ class IncrementalMountExtension(
         traceInstant(extensionState, TRACE_PENDING_RELEASE_OVERFLOW, oldest)
         val oldestOutput = extensionState.state.input?.getIncrementalMountOutputForId(oldest)
         // Checked against this pass's rect: previousLocalVisibleRect still holds the last one.
-        if (oldestOutput != null && !isVisibleIn(oldestOutput, localVisibleRect)) {
-          maybeReleaseOffscreenReference(extensionState, oldestOutput, true)
+        if (
+            oldestOutput != null &&
+                (localVisibleRect == null || !isVisibleIn(oldestOutput, localVisibleRect))
+        ) {
+          releaseQueuedItem(extensionState, oldestOutput, draining = false)
+        } else {
+          lifecycle.pendingReleasesWithoutRecord.remove(oldest)
         }
       }
       pending.add(output.id)
+      if (leftWithTree) {
+        lifecycle.pendingReleasesWithoutRecord.add(output.id)
+      }
       // The worker drops a tree once it has nothing to premount, so it has to be woken again.
       wakeGapWorker(extensionState)
       traceInstant(extensionState, TRACE_PENDING_RELEASE_QUEUED, output.id)
       return false
     }
 
-    /** Whether [maybeReleaseOffscreenReference] would release this item rather than keep it. */
+    /** The release of [releaseOrQueueOffscreenReference] when the item is not queued. */
+    private fun releaseOffscreenReferenceNow(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        output: IncrementalMountOutput,
+        isMounting: Boolean,
+        leftWithTree: Boolean,
+    ): Boolean = maybeReleaseOffscreenReference(
+        extensionState,
+        output,
+        isMounting,
+        releasePremounted = leftWithTree,
+        recordReleased = !leftWithTree,
+    )
+
+    /**
+     * Whether [maybeReleaseOffscreenReference] would release this item rather than keep it. With
+     * [leftWithTree], premounted items are released too.
+     */
     private fun canQueueOffscreenRelease(
         extensionState: ExtensionState<IncrementalMountExtensionState>,
         lifecycle: PremountLifecycle,
         id: Long,
+        leftWithTree: Boolean = false,
     ): Boolean {
       return extensionState.state.isRegisteredWithGapWorker &&
           lifecycle.currentSession() != null &&
           extensionState.ownsReference(id) &&
-          lifecycle.stateOf(id) != PremountLifecycle.State.PREMOUNTED &&
+          (leftWithTree || lifecycle.stateOf(id) != PremountLifecycle.State.PREMOUNTED) &&
           getContentById(extensionState, id) !is Host
     }
 
@@ -1845,8 +1995,10 @@ class IncrementalMountExtension(
         extensionState: ExtensionState<IncrementalMountExtensionState>,
         id: Long,
     ) {
-      val pending = extensionState.state.premountLifecycle?.pendingReleases
+      val lifecycle = extensionState.state.premountLifecycle
+      val pending = lifecycle?.pendingReleases
       if (pending != null && pending.isNotEmpty() && pending.remove(id)) {
+        lifecycle.pendingReleasesWithoutRecord.remove(id)
         traceInstant(extensionState, TRACE_PENDING_RELEASE_CANCELLED, id)
       }
     }
@@ -1893,7 +2045,18 @@ class IncrementalMountExtension(
               hasAcquiredMountRef &&
               !isUnmeasuredEmptyPass(extensionState, localVisibleRect)
       ) {
-        if (isMounting && localVisibleRect != null) {
+        if (isNothingVisiblePass(extensionState, localVisibleRect)) {
+          // Queued for the gap worker, so the scroll frame that detached the row does not pay for
+          // it; an unregister releases what is still queued. Premounted items go too, and nothing
+          // counts as scrolled past.
+          releaseOrQueueOffscreenReference(
+              extensionState,
+              incrementalMountOutput,
+              localVisibleRect,
+              isMounting,
+              leftWithTree = true,
+          )
+        } else if (isMounting && localVisibleRect != null) {
           releaseOrQueueOffscreenReference(extensionState, incrementalMountOutput, localVisibleRect)
         } else {
           maybeReleaseOffscreenReference(extensionState, incrementalMountOutput, isMounting)
@@ -1913,11 +2076,22 @@ class IncrementalMountExtension(
       if (isEmpty && state.emptyVisibleRectIntent == EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY) {
         return true
       }
+      if (isNothingVisiblePass(extensionState, localVisibleRect)) {
+        return false
+      }
       return state.premountLifecycle != null &&
           state.isRegisteredWithGapWorker &&
           isEmpty &&
           !isMeasuredViewportReason(state.currentReason)
     }
+
+    /** A pass whose caller says nothing is visible, e.g. a detach; see [EmptyVisibleRectIntent]. */
+    private fun isNothingVisiblePass(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        localVisibleRect: Rect?,
+    ): Boolean =
+        extensionState.state.emptyVisibleRectIntent == EmptyVisibleRectIntent.NOTHING_VISIBLE &&
+            (localVisibleRect == null || localVisibleRect.isEmpty)
 
     private fun setVisibleRect(state: IncrementalMountExtensionState, localVisibleRect: Rect?) {
       if (localVisibleRect != null) {

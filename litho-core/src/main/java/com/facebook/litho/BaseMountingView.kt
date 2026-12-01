@@ -382,7 +382,20 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
             !hasTransientState() &&
             isIncrementalMountEnabled
     ) {
-      notifyVisibleBoundsChanged(EMPTY_RECT, true, lastVisibilityReason)
+      if (configuration?.gapWorkerTracksTreeLifecycle == true) {
+        // Nothing is visible after a detach, whatever the reason of the last pass: a layout's
+        // reason must not turn this into a pass that keeps what is mounted.
+        if (currentLayoutState != null) {
+          mountComponent(
+              EMPTY_RECT,
+              true,
+              lastVisibilityReason,
+              EmptyVisibleRectIntent.NOTHING_VISIBLE,
+          )
+        }
+      } else {
+        notifyVisibleBoundsChanged(EMPTY_RECT, true, lastVisibilityReason)
+      }
     }
   }
 
@@ -561,7 +574,8 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   }
 
   private fun consumeReentrantMounts() {
-    if (reentrantMounts != null) {
+    // Not when it is empty: the copy below would allocate on every mount.
+    if (!reentrantMounts.isNullOrEmpty()) {
       @Suppress("TYPE_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
       val requests: Deque<ReentrantMount> = ArrayDeque(reentrantMounts)
       requireNotNull(reentrantMounts).clear()
@@ -664,8 +678,10 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       try {
         isMounting = true
         layoutState.setShouldProcessVisibilityOutputs(processVisibilityOutputs)
-        requireNotNull(mountState.getMountDelegate())
-            .notifyVisibleBoundsChanged(visibleRectToUse, reason)
+        withEmptyVisibleRectIntent(emptyVisibleRectIntent) {
+          requireNotNull(mountState.getMountDelegate())
+              .notifyVisibleBoundsChanged(visibleRectToUse, reason)
+        }
       } finally {
         isMounting = false
       }

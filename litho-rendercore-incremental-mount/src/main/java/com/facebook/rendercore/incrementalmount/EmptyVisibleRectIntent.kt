@@ -33,4 +33,14 @@ enum class EmptyVisibleRectIntent {
    * a row at bind. The row may be on screen, so the empty rect does not mean "nothing is visible".
    */
   MOUNT_EXCLUDED_ONLY,
+
+  /**
+   * Nothing is visible, e.g. the view was detached: release what a measured pass with an empty rect
+   * would release, plus what was mounted ahead of the screen and never shown, whatever the reason
+   * and the rect of the previous pass. Within the tree's release cap these are queued for the gap
+   * worker, beyond it released at once; an unregister releases what is still queued, and a root
+   * attached again keeps it. Nothing is recorded as released by scrolling, so the tree is
+   * premounted again once it is back.
+   */
+  NOTHING_VISIBLE,
 }

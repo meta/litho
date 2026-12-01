@@ -2064,6 +2064,7 @@ class IncrementalMountExtensionTest {
             hostOutputIds = setOf(host.id),
             mode = COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
         )
+        setTracksTreeLifecycle(fixture, false)
         fixture.premount(frameSequence = 1)
         fixture.premount(frameSequence = 2)
         scroll(fixture, Rect(0, 0, 10, 30))
@@ -2624,6 +2625,7 @@ class IncrementalMountExtensionTest {
             hostOutputIds = setOf(host.id),
             mode = COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN,
         )
+        setTracksTreeLifecycle(fixture, false)
         premountAll(fixture, host, above, below, unseen)
         scrollPastTop(fixture)
         detach(fixture)
@@ -2713,6 +2715,296 @@ class IncrementalMountExtensionTest {
           assertThat(fixture.extensionState.ownsReference(output.id)).isTrue()
         }
       }
+
+  // The tests above that keep a host after its children were released, with the tree's lifecycle
+  // switch on: once the gap worker has released a host's last child, it releases the emptied host
+  // too, through the same queue and deadline. Premounted items that were never seen stay, and a
+  // drain keeps its own order.
+
+  // Lifecycle switch on: `offscreen host is never queued while its leaf is`.
+  @Test
+  fun `offscreen host is queued only once the release of its leaf empties it`() =
+      withQueuedReleases(4) {
+        val host = output(id = 10, index = 1, top = 0, bottom = 30)
+        val child = output(id = 11, index = 2, top = 20, hostOutput = host, hostId = host.id)
+        val fixture = createCostAwareFixture(
+            listOf(host, child),
+            hostOutputIds = setOf(host.id),
+            mode = COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        )
+        setTracksTreeLifecycle(fixture, true)
+        fixture.premount(frameSequence = 1)
+        fixture.premount(frameSequence = 2)
+        scroll(fixture, Rect(0, 0, 10, 30))
+        scroll(fixture, Rect(0, 100, 10, 110))
+
+        assertThat(fixture.queuedReleases.toLongArrayList()).containsExactly(child.id)
+
+        fixture.releaseQueued()
+
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.queuedReleases.isEmpty()).isTrue()
+      }
+
+  // Lifecycle switch on: `tree that left through the bottom keeps hosts and premounted items`.
+  @Test
+  fun `tree that left through the bottom releases its emptied host and keeps premounted items`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        scroll(fixture, Rect(0, 0, 10, 25))
+
+        detach(fixture)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        fixture.releaseQueued()
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // Lifecycle switch on: `tree that only peeked in from the top keeps hosts and premounted items`.
+  @Test
+  fun `tree that only peeked in from the top releases its emptied host and keeps premounted items`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        scroll(fixture, Rect(0, 25, 10, 30))
+
+        detach(fixture)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        fixture.releaseQueued()
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // Lifecycle switch on: `full pass on a detached tree does not count as shown from its top`.
+  @Test
+  fun `full pass on a detached tree is not drained and releases its emptied host`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        fixture.extension.onVisibleBoundsChanged(
+            fixture.extensionState,
+            Rect(0, 0, 10, 30),
+            VisibilityChangeReason.MOUNT,
+        )
+        scroll(fixture, Rect(0, 25, 10, 30))
+
+        detach(fixture)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        fixture.releaseQueued()
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // Lifecycle switch on: `whole-host pass while attached does not count as shown from its top`.
+  @Test
+  fun `whole-host pass while attached is not drained and releases its emptied host`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        val root = fixture.extensionState.rootHost as View
+        val parent = FrameLayout(ApplicationProvider.getApplicationContext())
+        parent.addView(root)
+        scroll(fixture, Rect(0, 25, 10, 30))
+        fixture.extension.onVisibleBoundsChanged(
+            fixture.extensionState,
+            Rect(0, 0, 10, 30),
+            VisibilityChangeReason.UNKNOWN,
+        )
+        fixture.extension.onVisibleBoundsChanged(
+            fixture.extensionState,
+            Rect(0, 25, 10, 30),
+            VisibilityChangeReason.ANIMATION,
+        )
+        parent.removeView(root)
+
+        detach(fixture)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        fixture.releaseQueued()
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // Lifecycle switch on: `tree detached together with its parent keeps hosts and premounted items`.
+  @Test
+  fun `tree detached together with its parent releases its emptied host and keeps premounted items`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        scrollPastTop(fixture)
+        FrameLayout(ApplicationProvider.getApplicationContext())
+            .addView(fixture.extensionState.rootHost as View)
+
+        detach(fixture)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        fixture.releaseQueued()
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // Lifecycle switch on: `tree attached again mid-drain stops draining and keeps what it still
+  // holds`. A release made while draining queues no host, so the host, emptied by the one pass
+  // before the reattach, stays.
+  @Test
+  fun `tree attached again mid-drain keeps its emptied host with the lifecycle switch`() =
+      withQueuedReleases(4) {
+        val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle = true)
+        scrollPastTop(fixture)
+        detach(fixture)
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isTrue()
+        var now = 0L
+        fixture.releaseQueued(deadlineNs = 1L) { now++ }
+        assertThat(fixture.extensionState.ownsReference(child.id)).isFalse()
+
+        FrameLayout(ApplicationProvider.getApplicationContext())
+            .addView(fixture.extensionState.rootHost as View)
+
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+        assertThat(fixture.queuedReleases.isEmpty()).isTrue()
+        assertThat(fixture.extensionState.ownsReference(host.id)).describedAs("host").isTrue()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).describedAs("unseen").isTrue()
+      }
+
+  // Lifecycle switch on: `tree registered again mid-drain keeps only the releases the scroll path
+  // would queue`. Once both kept releases ran, the host they emptied goes too.
+  @Test
+  fun `tree registered again mid-drain releases the host its kept releases empty`() =
+      withQueuedReleases(4) {
+        val host = output(id = 10, index = 1, top = 0, bottom = 30)
+        val above = output(id = 11, index = 2, top = 0, hostOutput = host, hostId = host.id)
+        val below = output(id = 12, index = 3, top = 20, hostOutput = host, hostId = host.id)
+        val unseen = output(id = 13, index = 4, top = 300)
+        val fixture = createCostAwareFixture(
+            listOf(host, above, below, unseen),
+            hostOutputIds = setOf(host.id),
+            mode = COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN,
+        )
+        setTracksTreeLifecycle(fixture, true)
+        premountAll(fixture, host, above, below, unseen)
+        scrollPastTop(fixture)
+        detach(fixture)
+        assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isTrue()
+
+        fixture.extension.onRegisterForPremount(fixture.extensionState, null)
+
+        assertThat(fixture.extension.isDrainingOffscreen(fixture.extensionState)).isFalse()
+        assertThat(fixture.queuedReleases.toLongArrayList())
+            .containsExactlyInAnyOrder(above.id, below.id)
+        assertThat(fixture.releaseQueued()).isFalse()
+        assertThat(fixture.extensionState.ownsReference(above.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(below.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(host.id)).isFalse()
+        assertThat(fixture.extensionState.ownsReference(unseen.id)).isTrue()
+      }
+
+  // A host emptied by a queued release is released only before the deadline, never past it: the
+  // leaf's unmount reaches the deadline, so the pass stops with the emptied inner host first in the
+  // queue, and a later pass releases both hosts, innermost first, then the other item.
+  @Test
+  fun `hosts emptied by a queued release wait for the next pass once the deadline is reached`() =
+      withQueuedReleases(4) {
+        val (fixture, hosts, other) = deadlineAfterLeafRelease(tracksTreeLifecycle = true)
+        val (inner, outer) = hosts
+
+        assertThat(fixture.queuedReleases.toLongArrayList()).containsExactly(inner, other)
+        assertThat(fixture.extensionState.ownsReference(inner)).describedAs("inner").isTrue()
+        assertThat(fixture.extensionState.ownsReference(outer)).describedAs("outer").isTrue()
+
+        assertThat(fixture.releaseQueued()).isFalse()
+        for (id in listOf(inner, outer, other)) {
+          assertThat(fixture.extensionState.ownsReference(id)).describedAs("item $id").isFalse()
+        }
+      }
+
+  // The same pass with the switch off: the hosts are kept and never queued.
+  @Test
+  fun `hosts emptied by a queued release stay without the lifecycle switch`() =
+      withQueuedReleases(4) {
+        val (fixture, hosts, other) = deadlineAfterLeafRelease(tracksTreeLifecycle = false)
+
+        assertThat(fixture.queuedReleases.toLongArrayList()).containsExactly(other)
+        fixture.releaseQueued()
+        for (host in hosts) {
+          assertThat(fixture.extensionState.ownsReference(host)).describedAs("host $host").isTrue()
+        }
+      }
+
+  /**
+   * Two nested hosts holding a leaf, plus a root-level item; both items are seen and scrolled off,
+   * so they are queued. One gap worker pass runs with a clock that reaches the deadline when the
+   * leaf unmounts. Returns the fixture, the host ids (inner, outer) and the other item's id.
+   */
+  private fun deadlineAfterLeafRelease(
+      tracksTreeLifecycle: Boolean,
+  ): Triple<CostAwarePremountFixture, List<Long>, Long> {
+    val outer = output(id = 10, index = 1, top = 0, bottom = 30)
+    val inner =
+        output(id = 20, index = 2, top = 0, bottom = 30, hostOutput = outer, hostId = outer.id)
+    val leaf = output(id = 21, index = 3, top = 20, hostOutput = inner, hostId = inner.id)
+    val other = output(id = 30, index = 4, top = 40)
+    val deadlineNs = 100L
+    var nowNs = 0L
+    val fixture = createCostAwareFixture(
+        listOf(outer, inner, leaf, other),
+        hostOutputIds = setOf(outer.id, inner.id),
+        mode = COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        onUnmountById = mapOf(leaf.id to { nowNs = deadlineNs }),
+    )
+    setTracksTreeLifecycle(fixture, tracksTreeLifecycle)
+    premountAll(fixture, outer, inner, leaf, other)
+    scroll(fixture, Rect(0, 0, 10, 50))
+    scroll(fixture, Rect(0, 100, 10, 110))
+    assertThat(fixture.queuedReleases.toLongArrayList()).containsExactly(leaf.id, other.id)
+
+    fixture.releaseQueued(deadlineNs) { nowNs }
+
+    assertThat(fixture.extensionState.ownsReference(leaf.id)).isFalse()
+    return Triple(fixture, listOf(inner.id, outer.id), other.id)
+  }
+
+  // With the switch on, a drain keeps its own queued order and does not release a host right after
+  // its child: child, never-seen item, host, one per pass.
+  @Test
+  fun `a drain releases in its queued order with the lifecycle switch`() =
+      withQueuedReleases(4) {
+        assertThat(drainReleasedAfterEachPass(tracksTreeLifecycle = true))
+            .containsExactly(listOf(11L), listOf(11L, 12L), listOf(10L, 11L, 12L))
+      }
+
+  // Control, switch off: the same order.
+  @Test
+  fun `a drain releases in its queued order without the lifecycle switch`() =
+      withQueuedReleases(4) {
+        assertThat(drainReleasedAfterEachPass(tracksTreeLifecycle = false))
+            .containsExactly(listOf(11L), listOf(11L, 12L), listOf(10L, 11L, 12L))
+      }
+
+  /** Drains [premountedDrainTree] one queued item per pass; returns the released ids per pass. */
+  private fun drainReleasedAfterEachPass(tracksTreeLifecycle: Boolean): List<List<Long>> {
+    val (fixture, host, child, unseen) = premountedDrainTree(tracksTreeLifecycle)
+    scrollPastTop(fixture)
+    detach(fixture)
+    assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isTrue()
+    assertThat(fixture.queuedReleases.toLongArrayList())
+        .containsExactly(child.id, unseen.id, host.id)
+    val releasedAfterEachPass = mutableListOf<List<Long>>()
+    repeat(3) {
+      var now = 0L
+      fixture.releaseQueued(deadlineNs = 1L) { now++ }
+      releasedAfterEachPass.add(
+          listOf(host, child, unseen)
+              .filter { output -> !fixture.extensionState.ownsReference(output.id) }
+              .map { output -> output.id },
+      )
+    }
+    return releasedAfterEachPass
+  }
 
   @Test
   fun `host whose child another extension keeps mounted is kept by the drain`() =
@@ -2807,8 +3099,10 @@ class IncrementalMountExtensionTest {
         assertThat(fixture.queuedReleases.isEmpty()).isTrue()
       }
 
-  // Lean model trace premount_cursor_overshoot_index_fault (contract A7): bind; attach [0,30);
-  // gap frame whose premount mount re-enters a pass [20,60) on the same tree; scroll back [0,30).
+  // Legacy premount: attach [0,30), then one gap worker frame whose premount of the bottom item
+  // runs a pass [20,60) on the same tree from that item's mount, which already moves the tops
+  // cursor; then scroll back to [0,30). With the switch on, the premount advances the cursor only
+  // if it still points at the item, so the cursor stays in range.
   @Test
   fun `legacy premount keeps the tops cursor in range when its mount re-enters a pass`() {
     withAdvancePremountCursorOnlyIfUnchanged(true) {
@@ -2816,7 +3110,8 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // The same trace without the fix: the cursor overshoots and the scroll back reads past the end.
+  // Old behaviour, switch off: the premount advances the moved cursor again, past the end, and the
+  // scroll back throws an IndexOutOfBoundsException.
   @Test
   fun `legacy premount overshoots the tops cursor when its mount re-enters a pass without the fix`() {
     withAdvancePremountCursorOnlyIfUnchanged(false) {
@@ -2829,8 +3124,8 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // Lean model trace a7_relayout_route (contract A7): as above, but the premount mount commits a
-  // new layout, so the cursor is re-derived for another input.
+  // As above, but the premount's mount commits a new layout, so the cursor is re-derived for
+  // another input; the premount leaves it as re-derived.
   @Test
   fun `legacy premount keeps the tops cursor in range when its mount commits a new layout`() {
     withAdvancePremountCursorOnlyIfUnchanged(true) {
@@ -2838,7 +3133,8 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // The same trace without the fix: the cursor re-derived for the new input overshoots it.
+  // Old behaviour, switch off: the premount advances the re-derived cursor again, and it overshoots
+  // the new input.
   @Test
   fun `legacy premount overshoots the tops cursor when its mount commits a new layout without the fix`() {
     withAdvancePremountCursorOnlyIfUnchanged(false) {
@@ -2851,9 +3147,9 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // Lean model trace premount_cursor_overshoot_blank (contract A7): bind; gap frame whose premount
-  // mount re-enters the attach layout pass [0,30); scroll [20,60). The bottom item enters and must
-  // be mounted.
+  // Legacy premount on a registered tree: the first gap worker ask premounts the top item, and that
+  // mount runs the attach layout pass [0,30), which moves the tops cursor; then a scroll to
+  // [20,60). The bottom item enters the screen and must be mounted.
   @Test
   fun `legacy premount does not skip an entering item when its mount re-enters a pass`() {
     withAdvancePremountCursorOnlyIfUnchanged(true) {
@@ -2861,7 +3157,8 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // The same trace without the fix: the bottom item is skipped and stays unmounted on screen.
+  // Old behaviour, switch off: the premount advances the moved cursor again, so the bottom item is
+  // skipped and stays unmounted on screen.
   @Test
   fun `legacy premount skips an entering item when its mount re-enters a pass without the fix`() {
     withAdvancePremountCursorOnlyIfUnchanged(false) {
@@ -2869,9 +3166,9 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // Contract A7 on the bottoms cursor: attach [30,60), so the tops cursor is at the end and the
-  // premount takes the top item from the bottoms cursor; its mount re-enters a pass [0,40) on the
-  // same tree; scroll back [30,60).
+  // The same on the bottoms cursor: attach [30,60), so the tops cursor is at the end and the
+  // premount takes the top item from the bottoms cursor; that item's mount runs a pass [0,40) on
+  // the same tree; then scroll back to [30,60). The bottoms cursor stays in range.
   @Test
   fun `legacy premount keeps the bottoms cursor in range when its mount re-enters a pass`() {
     withAdvancePremountCursorOnlyIfUnchanged(true) {
@@ -2879,8 +3176,8 @@ class IncrementalMountExtensionTest {
     }
   }
 
-  // The same trace without the fix: the bottoms cursor goes below 0 and the scroll back reads
-  // before the start.
+  // Old behaviour, switch off: the bottoms cursor goes below 0 and the scroll back reads before the
+  // start.
   @Test
   fun `legacy premount moves the bottoms cursor below 0 when its mount re-enters a pass without the fix`() {
     withAdvancePremountCursorOnlyIfUnchanged(false) {
@@ -2984,9 +3281,8 @@ class IncrementalMountExtensionTest {
   }
 
   /**
-   * Attaches the rect
-   * [0,30), runs one legacy gap worker frame whose premount of the bottom item runs [reenter], then
-   * scrolls back to [0,30) and checks the cursor and the content on screen.
+   * Attaches the rect [0,30), runs one legacy gap worker frame whose premount of the bottom item
+   * runs `reenter`, then scrolls back to [0,30) and checks the cursor and the content on screen.
    */
   private fun premountWhoseMountReentersThenScrollBack(
       reenter: (CostAwarePremountFixture) -> Unit,
@@ -3089,7 +3385,7 @@ class IncrementalMountExtensionTest {
     (fixture.extensionState.rootHost as View).layout(0, 0, 10, 60)
     fixture.extension.onRegisterForPremount(fixture.extensionState, null)
 
-    // One gap worker frame with room for a single ask (model: gap budget 1).
+    // One gap worker frame with room for a single ask.
     fixture.extension.premountNext(fixture.extensionState)
 
     scroll(fixture, Rect(0, 20, 10, 60))
@@ -3266,7 +3562,7 @@ class IncrementalMountExtensionTest {
     }
 
     /** A host with a leaf, and a leaf further down that is premounted but never seen. */
-    private fun premountedDrainTree(): DrainTree {
+    private fun premountedDrainTree(tracksTreeLifecycle: Boolean = false): DrainTree {
       val host = output(id = 10, index = 1, top = 0, bottom = 30)
       val child = output(id = 11, index = 2, top = 20, hostOutput = host, hostId = host.id)
       val unseen = output(id = 12, index = 3, top = 300)
@@ -3275,8 +3571,21 @@ class IncrementalMountExtensionTest {
           hostOutputIds = setOf(host.id),
           mode = COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN,
       )
+      setTracksTreeLifecycle(fixture, tracksTreeLifecycle)
       premountAll(fixture, host, child, unseen)
       return DrainTree(fixture, host, child, unseen)
+    }
+
+    /**
+     * Sets the tree's gap worker lifecycle switch, which among others releases emptied hosts. Set
+     * either way by the tests that state a host policy, so they do not depend on its default.
+     */
+    private fun setTracksTreeLifecycle(fixture: CostAwarePremountFixture, enabled: Boolean) {
+      IncrementalMountExtension.setTreeSettings(
+          fixture.extensionState,
+          maxPendingOffscreenReleases = null,
+          tracksTreeLifecycle = enabled,
+      )
     }
 
     private fun MutableLongList.toLongArrayList(): List<Long> =

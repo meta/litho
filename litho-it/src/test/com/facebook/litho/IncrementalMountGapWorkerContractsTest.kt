@@ -28,6 +28,7 @@ import com.facebook.litho.config.UnmountOnDetach
 import com.facebook.litho.flexbox.flex
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.view.wrapInView
 import com.facebook.rendercore.RenderCoreSystrace
 import com.facebook.rendercore.extensions.VisibilityChangeReason
 import com.facebook.rendercore.incrementalmount.GapWorkerMode
@@ -673,6 +674,395 @@ class IncrementalMountGapWorkerContractsTest {
     return lithoView
   }
 
+  // A detach with UnmountOnDetach.Always leaves nothing mounted for good. Within a release cap,
+  // here the tree's own and in the next test the process-wide one, it only queues the items, so the
+  // frame that detached the row does not pay for them: the gap worker releases them over the next
+  // frames.
+  @Test
+  fun `a detach with a per-tree release cap queues everything for the gap worker`() {
+    val trace = detachShownRow(treeCap = 8, globalCap = 0, tracksTreeLifecycle = true)
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterFrames).containsExactly(false, false, false, false, false)
+  }
+
+  @Test
+  fun `a detach with a process-wide release cap queues everything for the gap worker`() {
+    val trace = detachShownRow(treeCap = null, globalCap = 32, tracksTreeLifecycle = true)
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterFrames).containsExactly(false, false, false, false, false)
+  }
+
+  // Unregistered right after the detach, as when the row is recycled before a frame: the unregister
+  // releases what is queued at once.
+  @Test
+  fun `a detach with a release cap then an unregister leaves nothing mounted`() {
+    val trace = detachShownRow(
+        treeCap = 8,
+        globalCap = 0,
+        tracksTreeLifecycle = true,
+        unregisterAfterDetach = true,
+    )
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterUnregister).containsExactly(false, false, false, false, false)
+    assertThat(trace.afterFrames).containsExactly(false, false, false, false, false)
+  }
+
+  // A cap of 0 queues nothing, so the detach releases everything at once.
+  @Test
+  fun `a detach with a release cap of 0 unmounts everything at once`() {
+    val trace = detachShownRow(treeCap = 0, globalCap = 32, tracksTreeLifecycle = true)
+
+    assertThat(trace.afterDetach).containsExactly(false, false, false, false, false)
+  }
+
+  // The detach pass itself unmounts nothing within the cap, items premounted and never shown
+  // included; the gap worker then releases all of them.
+  @Test
+  fun `a detach with a release cap unmounts nothing in the detach pass, premounted items included`() {
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Always,
+        maxPendingOffscreenReleases = 8,
+        tracksTreeLifecycle = true,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    runFrames()
+    // Item 0 was seen; items 1 to 4 were premounted and never shown.
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+    val unbound = mutableListOf<Int>()
+    onItemUnbind = { index -> unbound.add(index) }
+
+    container.removeView(lithoView)
+    assertThat(unbound).describedAs("unmounted by the detach pass").isEmpty()
+    runFrames()
+    onItemUnbind = {}
+
+    assertThat(mountedItems(5)).containsExactly(false, false, false, false, false)
+  }
+
+  // A row attached but never on screen, here moved below its parent's bounds before it registers,
+  // is away once detached: the gap worker releases everything its detach queued and premounts
+  // nothing back.
+  @Test
+  fun `a detach of a row that was never shown leaves nothing mounted`() {
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Always,
+        maxPendingOffscreenReleases = 8,
+        tracksTreeLifecycle = true,
+    )
+    lithoView.translationY = 1000f
+    lithoView.onRegisterForPremount(0L)
+    runFrames()
+    assertThat(mountedItems(5)).describedAs("premounted").containsOnly(true)
+    val rebound = mutableListOf<Int>()
+    onItemBind = { index -> rebound.add(index) }
+
+    container.removeView(lithoView)
+    runFrames()
+    onItemBind = {}
+
+    assertThat(mountedItems(5)).containsOnly(false)
+    assertThat(rebound).describedAs("mounted again by the gap worker").isEmpty()
+  }
+
+  // A row back in the window before the gap worker ran keeps what its detach queued: nothing is
+  // unmounted, and nothing has to be mounted again.
+  @Test
+  fun `a row back before the gap worker ran keeps what its detach queued`() {
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        unmountOnDetach = UnmountOnDetach.Always,
+        maxPendingOffscreenReleases = 8,
+        tracksTreeLifecycle = true,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 100))
+    runFrames()
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+    val rebound = mutableListOf<Int>()
+    onItemBind = { index -> rebound.add(index) }
+    val unbound = mutableListOf<Int>()
+    onItemUnbind = { index -> unbound.add(index) }
+
+    container.removeView(lithoView)
+    container.addView(lithoView, 0, FrameLayout.LayoutParams(WIDTH, 100))
+    runFrames()
+    onItemBind = {}
+    onItemUnbind = {}
+
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+    assertThat(unbound).describedAs("unmounted").isEmpty()
+    assertThat(rebound).describedAs("mounted again").isEmpty()
+  }
+
+  // A pass nested in an item's own premount mount, here one started by the mount moving the row,
+  // queues that item as scrolled past before it counts as premounted. A detach right after still
+  // leaves nothing mounted: the gap worker releases that item too.
+  @Test
+  fun `a detach releases an item queued by a pass nested in its own premount`() {
+    assertThat(detachAfterPassNestedInPremount(tracksTreeLifecycle = true)).containsOnly(false)
+  }
+
+  // The same item when the row is unregistered right after the detach: released at once.
+  @Test
+  fun `an unregister releases an item queued by a pass nested in its own premount`() {
+    assertThat(
+        detachAfterPassNestedInPremount(tracksTreeLifecycle = true) { lithoView ->
+          lithoView.onUnregisterForPremount()
+          assertThat(mountedItems(5)).describedAs("after the unregister").containsOnly(false)
+        },
+    )
+        .containsOnly(false)
+  }
+
+  // The same item when the row is back before the gap worker ran: kept, like the rest.
+  @Test
+  fun `a row back before the gap worker ran keeps an item queued by a pass nested in its own premount`() {
+    assertThat(
+        detachAfterPassNestedInPremount(tracksTreeLifecycle = true) { lithoView ->
+          container.addView(lithoView, 0, FrameLayout.LayoutParams(WIDTH, 100))
+        },
+    )
+        .containsOnly(true)
+  }
+
+  // Old behaviour, switch off: the detach releases only what was seen, and the premounted items
+  // stay on the detached row.
+  @Test
+  fun `a detach after a pass nested in a premount keeps the premounted items without the fix`() {
+    assertThat(detachAfterPassNestedInPremount(tracksTreeLifecycle = false))
+        .containsExactly(false, true, true, true, true)
+  }
+
+  /**
+   * Shows five items in a 100-tall view clipped to its top 20 by its parent, with a release cap of
+   * 8, registers it and shows [0, 15). In the gap worker frame that premounts items 1 to 4, item
+   * 4's mount moves the row 1 px to the left, and the pass that starts queues item 4 while it is
+   * being premounted. Then detaches the row before the worker's next frame, runs `afterDetach`,
+   * runs a few frames and returns what is mounted.
+   */
+  private fun detachAfterPassNestedInPremount(
+      tracksTreeLifecycle: Boolean,
+      afterDetach: (LithoView) -> Unit = {},
+  ): List<Boolean> {
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Always,
+        maxPendingOffscreenReleases = 8,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    var armed = true
+    onItemBind = { index ->
+      if (armed && index == 4) {
+        armed = false
+        lithoView.translationX = -1f
+      }
+    }
+
+    // Task by task: the worker's next frame would take item 4 from the queue before the detach.
+    repeat(MAX_TASKS) {
+      if (armed) {
+        shadowOf(Looper.getMainLooper()).runOneTask()
+      }
+    }
+    onItemBind = {}
+    assertThat(armed).describedAs("item 4 premounted").isFalse()
+    assertThat(mountedItems(5)).describedAs("before the detach").containsOnly(true)
+
+    container.removeView(lithoView)
+    afterDetach(lithoView)
+    runFrames()
+
+    return mountedItems(5)
+  }
+
+  // Old behaviour, switch off: every item stays mounted on the detached row, and the gap worker
+  // releases them over the next frames.
+  @Test
+  fun `a detach with a per-tree release cap leaves the items to the gap worker without the fix`() {
+    val trace = detachShownRow(treeCap = 8, globalCap = 0, tracksTreeLifecycle = false)
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterFrames).containsExactly(false, false, false, false, false)
+  }
+
+  @Test
+  fun `a detach with a process-wide release cap leaves the items to the gap worker without the fix`() {
+    val trace = detachShownRow(treeCap = null, globalCap = 32, tracksTreeLifecycle = false)
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterFrames).containsExactly(false, false, false, false, false)
+  }
+
+  // Old behaviour, switch off: a row unregistered before a frame clears the queue without releasing
+  // it, so its items stay mounted on the detached row until it is torn down.
+  @Test
+  fun `a detach with a release cap then an unregister leaves the items mounted without the fix`() {
+    val trace = detachShownRow(
+        treeCap = 8,
+        globalCap = 0,
+        tracksTreeLifecycle = false,
+        unregisterAfterDetach = true,
+    )
+
+    assertThat(trace.afterDetach).containsExactly(true, true, true, true, true)
+    assertThat(trace.afterFrames).containsExactly(true, true, true, true, true)
+  }
+
+  // Control, without the fix: without a cap the detach releases everything at once.
+  @Test
+  fun `a detach without a release cap unmounts everything at once`() {
+    val trace = detachShownRow(treeCap = null, globalCap = 0, tracksTreeLifecycle = false)
+
+    assertThat(trace.afterDetach).containsExactly(false, false, false, false, false)
+  }
+
+  /**
+   * What is mounted right after a detach, right after the unregister that may follow, and later.
+   */
+  private class DetachTrace(
+      val afterDetach: List<Boolean>,
+      val afterUnregister: List<Boolean>,
+      val afterFrames: List<Boolean>,
+  )
+
+  /**
+   * Shows five items fully on screen in a registered COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT
+   * tree with UnmountOnDetach.Always, so every item was seen (none is PREMOUNTED), then removes the
+   * row from its parent, optionally unregisters it, and runs a few frames.
+   */
+  private fun detachShownRow(
+      treeCap: Int?,
+      globalCap: Int,
+      tracksTreeLifecycle: Boolean,
+      unregisterAfterDetach: Boolean = false,
+  ): DetachTrace {
+    IncrementalMountExtensionConfigs.maxPendingOffscreenReleases = globalCap
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        unmountOnDetach = UnmountOnDetach.Always,
+        maxPendingOffscreenReleases = treeCap,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 100))
+    runFrames()
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+
+    container.removeView(lithoView)
+    val afterDetach = mountedItems(5)
+    if (unregisterAfterDetach) {
+      lithoView.onUnregisterForPremount()
+    }
+    val afterUnregister = mountedItems(5)
+    runFrames()
+    return DetachTrace(afterDetach, afterUnregister, mountedItems(5))
+  }
+
+  // Once the gap worker has released a queued item, the item's host, now empty and off screen, is
+  // released too, instead of staying mounted until the tree is torn down.
+  @Test
+  fun `the empty host of a released queued item is released too`() {
+    assertThat(hostsAfterItemZeroScrollsOff(treeCap = 8, tracksTreeLifecycle = true)).isEqualTo(4)
+  }
+
+  // Old behaviour, switch off: the empty host stays.
+  @Test
+  fun `the empty host of a released queued item stays without the fix`() {
+    assertThat(hostsAfterItemZeroScrollsOff(treeCap = 8, tracksTreeLifecycle = false)).isEqualTo(5)
+  }
+
+  // The same with a cap of 0, so the item is released inside the scroll: its emptied host is
+  // queued and released by the gap worker.
+  @Test
+  fun `the empty host of an item released at once is released by the gap worker`() {
+    assertThat(hostsAfterItemZeroScrollsOff(treeCap = 0, tracksTreeLifecycle = true)).isEqualTo(4)
+  }
+
+  @Test
+  fun `the empty host of an item released at once stays without the fix`() {
+    assertThat(hostsAfterItemZeroScrollsOff(treeCap = 0, tracksTreeLifecycle = false)).isEqualTo(5)
+  }
+
+  /**
+   * Five items, each in its own host, with [treeCap] as the tree's own release cap; item 0 is moved
+   * off screen and a few frames run. Returns how many hosts are still mounted in the root.
+   */
+  private fun hostsAfterItemZeroScrollsOff(treeCap: Int, tracksTreeLifecycle: Boolean): Int {
+    IncrementalMountExtensionConfigs.maxPendingOffscreenReleases = 0
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Never,
+        maxPendingOffscreenReleases = treeCap,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+        content = HostedContent(itemCount = 5),
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    runFrames()
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+    assertThat(lithoView.childCount).describedAs("hosts before").isEqualTo(5)
+
+    lithoView.translationY = -65f
+    runFrames()
+    assertThat(mountedItems(5)[0]).describedAs("item 0 released").isFalse()
+
+    return lithoView.childCount
+  }
+
+  // A detach empties every host at once; the gap worker then releases the hosts, and when the row
+  // is back it premounts everything again, hosts included: neither the detach nor the hosts'
+  // release counts as the user scrolling past.
+  @Test
+  fun `a row whose detach emptied its hosts gets everything back when it returns`() {
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Always,
+        tracksTreeLifecycle = true,
+        content = HostedContent(itemCount = 5),
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    runFrames()
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+
+    container.removeView(lithoView)
+    runFrames()
+    assertThat(mountedItems(5)).describedAs("after the detach").containsOnly(false)
+    assertThat(lithoView.childCount).describedAs("hosts after the detach").isEqualTo(0)
+
+    container.addView(lithoView, 0, FrameLayout.LayoutParams(WIDTH, 100))
+    runFrames()
+    assertThat(mountedItems(5)).describedAs("after the return").containsOnly(true)
+    assertThat(lithoView.childCount).describedAs("hosts after the return").isEqualTo(5)
+  }
+
   /**
    * Moves the view up so item 0 is off screen; later passes see the same viewport, [65, 85).
    * Returns whether item 0 is mounted right after the move and after a few frames.
@@ -791,6 +1181,15 @@ class IncrementalMountGapWorkerContractsTest {
     }
   }
 
+  /** Like [Content], but each item sits in its own host view. */
+  private inner class HostedContent(private val itemCount: Int) : KComponent() {
+    override fun ComponentScope.render(): Component = Column {
+      for (index in 0 until itemCount) {
+        child(Column(style = Style.flex(shrink = 0f).wrapInView()) { child(Item(index)) })
+      }
+    }
+  }
+
   private inner class Item(private val index: Int) : PrimitiveComponent() {
     override fun PrimitiveComponentScope.render(): LithoPrimitive = LithoPrimitive(
         layoutBehavior = FixedSizeLayoutBehavior(WIDTH, ITEM_HEIGHT),
@@ -818,5 +1217,6 @@ class IncrementalMountGapWorkerContractsTest {
     const val WIDTH = 100
     const val ITEM_HEIGHT = 20
     const val FRAMES = 10
+    const val MAX_TASKS = 20
   }
 }

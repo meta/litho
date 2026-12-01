@@ -18,6 +18,7 @@ package com.facebook.rendercore.incrementalmount
 
 import androidx.collection.MutableLongIntMap
 import androidx.collection.MutableLongList
+import androidx.collection.MutableLongSet
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -92,10 +93,18 @@ internal class PremountLifecycle {
    */
   val pendingReleases: MutableLongList = MutableLongList(0)
 
+  /**
+   * Items in [pendingReleases] whose release must not record RELEASED, because what left them to
+   * release was not the user scrolling past, e.g. an item queued by a detach or a host it emptied.
+   * Such an item is released even if it was premounted and never shown.
+   */
+  val pendingReleasesWithoutRecord: MutableLongSet = MutableLongSet(0)
+
   /** The tree registered for premount. Clears all state. */
   fun startSession(): PremountSession {
     stateByOutputId.clear()
     pendingReleases.clear()
+    pendingReleasesWithoutRecord.clear()
     return newSession().also { session = it }
   }
 
@@ -114,6 +123,7 @@ internal class PremountLifecycle {
     session = null
     stateByOutputId.clear()
     pendingReleases.clear()
+    pendingReleasesWithoutRecord.clear()
   }
 
   fun currentSession(): PremountSession? = session
@@ -181,29 +191,34 @@ internal class PremountLifecycle {
 
   /**
    * An item whose reference is held left the screen. [releasePremounted] releases a PREMOUNTED item
-   * too, recorded like a SEEN one, for a tree that is being emptied.
+   * too, recorded like a SEEN one, for a tree that is being emptied. Without [recordReleased] the
+   * item goes back to untracked instead of RELEASED, for a release that is not the user scrolling
+   * past it, so the gap worker may premount it again.
    */
   fun beginOffscreenRelease(
       session: PremountSession,
       id: Long,
       releasePremounted: Boolean = false,
+      recordReleased: Boolean = true,
   ): ReleaseDecision {
     if (!isCurrent(session)) {
       return ReleaseDecision.STALE
     }
+    val releaseDecision =
+        if (recordReleased) ReleaseDecision.RELEASE_AND_RECORD else ReleaseDecision.RELEASE
     return when (stateOf(id)) {
       // Off screen until the user reaches it; teardown and layout changes still release it.
       State.PREMOUNTED ->
           if (releasePremounted) {
             stateByOutputId.remove(id)
-            ReleaseDecision.RELEASE_AND_RECORD
+            releaseDecision
           } else {
             ReleaseDecision.RETAIN
           }
       State.SEEN -> {
         // Absence lets a reentrant visible event publish a newer fact before completion.
         stateByOutputId.remove(id)
-        ReleaseDecision.RELEASE_AND_RECORD
+        releaseDecision
       }
       State.RELEASED,
       null -> ReleaseDecision.RELEASE
