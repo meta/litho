@@ -181,6 +181,54 @@ class CustomLayoutScreenshotTest {
       CollageLayoutExample(),
   )
 
+  @Test
+  fun `attachment grid, one photo`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-1.png",
+      296,
+      LayoutDirection.LTR,
+      AttachmentGridLayoutExample(1),
+  )
+
+  @Test
+  fun `attachment grid, two photos`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-2.png",
+      296,
+      LayoutDirection.LTR,
+      AttachmentGridLayoutExample(2),
+  )
+
+  @Test
+  fun `attachment grid, three photos`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-3.png",
+      296,
+      LayoutDirection.LTR,
+      AttachmentGridLayoutExample(3),
+  )
+
+  @Test
+  fun `attachment grid, three photos, right to left`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-3-rtl.png",
+      296,
+      LayoutDirection.RTL,
+      AttachmentGridLayoutExample(3),
+  )
+
+  @Test
+  fun `attachment grid, four photos`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-4.png",
+      296,
+      LayoutDirection.LTR,
+      AttachmentGridLayoutExample(4),
+  )
+
+  @Test
+  fun `attachment grid, six photos`() = assertMatchesGolden(
+      "custom-layout-attachment-grid-6.png",
+      296,
+      LayoutDirection.LTR,
+      AttachmentGridLayoutExample(6),
+  )
+
   /**
    * Renders [sample] exactly [widthDp] wide in [direction], on white with an 8 dp margin, and
    * compares it with the golden [fileName], or records it there in record mode.

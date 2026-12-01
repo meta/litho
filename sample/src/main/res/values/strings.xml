@@ -40,6 +40,12 @@
     <item quantity="one" description="Screen reader text for a badge counting one new item. %d is the count."><xliff:g id="count" example="1">%d</xliff:g> new item</item>
     <item quantity="other" description="Screen reader text for a badge counting two or more new items. %d is the count."><xliff:g id="count" example="3">%d</xliff:g> new items</item>
   </plurals>
+  <string name="custom_layout_photo_angel_of_the_north" description="Screen reader text for a photo of the Angel of the North, a large steel sculpture of an angel in Gateshead, England">Angel of the North</string>
+  <string name="custom_layout_photo_eilean_donan" description="Screen reader text for a photo of Eilean Donan, a castle on a small island in the Scottish Highlands">Eilean Donan Castle</string>
+  <string name="custom_layout_photo_radcliffe_camera" description="Screen reader text for a photo of the Radcliffe Camera, a round domed library building in Oxford, England">Radcliffe Camera</string>
+  <string name="custom_layout_photo_st_michaels_mount" description="Screen reader text for a photo of St Michael's Mount, a tidal island with a castle in Cornwall, England">St Michael\'s Mount</string>
+  <string name="custom_layout_photo_glenfinnan_viaduct" description="Screen reader text for a photo of a steam train crossing the Glenfinnan Viaduct, a curved railway bridge in the Scottish Highlands">Glenfinnan Viaduct</string>
+  <string name="custom_layout_photo_giants_causeway" description="Screen reader text for a photo of the Giant's Causeway, a coast of hexagonal basalt columns in Northern Ireland">Giant\'s Causeway</string>
   <string name="litho_sample_animation_content_overview_label" description="Tab label for the overview page in the Litho AnimatedContent animation sample">Overview</string>
   <string name="litho_sample_animation_content_pipeline_label" description="Tab label for the pipeline page in the Litho AnimatedContent animation sample">Pipeline</string>
   <string name="litho_sample_animation_content_review_label" description="Tab label for the review page in the Litho AnimatedContent animation sample">Review</string>

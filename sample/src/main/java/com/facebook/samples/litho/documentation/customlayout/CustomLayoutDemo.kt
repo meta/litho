@@ -55,17 +55,29 @@ import com.facebook.yoga.YogaJustify
  * Shows a custom layout sample in a card, inside a dashed outline that marks the width it's given,
  * with a caption saying what to try and controls for the layout direction and that width, which
  * starts at the card's full width. With [showsFit], a third control switches between an exact width
- * and an at-most one.
+ * and an at-most one. With more than one of [samples], a control titled [samplesTitle] picks which
+ * is shown, starting at [selectedSample].
  */
 class CustomLayoutDemo(
     private val caption: String,
-    private val sample: Component,
+    private val samples: List<Pair<String, Component>>,
     private val showsFit: Boolean = false,
+    private val samplesTitle: String = "",
+    private val selectedSample: Int = 0,
 ) : KComponent() {
+
+  constructor(
+      caption: String,
+      sample: Component,
+      showsFit: Boolean = false,
+  ) : this(caption, listOf("" to sample), showsFit)
+
   override fun ComponentScope.render(): Component {
     val isRtl = useState { false }
     val width = useState { DemoWidth.FULL }
     val isExact = useState { true }
+    val sampleIndex = useState { selectedSample }
+    val sample = samples[sampleIndex.value].second
     val outlinePx = 1.dp.toPixels()
     val dashPx = 4.dp.toPixels()
     val roomOutline =
@@ -142,6 +154,13 @@ class CustomLayoutDemo(
               width.update(DemoWidth.entries[index])
             },
         )
+        if (samples.size > 1) {
+          child(
+              SegmentedControl(samplesTitle, samples.map { it.first }, sampleIndex.value) { index ->
+                sampleIndex.update(index)
+              },
+          )
+        }
         if (showsFit) {
           child(
               SegmentedControl(

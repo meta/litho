@@ -25,6 +25,7 @@ import com.facebook.litho.widget.ComponentCreator
 import com.facebook.samples.litho.common.playground.PlaygroundComponent
 import com.facebook.samples.litho.documentation.customlayout.ActionBarLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.AlignedColumnLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.AttachmentGridLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.BadgeOverlayLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CollageLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CustomLayoutDemo
@@ -632,6 +633,24 @@ class Demos {
                                             "it. Unbounded: every photo is one row. Photos: " +
                                             "Wikimedia Commons contributors, CC BY-SA.",
                                     sample = CollageLayoutExample(),
+                                ),
+                        ),
+                        SingleDemo(
+                            name = "Attachment Grid",
+                            component =
+                                CustomLayoutDemo(
+                                    caption =
+                                        "Pick how many photos: one fills the width, two sit side " +
+                                            "by side, three share a row, four make a 2×2 grid, " +
+                                            "and the rest are counted on the fourth. Every slot " +
+                                            "is the same square, and each photo is cropped to " +
+                                            "fill it.",
+                                    samples =
+                                        listOf(1, 2, 3, 4, 6).map { count ->
+                                          "$count" to AttachmentGridLayoutExample(count)
+                                        },
+                                    samplesTitle = "Photos",
+                                    selectedSample = 2,
                                 ),
                         ),
                     ),
