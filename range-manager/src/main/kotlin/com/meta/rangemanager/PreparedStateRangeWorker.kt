@@ -16,7 +16,7 @@
 
 package com.meta.rangemanager
 
-import android.util.Log
+import com.facebook.debug.log.BLog
 import com.meta.systrace.NoOpSystracer
 import com.meta.systrace.Systracer
 import com.meta.systrace.trace
@@ -774,7 +774,7 @@ internal class PreparedStateRangeWorker<Position : Any, Range : Any, K : Any>(
       throw failure
     }
     try {
-      Log.e(TAG, message, failure)
+      BLog.e(TAG, message, failure)
     } catch (_: RuntimeException) {
       // android.util.Log is a throwing stub in host-side unit tests.
     }
