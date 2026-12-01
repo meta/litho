@@ -44,6 +44,11 @@
     <item quantity="one" description="Screen reader text for a pill showing one reaction to a comment. %d is the count."><xliff:g id="count" example="1">%d</xliff:g> reaction</item>
     <item quantity="other" description="Screen reader text for a pill showing two or more reactions to a comment. %d is the count."><xliff:g id="count" example="24">%d</xliff:g> reactions</item>
   </plurals>
+  <string name="custom_layout_table_item" description="Header of the column of item names in an order summary table">Item</string>
+  <string name="custom_layout_table_quantity" description="Header, abbreviated, of the column of how many of each item were ordered in an order summary table">Qty</string>
+  <string name="custom_layout_table_price" description="Header of the column of each item's price for one, in an order summary table">Price</string>
+  <string name="custom_layout_table_total" description="Header of the column of each item's price times its quantity, in an order summary table">Total</string>
+  <string name="custom_layout_table_order_total" description="Label of the last row of an order summary table, which shows the amount for the whole order">Order total</string>
   <string name="custom_layout_photo_angel_of_the_north" description="Screen reader text for a photo of the Angel of the North, a large steel sculpture of an angel in Gateshead, England">Angel of the North</string>
   <string name="custom_layout_photo_eilean_donan" description="Screen reader text for a photo of Eilean Donan, a castle on a small island in the Scottish Highlands">Eilean Donan Castle</string>
   <string name="custom_layout_photo_radcliffe_camera" description="Screen reader text for a photo of the Radcliffe Camera, a round domed library building in Oxford, England">Radcliffe Camera</string>

@@ -277,6 +277,22 @@ class CustomLayoutScreenshotTest {
       ProfileHeaderLayoutExample(),
   )
 
+  @Test
+  fun `table, wide`() = assertMatchesGolden(
+      "custom-layout-table-wide.png",
+      296,
+      LayoutDirection.LTR,
+      TableLayoutExample(),
+  )
+
+  @Test
+  fun `table, narrow`() = assertMatchesGolden(
+      "custom-layout-table-narrow.png",
+      180,
+      LayoutDirection.LTR,
+      TableLayoutExample(),
+  )
+
   /**
    * Renders [sample] exactly [widthDp] wide in [direction], on white with an 8 dp margin, and
    * compares it with the golden [fileName], or records it there in record mode.

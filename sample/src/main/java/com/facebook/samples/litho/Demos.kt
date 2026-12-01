@@ -35,6 +35,7 @@ import com.facebook.samples.litho.documentation.customlayout.EqualSplitLayoutExa
 import com.facebook.samples.litho.documentation.customlayout.FacepileLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FlowRowLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.ProfileHeaderLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.TableLayoutExample
 import com.facebook.samples.litho.integration.actionhandler.ActionHandlerComponent
 import com.facebook.samples.litho.integration.dataflow.DataFlowComponent
 import com.facebook.samples.litho.integration.listpagination.PaginatedGridComponent
@@ -681,6 +682,17 @@ class Demos {
                                             "its height changes, and the avatar stays centred on " +
                                             "the cover's bottom edge, half over the cover.",
                                     sample = ProfileHeaderLayoutExample(),
+                                ),
+                        ),
+                        SingleDemo(
+                            name = "Table",
+                            component =
+                                CustomLayoutDemo(
+                                    caption =
+                                        "Each column is as wide as its widest cell, measured by " +
+                                            "the layout. Narrow the width: the table keeps its " +
+                                            "size, and the box scrolls sideways as well as down.",
+                                    sample = TableLayoutExample(),
                                 ),
                         ),
                     ),
