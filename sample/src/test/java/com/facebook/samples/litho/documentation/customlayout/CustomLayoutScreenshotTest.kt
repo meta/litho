@@ -157,6 +157,30 @@ class CustomLayoutScreenshotTest {
       BadgeOverlayLayoutExample(),
   )
 
+  @Test
+  fun `collage, wide`() = assertMatchesGolden(
+      "custom-layout-collage-wide.png",
+      296,
+      LayoutDirection.LTR,
+      CollageLayoutExample(),
+  )
+
+  @Test
+  fun `collage, narrow`() = assertMatchesGolden(
+      "custom-layout-collage-narrow.png",
+      180,
+      LayoutDirection.LTR,
+      CollageLayoutExample(),
+  )
+
+  @Test
+  fun `collage, narrow, right to left`() = assertMatchesGolden(
+      "custom-layout-collage-narrow-rtl.png",
+      180,
+      LayoutDirection.RTL,
+      CollageLayoutExample(),
+  )
+
   /**
    * Renders [sample] exactly [widthDp] wide in [direction], on white with an 8 dp margin, and
    * compares it with the golden [fileName], or records it there in record mode.

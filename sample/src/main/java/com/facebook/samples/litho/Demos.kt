@@ -26,6 +26,7 @@ import com.facebook.samples.litho.common.playground.PlaygroundComponent
 import com.facebook.samples.litho.documentation.customlayout.ActionBarLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.AlignedColumnLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.BadgeOverlayLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.CollageLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CustomLayoutDemo
 import com.facebook.samples.litho.documentation.customlayout.EqualSplitLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FacepileLayoutExample
@@ -620,6 +621,17 @@ class Demos {
                                             "over the avatar. Unbounded: the row is as wide as its " +
                                             "content.",
                                     sample = BadgeOverlayLayoutExample(),
+                                ),
+                        ),
+                        SingleDemo(
+                            name = "Collage",
+                            component =
+                                CustomLayoutDemo(
+                                    caption =
+                                        "Narrow the width: the photos regroup so every row fills " +
+                                            "it. Unbounded: every photo is one row. Photos: " +
+                                            "Wikimedia Commons contributors, CC BY-SA.",
+                                    sample = CollageLayoutExample(),
                                 ),
                         ),
                     ),

@@ -53,8 +53,9 @@ import com.facebook.yoga.YogaJustify
 
 /**
  * Shows a custom layout sample in a card, inside a dashed outline that marks the width it's given,
- * with a caption saying what to try and controls for the layout direction and that width. With
- * [showsFit], a third control switches between an exact width and an at-most one.
+ * with a caption saying what to try and controls for the layout direction and that width, which
+ * starts at the card's full width. With [showsFit], a third control switches between an exact width
+ * and an at-most one.
  */
 class CustomLayoutDemo(
     private val caption: String,
@@ -63,7 +64,7 @@ class CustomLayoutDemo(
 ) : KComponent() {
   override fun ComponentScope.render(): Component {
     val isRtl = useState { false }
-    val width = useState { DemoWidth.WIDE }
+    val width = useState { DemoWidth.FULL }
     val isExact = useState { true }
     val outlinePx = 1.dp.toPixels()
     val dashPx = 4.dp.toPixels()
@@ -88,6 +89,10 @@ class CustomLayoutDemo(
               Column(alignItems = alignItems, style = room.width(180.dp)) { child(sample) }
           DemoWidth.WIDE ->
               Column(alignItems = alignItems, style = room.width(296.dp)) { child(sample) }
+          DemoWidth.FULL ->
+              Column(alignItems = alignItems, style = room.alignSelf(YogaAlign.STRETCH)) {
+                child(sample)
+              }
           DemoWidth.UNBOUNDED ->
               HorizontalScroll(
                   child = Column(alignItems = alignItems, style = room) { child(sample) },
@@ -156,6 +161,7 @@ class CustomLayoutDemo(
 private enum class DemoWidth(val label: String) {
   NARROW("Narrow"),
   WIDE("Wide"),
+  FULL("Full"),
   UNBOUNDED("Unbounded"),
 }
 
