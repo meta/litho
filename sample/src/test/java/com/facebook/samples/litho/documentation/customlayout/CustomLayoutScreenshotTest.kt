@@ -229,6 +229,38 @@ class CustomLayoutScreenshotTest {
       AttachmentGridLayoutExample(6),
   )
 
+  @Test
+  fun `comment reaction, short`() = assertMatchesGolden(
+      "custom-layout-comment-reaction-short.png",
+      296,
+      LayoutDirection.LTR,
+      CommentReactionLayoutExample(CommentLength.SHORT),
+  )
+
+  @Test
+  fun `comment reaction, long`() = assertMatchesGolden(
+      "custom-layout-comment-reaction-long.png",
+      296,
+      LayoutDirection.LTR,
+      CommentReactionLayoutExample(CommentLength.LONG),
+  )
+
+  @Test
+  fun `comment reaction, long, narrow`() = assertMatchesGolden(
+      "custom-layout-comment-reaction-long-narrow.png",
+      180,
+      LayoutDirection.LTR,
+      CommentReactionLayoutExample(CommentLength.LONG),
+  )
+
+  @Test
+  fun `comment reaction, medium, right to left`() = assertMatchesGolden(
+      "custom-layout-comment-reaction-medium-rtl.png",
+      296,
+      LayoutDirection.RTL,
+      CommentReactionLayoutExample(CommentLength.MEDIUM),
+  )
+
   /**
    * Renders [sample] exactly [widthDp] wide in [direction], on white with an 8 dp margin, and
    * compares it with the golden [fileName], or records it there in record mode.

@@ -40,6 +40,10 @@
     <item quantity="one" description="Screen reader text for a badge counting one new item. %d is the count."><xliff:g id="count" example="1">%d</xliff:g> new item</item>
     <item quantity="other" description="Screen reader text for a badge counting two or more new items. %d is the count."><xliff:g id="count" example="3">%d</xliff:g> new items</item>
   </plurals>
+  <plurals name="custom_layout_reactions" description="Screen reader text for a pill on a comment showing reaction emoji and how many people reacted. %d is the number of reactions.">
+    <item quantity="one" description="Screen reader text for a pill showing one reaction to a comment. %d is the count."><xliff:g id="count" example="1">%d</xliff:g> reaction</item>
+    <item quantity="other" description="Screen reader text for a pill showing two or more reactions to a comment. %d is the count."><xliff:g id="count" example="24">%d</xliff:g> reactions</item>
+  </plurals>
   <string name="custom_layout_photo_angel_of_the_north" description="Screen reader text for a photo of the Angel of the North, a large steel sculpture of an angel in Gateshead, England">Angel of the North</string>
   <string name="custom_layout_photo_eilean_donan" description="Screen reader text for a photo of Eilean Donan, a castle on a small island in the Scottish Highlands">Eilean Donan Castle</string>
   <string name="custom_layout_photo_radcliffe_camera" description="Screen reader text for a photo of the Radcliffe Camera, a round domed library building in Oxford, England">Radcliffe Camera</string>

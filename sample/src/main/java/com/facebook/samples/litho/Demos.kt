@@ -28,6 +28,8 @@ import com.facebook.samples.litho.documentation.customlayout.AlignedColumnLayout
 import com.facebook.samples.litho.documentation.customlayout.AttachmentGridLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.BadgeOverlayLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CollageLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.CommentLength
+import com.facebook.samples.litho.documentation.customlayout.CommentReactionLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CustomLayoutDemo
 import com.facebook.samples.litho.documentation.customlayout.EqualSplitLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FacepileLayoutExample
@@ -651,6 +653,22 @@ class Demos {
                                         },
                                     samplesTitle = "Photos",
                                     selectedSample = 2,
+                                ),
+                        ),
+                        SingleDemo(
+                            name = "Comment Reaction",
+                            component =
+                                CustomLayoutDemo(
+                                    caption =
+                                        "Pick a comment and narrow the width: the bubble wraps " +
+                                            "its text, and the reaction stays on the bubble's " +
+                                            "bottom-end corner. RTL: it moves to the bottom-left.",
+                                    samples =
+                                        CommentLength.entries.map { length ->
+                                          length.label to CommentReactionLayoutExample(length)
+                                        },
+                                    samplesTitle = "Comment",
+                                    selectedSample = 1,
                                 ),
                         ),
                     ),
