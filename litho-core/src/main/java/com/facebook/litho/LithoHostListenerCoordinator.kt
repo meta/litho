@@ -118,14 +118,22 @@ class LithoHostListenerCoordinator(private val mountDelegateTarget: MountDelegat
     endNotifyVisibleBoundsChangedSection()
   }
 
-  internal fun enableIncrementalMount(mode: GapWorkerMode) {
-    // A reused LithoView keeps its first mode until unmountAllItems drops this coordinator.
-    if (incrementalMountExtensionState != null) {
-      return
-    }
-
-    incrementalMountExtensionState =
-        mountDelegateTarget.registerMountExtension(IncrementalMountExtension.getInstance(mode))
+  /**
+   * Registers incremental mount in [mode] and gives it the tree's settings. A reused LithoView
+   * keeps its first mode until unmountAllItems drops this coordinator, but the settings follow the
+   * tree it mounts now.
+   */
+  @Suppress("DEPRECATION") // registerMountExtension is kept for Litho's own extensions, as here.
+  internal fun enableIncrementalMount(
+      mode: GapWorkerMode,
+      maxPendingOffscreenReleases: Int? = null,
+  ) {
+    val extensionState =
+        incrementalMountExtensionState
+            ?: mountDelegateTarget
+                .registerMountExtension(IncrementalMountExtension.getInstance(mode))
+                .also { registered -> incrementalMountExtensionState = registered }
+    IncrementalMountExtension.setTreeSettings(extensionState, maxPendingOffscreenReleases)
   }
 
   internal fun disableIncrementalMount() {

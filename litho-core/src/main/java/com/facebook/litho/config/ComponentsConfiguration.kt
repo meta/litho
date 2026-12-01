@@ -46,6 +46,13 @@ internal constructor(
      * that also releases seen items as they leave the screen. See [GapWorkerMode].
      */
     @JvmField val gapWorkerMode: GapWorkerMode = GapWorkerMode.OFF,
+    /**
+     * How many off-screen items this tree may queue for the gap worker to release in spare frame
+     * time, instead of releasing them inside the scroll; past that the oldest is released at once.
+     * `0` releases every item at once. Applies to the gap worker modes that unmount incrementally.
+     * Null uses the process-wide `IncrementalMountExtensionConfigs.maxPendingOffscreenReleases`.
+     */
+    @JvmField val maxPendingOffscreenReleases: Int? = null,
     /** The handler [ComponentTree] will be used to run the pre-allocation process */
     @JvmField val preAllocationHandler: PreAllocationHandler? = null,
     /** Whether the [com.facebook.rendercore.MountState] can be mounted using incremental mount. */
@@ -763,6 +770,11 @@ internal constructor(
     /** See [ComponentsConfiguration.gapWorkerMode]. */
     fun gapWorkerMode(mode: GapWorkerMode): Builder = apply {
       config = config.copy(gapWorkerMode = mode)
+    }
+
+    /** See [ComponentsConfiguration.maxPendingOffscreenReleases]. */
+    fun maxPendingOffscreenReleases(maxPending: Int?): Builder = apply {
+      config = config.copy(maxPendingOffscreenReleases = maxPending)
     }
 
     fun componentHostPoolingPolicy(poolingPolicy: PoolingPolicy): Builder = apply {

@@ -2663,6 +2663,44 @@ class IncrementalMountExtensionTest {
         assertThat(fixture.queuedReleases.size).isEqualTo(1)
       }
 
+  // A tree's own cap replaces the process-wide one when a drain stops, too.
+  @Test
+  fun `stopping a drain keeps at most the tree's own queue cap`() =
+      withQueuedReleases(8) { assertThat(queuedAfterStoppedDrain(treeCap = 1)).isEqualTo(1) }
+
+  // Control: without a cap of its own the tree keeps up to the process-wide cap, 8 here.
+  @Test
+  fun `stopping a drain keeps the process-wide queue cap without a cap of its own`() =
+      withQueuedReleases(8) { assertThat(queuedAfterStoppedDrain(treeCap = null)).isEqualTo(3) }
+
+  /**
+   * Drains three seen items of a tree with [treeCap] as its own cap, then attaches its root again.
+   * Returns how many releases stay queued.
+   */
+  private fun queuedAfterStoppedDrain(treeCap: Int?): Int {
+    val first = output(id = 11, index = 1, top = 0)
+    val second = output(id = 12, index = 2, top = 10)
+    val third = output(id = 13, index = 3, top = 20)
+    val fixture = createCostAwareFixture(
+        listOf(first, second, third),
+        mode = COST_AWARE_PREMOUNT_WITH_OFFSCREEN_DRAIN,
+    )
+    IncrementalMountExtension.setTreeSettings(
+        fixture.extensionState,
+        maxPendingOffscreenReleases = treeCap,
+    )
+    scrollPastTop(fixture)
+    fixture.extension.onUnbind(fixture.extensionState)
+    assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isTrue()
+    assertThat(fixture.queuedReleases.size).isEqualTo(3)
+
+    FrameLayout(ApplicationProvider.getApplicationContext())
+        .addView(fixture.extensionState.rootHost as View)
+
+    assertThat(fixture.extension.prepareOffscreenDrain(fixture.extensionState)).isFalse()
+    return fixture.queuedReleases.size
+  }
+
   @Test
   fun `tree that was never shown is not drained when unbound`() =
       withQueuedReleases(4) {

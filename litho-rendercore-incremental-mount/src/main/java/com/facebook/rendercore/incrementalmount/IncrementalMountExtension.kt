@@ -523,7 +523,7 @@ class IncrementalMountExtension(
     if (state.offscreenDrain == OffscreenDrain.DRAINING && lifecycle != null) {
       val pending = lifecycle.pendingReleases
       val queuedBefore = pending.size
-      val maxPending = IncrementalMountExtensionConfigs.maxPendingOffscreenReleases
+      val maxPending = maxPendingOffscreenReleases(state)
       var kept = 0
       for (i in 0 until pending.size) {
         val id = pending[i]
@@ -1294,6 +1294,12 @@ class IncrementalMountExtension(
      * visible rect is empty, until a pass with a visible rect.
      */
     internal var keptItemsWithoutVisibleRect: Boolean = false
+
+    /**
+     * This tree's cap on off-screen items queued for the gap worker to release, or null to use
+     * [IncrementalMountExtensionConfigs.maxPendingOffscreenReleases]; see [setTreeSettings].
+     */
+    internal var maxPendingOffscreenReleases: Int? = null
   }
 
   companion object {
@@ -1329,6 +1335,20 @@ class IncrementalMountExtension(
         emptyVisibleRectIntent: EmptyVisibleRectIntent,
     ) {
       extensionState.state.emptyVisibleRectIntent = emptyVisibleRectIntent
+    }
+
+    /**
+     * Gives this tree its own settings. [maxPendingOffscreenReleases] caps the off-screen items it
+     * queues for the gap worker to release, null for the process-wide
+     * [IncrementalMountExtensionConfigs.maxPendingOffscreenReleases], `0` to release them at once.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @JvmStatic
+    fun setTreeSettings(
+        extensionState: ExtensionState<IncrementalMountExtensionState>,
+        maxPendingOffscreenReleases: Int?,
+    ) {
+      extensionState.state.maxPendingOffscreenReleases = maxPendingOffscreenReleases
     }
 
     @JvmStatic
@@ -1666,7 +1686,7 @@ class IncrementalMountExtension(
         output: IncrementalMountOutput,
         localVisibleRect: Rect,
     ): Boolean {
-      val maxPending = IncrementalMountExtensionConfigs.maxPendingOffscreenReleases
+      val maxPending = maxPendingOffscreenReleases(extensionState.state)
       val lifecycle = extensionState.state.premountLifecycle
       if (maxPending <= 0 || lifecycle == null) {
         return maybeReleaseOffscreenReference(extensionState, output, true)
@@ -1978,6 +1998,11 @@ class IncrementalMountExtension(
       state.previousBottomsIndex =
           binarySearchBottomBoundary(localVisibleRect.top, byBottomBounds, mountableOutputCount)
     }
+
+    /** This tree's cap on queued off-screen releases; see [setTreeSettings]. */
+    private fun maxPendingOffscreenReleases(state: IncrementalMountExtensionState): Int =
+        state.maxPendingOffscreenReleases
+            ?: IncrementalMountExtensionConfigs.maxPendingOffscreenReleases
 
     private fun getGapWorker(
         state: ExtensionState<IncrementalMountExtensionState>,

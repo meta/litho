@@ -1314,7 +1314,11 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
     if (hasTree) {
       if (isIncrementalMountEnabled) {
-        coordinator.enableIncrementalMount(configuration?.gapWorkerMode ?: GapWorkerMode.OFF)
+        val config = configuration
+        coordinator.enableIncrementalMount(
+            config?.gapWorkerMode ?: GapWorkerMode.OFF,
+            config?.maxPendingOffscreenReleases,
+        )
       } else {
         coordinator.disableIncrementalMount()
       }
