@@ -445,9 +445,8 @@ class RecyclerBinder private constructor(builder: Builder) :
 
   @GuardedBy("this") private var currentBatch: AsyncBatch? = null
 
-  // Set when detach() finds inserts still waiting in a batch and releases their trees, until the
-  // binder is attached again. Meanwhile no pending insert layout starts and no async batch is
-  // applied.
+  // Set by detach() until the binder is attached again. Meanwhile pending inserts are not laid out
+  // and async batches are not applied.
   @GuardedBy("this") private var hasReleasedPendingInserts = false
 
   // Set when the binder was attached again before it was measured; measure() lays them out then.
@@ -747,12 +746,9 @@ class RecyclerBinder private constructor(builder: Builder) :
     val pendingInserts =
         if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
           synchronized(this) {
-                val holders = getPendingInsertHolders()
                 // Held back from here, so an insert added before a posted release runs waits too.
-                if (holders.isNotEmpty()) {
-                  hasReleasedPendingInserts = true
-                }
-                holders to attachCount
+                hasReleasedPendingInserts = true
+                getPendingInsertHolders() to attachCount
               }
               .takeIf { (holders, _) -> holders.isNotEmpty() }
         } else {
