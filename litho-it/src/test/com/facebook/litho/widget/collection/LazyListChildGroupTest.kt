@@ -343,6 +343,44 @@ abstract class LazyListChildGroupTestCases(enableNewCollection: Boolean) {
     assertThat(seen.last()).isEqualTo("b")
   }
 
+  @Test
+  fun `reparenting a group keeps its state effect and row id`() {
+    val state = java.util.concurrent.atomic.AtomicReference<State<Int>>()
+    val effects = mutableListOf<String>()
+
+    @Suppress("KComponentHookCallsite")
+    fun LazyListChildrenScope.moving() {
+      childGroup(id = "moving") {
+        val current = useState { 0 }
+        state.set(current)
+        useEffect(Unit) {
+          effects.add("attach")
+          onCleanup { effects.add("detach") }
+        }
+        child(id = "row", component = Text("${current.value}"))
+      }
+    }
+
+    class Owner(private val underFirst: Boolean) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "first") { if (underFirst) moving() }
+        childGroup(id = "second") { if (!underFirst) moving() }
+      }
+    }
+
+    val view = lithoTestRule.render(widthPx = 500, heightPx = 1000) { Owner(true) }
+    lithoTestRule.act(view) { state.get().update { 7 } }
+    lithoTestRule.idle()
+    assertThat(state.get().value).isEqualTo(7)
+
+    lithoTestRule.act(view) { view.setRoot(Owner(false)) }
+    lithoTestRule.idle()
+    assertThat(state.get().value).isEqualTo(7)
+    assertThat(effects).containsExactly("attach")
+    assertThat(view.findCollectionComponent()?.items?.map { it.id })
+        .containsExactly(ChildGroupRowId("moving", "row"))
+  }
+
   // Packaged lint cannot see this helper's separate synchronous childGroup render scope.
   @Suppress("KComponentHookCallsite")
   private fun LazyListChildrenScope.counterGroup(

@@ -26,6 +26,15 @@ Write reusable helpers as extensions of `LazyListChildrenScope`, as `postGroup` 
 
 A group body runs whenever the list renders. A state update inside a group re-renders the list; rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
 
+:::caution `useSaveableState` in a group body needs an explicit key
+Without a key, a group body's `useSaveableState` values are not saved per group: every group in a list saves under the same key, whatever its id. Until this is fixed:
+
+- **Two or more groups in one list:** none of their values is saved, and after the activity is recreated every group starts from its initial value. Each save logs `LithoSaveableState:DuplicateKey`.
+- **One group:** its value is saved, but after recreation it is restored to whichever group is then in the list, even one with a different id, so a group can get another group's value.
+
+To save a value in a group body, pass a key that is unique to the group, such as its id: `useSaveableState(key = "comments:$postId") { ... }`. Otherwise use `useState`, which keeps each group's own state while the list is alive, or keep the value in the rows, whose `useSaveableState` is saved per row id.
+:::
+
 ## Recursive groups
 
 A group helper can call itself, which replaces a `@GroupSectionSpec` that nests itself. Each comment thread below is a group with its own expanded state and its own `onNearEnd`, at any depth, and the top row jumps to a thread with `scrollToIdInGroup`.
@@ -51,7 +60,7 @@ Where a row is declared decides which TreeProps it reads. A group body and the r
 
 ## Ids and scrolling
 
-A row id only needs to be unique within its group, so two groups can both have a row called `"title"`. A group id must be unique across the whole list.
+A row id only needs to be unique within its group, so two groups can both have a row called `"title"`. A group id must be unique across the whole list. Moving a group to another parent keeps its hook state.
 
 To scroll to a row inside a group, pass both ids to the controller: `controller.scrollToIdInGroup(post.id, "title")`. For a row in a nested group, pass the id of the group that declares the row, not an enclosing group's. Rows outside any group keep using `scrollToId(id)`.
 

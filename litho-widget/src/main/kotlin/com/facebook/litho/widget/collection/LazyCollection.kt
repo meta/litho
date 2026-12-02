@@ -516,42 +516,61 @@ private fun ComponentScope.useFlattenedChildGroups(
             "enableTreePropsRenderScheduling; with either off, their rows ignore group TreeProps.",
     )
   }
-  val flattened = LazyCollectionChildren()
-  useAppendRows(children, groupId = null, into = flattened, groupIds = HashSet(), listTreeProps)
-  return flattened
-}
-
-@Hook
-private fun ComponentScope.useAppendRows(
-    children: LazyCollectionChildren,
-    groupId: Any?,
-    into: LazyCollectionChildren,
-    groupIds: MutableSet<Any>,
-    listTreeProps: TreePropContainer?,
-) {
+  val into = LazyCollectionChildren()
+  val groupIds = HashSet<Any>()
+  // Every group enters its hook scope from this loop, not from its parent's, so a group that moves
+  // to another parent keeps its state.
+  val levels = ArrayDeque<GroupLevel>()
+  levels.addLast(GroupLevel(children, groupId = null, onEnd = null))
   into.inheritGeneratedIds(children)
-  val rows = children.collectionChildren
-  var next = 0
-  children.childGroups?.forEach { group ->
-    while (next < group.position) {
-      into.addResolved(rows[next++].inGroup(groupId, listTreeProps))
+  while (levels.isNotEmpty()) {
+    val level = levels.last()
+    val group = level.appendRowsUntilNextGroup(into, listTreeProps)
+    if (group == null) {
+      levels.removeLast()
+      level.onEnd?.invoke()
+      continue
     }
     val key = uniqueGroupKey(group.id) { it in groupIds }
     groupIds.add(key)
     val start = into.size
     // Ranges are kept parent-before-child, the order Sections dispatches its events in.
     val rangeIndex = into.childGroupRangeCount
-    withNewScope(key) {
-      val scope = LazyListChildGroupScope(this, group.treeProps).apply(group.content)
-      useAppendRows(scope.children, key, into, groupIds, listTreeProps)
-      if (scope.hasEvents) {
-        val state = useState { ChildGroupEventState() }.value
-        into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into, state))
-      }
-    }
+    val (scope, state) =
+        withNewScope(key) {
+          val scope = LazyListChildGroupScope(this, group.treeProps).apply(group.content)
+          scope to if (scope.hasEvents) useState { ChildGroupEventState() }.value else null
+        }
+    into.inheritGeneratedIds(scope.children)
+    levels.addLast(
+        GroupLevel(scope.children, key) {
+          if (state != null) into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into, state))
+        },
+    )
   }
-  while (next < rows.size) {
-    into.addResolved(rows[next++].inGroup(groupId, listTreeProps))
+  return into
+}
+
+/** A group's rows and nested groups, appended in order as the flattening loop reaches them. */
+private class GroupLevel(
+    private val children: LazyCollectionChildren,
+    private val groupId: Any?,
+    val onEnd: (() -> Unit)?,
+) {
+  private val rows = children.collectionChildren
+  private var nextRow = 0
+  private var nextGroup = 0
+
+  /** Appends the rows before the next group and returns that group, or appends the rest. */
+  fun appendRowsUntilNextGroup(
+      into: LazyCollectionChildren,
+      listTreeProps: TreePropContainer?,
+  ): ChildGroup? {
+    val group = children.childGroups?.getOrNull(nextGroup)
+    val end = group?.position ?: rows.size
+    while (nextRow < end) into.addResolved(rows[nextRow++].inGroup(groupId, listTreeProps))
+    if (group != null) nextGroup++
+    return group
   }
 }
 
