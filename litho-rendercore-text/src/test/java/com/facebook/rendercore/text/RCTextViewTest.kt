@@ -1367,6 +1367,56 @@ class RCTextViewTest {
     }
   }
 
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun `a tap clicks the span drawn under it when the view has padding`() {
+    // |  top padding (30 px)   |  <- tap here: nothing is drawn, nothing is clicked
+    // |#sunsetvibes            |  <- tap here: clicks #sunsetvibes
+    // |plain                   |
+    val clicked = ArrayList<String>()
+    val textView = renderTwoLinesWithTagOnFirst(clicked, paddingTopPx = 30, paddingLeftPx = 15)
+    val firstLineMiddleY = 30 + textView.layout!!.getLineBottom(0) / 2f
+    val tagMiddleX = 15 + textView.layout!!.getPrimaryHorizontal(6)
+
+    tap(textView, x = tagMiddleX, y = 10f)
+    assertThat(clicked).isEmpty()
+
+    tap(textView, x = tagMiddleX, y = firstLineMiddleY)
+    assertThat(clicked).containsExactly("#sunsetvibes")
+  }
+
+  private fun renderTwoLinesWithTagOnFirst(
+      clicked: ArrayList<String>,
+      paddingTopPx: Int,
+      paddingLeftPx: Int,
+  ): RCTextView {
+    val text = Spannable.Factory.getInstance().newSpannable("#sunsetvibes\nplain")
+    text.setSpan(
+        object : ClickableSpan() {
+          override fun onClick(widget: View) {
+            clicked.add("#sunsetvibes")
+          }
+        },
+        0,
+        12,
+        0,
+    )
+    renderCoreTestRule
+        .useRootNode(
+            RichTextPrimitive(id = 1, text = text, style = TextStyle().apply { textSize = 20 }),
+        )
+        .setSizePx(200, 200)
+        .render()
+    val textView = (renderCoreTestRule.rootHost as HostView).getChildAt(0) as RCTextView
+    textView.setPadding(paddingLeftPx, paddingTopPx, 0, 0)
+    return textView
+  }
+
+  private fun tap(textView: RCTextView, x: Float, y: Float) {
+    textView.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, x, y, 0))
+    textView.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, x, y, 0))
+  }
+
   private fun setupWidthTestTextLayout(): Layout {
     val layout: Layout = mock()
 

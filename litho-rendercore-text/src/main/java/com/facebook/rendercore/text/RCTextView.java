@@ -1261,15 +1261,19 @@ public class RCTextView extends ViewGroup {
     }
 
     if (mClickableSpanExpandedOffset > 0) {
-      return getClickableSpanInProximityToClick(x, y);
+      return getClickableSpanInProximityToClick(
+          x - getTotalPaddingLeft(), y - getTotalPaddingTop());
     }
     return null;
   }
 
   private int getTextOffsetAt(int x, int y) {
-    // Adjust for any canvas translations
-    y = (int) (y - mLayoutTranslationY);
-    x = (int) (x - mLayoutTranslationX);
+    // Like legacy Text, touches in the padding never reach the text.
+    if (y < getPaddingTop() || y > getHeight() - getPaddingBottom()) {
+      return -1;
+    }
+    x -= getTotalPaddingLeft();
+    y -= getTotalPaddingTop();
     final int line = mLayout.getLineForVertical(y);
 
     final float left;
@@ -1987,7 +1991,7 @@ public class RCTextView extends ViewGroup {
       final RectF rectF = new RectF();
       mLayout.getSelectionPath(start, selectionPathEnd, path);
       path.computeBounds(rectF, /* unused */ true);
-      rectF.offset(mLayoutTranslationX, mLayoutTranslationY);
+      rectF.offset(getTotalPaddingLeft(), getTotalPaddingTop());
       rectF.round(outRect);
       return outRect;
     }

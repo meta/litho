@@ -17,6 +17,7 @@
 package com.facebook.litho.widget
 
 import android.content.Context
+import android.graphics.Rect
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -35,6 +36,7 @@ import com.facebook.litho.KComponent
 import com.facebook.litho.Style
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
+import com.facebook.litho.core.padding
 import com.facebook.litho.core.width
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.layout.flexbox.Column
@@ -222,6 +224,21 @@ class TextSpanAccessibilityParityTest(private val usePrimitiveText: Boolean) {
         .isFalse()
   }
 
+  @Test
+  fun `a span's bounds sit below the text's top padding`() {
+    // |  top padding (40 px)   |
+    // |tap here                |  <- the "tap" node starts here, not at the top of the view
+    val spanned = SpannableString("tap here").apply { setSpan(plainSpan(), 0, 3, 0) }
+    val testLithoView = lithoTestRule.render {
+      textWithSpans(spanned, accessibleClickableSpans = true, paddingTopPx = 40)
+    }
+    val node = testLithoView.accessibilityProbe().nodes().single { it.isVirtual }.info()
+
+    val spanBounds = Rect().also { node.getBoundsInScreen(it) }
+    val lithoViewTop = IntArray(2).also { testLithoView.lithoView.getLocationOnScreen(it) }[1]
+    assertThat(spanBounds.top - lithoViewTop).isGreaterThanOrEqualTo(40)
+  }
+
   private fun findRCTextView(view: View): RCTextView? {
     if (view is RCTextView) {
       return view
@@ -263,6 +280,7 @@ class TextSpanAccessibilityParityTest(private val usePrimitiveText: Boolean) {
       spanned: Spanned,
       accessibleClickableSpans: Boolean,
       maxLines: Int = Int.MAX_VALUE,
+      paddingTopPx: Int = 0,
   ): Component =
       object : KComponent() {
         override fun ComponentScope.render(): Component = Column {
@@ -272,7 +290,7 @@ class TextSpanAccessibilityParityTest(private val usePrimitiveText: Boolean) {
                   accessibleClickableSpans = accessibleClickableSpans,
                   maxLines = maxLines,
                   ellipsize = if (maxLines == 1) TextUtils.TruncateAt.END else null,
-                  style = Style.width(SIZE.px).height(SIZE.px),
+                  style = Style.width(SIZE.px).height(SIZE.px).padding(top = paddingTopPx.px),
               ),
           )
         }
