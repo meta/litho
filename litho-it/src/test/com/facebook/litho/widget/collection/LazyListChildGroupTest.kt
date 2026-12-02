@@ -24,8 +24,10 @@ import com.facebook.litho.State
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.layout.flexbox.Column
+import com.facebook.litho.onCleanup
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.useEffect
 import com.facebook.litho.useState
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
@@ -202,6 +204,45 @@ abstract class LazyListChildGroupTestCases(enableNewCollection: Boolean) {
 
     val layoutManager = controller.recyclerView?.layoutManager as LinearLayoutManager
     assertThat(layoutManager.findFirstVisibleItemPosition()).isEqualTo(25)
+  }
+
+  @Test
+  fun `an effect in a group attaches with the group and detaches when the group is removed`() {
+    val calls = mutableListOf<String>()
+    lateinit var count: State<Int>
+
+    class Owner(private val showGroup: Boolean) : KComponent() {
+      // Packaged lint predates childGroup; its body runs synchronously during the list's render.
+      @Suppress("KComponentHookInDeferredLambda")
+      override fun ComponentScope.render(): Component = LazyList {
+        child(id = "top", component = Text("top"))
+        if (showGroup) {
+          childGroup(id = "group") {
+            count = useState { 0 }
+            useEffect(Unit) {
+              calls.add("attach")
+              onCleanup { calls.add("detach") }
+            }
+            child(id = "row", component = Text("${count.value}"))
+          }
+        }
+      }
+    }
+
+    val testLithoView = lithoTestRule.render(widthPx = 500, heightPx = 1000) { Owner(true) }
+    lithoTestRule.idle()
+    lithoTestRule.act(testLithoView) { count.update(5) }
+    lithoTestRule.idle()
+    assertThat(calls).containsExactly("attach")
+
+    testLithoView.setRoot(Owner(false))
+    lithoTestRule.idle()
+    assertThat(calls).containsExactly("attach", "detach")
+
+    testLithoView.setRoot(Owner(true))
+    lithoTestRule.idle()
+    assertThat(calls).containsExactly("attach", "detach", "attach")
+    assertThat(count.value).isEqualTo(0)
   }
 
   // Packaged lint cannot see this helper's separate synchronous childGroup render scope.
