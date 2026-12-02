@@ -40,6 +40,8 @@ import com.facebook.rendercore.utils.areObjectsEquivalent
  */
 @Hook
 fun ComponentScope.useEffect(vararg deps: Any?, onAttach: () -> CleanupFunc?) {
+  // Otherwise the effect would join the finished render's list and never attach.
+  checkHostedScopeInRender()
   val entries = useEffectEntries ?: ArrayList()
   useEffectEntries = entries
   val uniqueId: Any = HookGlobalKey(context.globalKey, requireCurrentHookKey(), RenderScope.Resolve)

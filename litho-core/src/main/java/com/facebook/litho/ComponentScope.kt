@@ -65,7 +65,11 @@ private constructor(
    * hook data, so a later `useState` fails and a later `useEffect` is silently lost.
    */
   @ExperimentalLithoApi
-  protected constructor(host: ComponentScope) : this(host.context, host.requireHookState())
+  protected constructor(host: ComponentScope) : this(host.context, host.requireHookState()) {
+    isHosted = true
+  }
+
+  private var isHosted = false
 
   // Shared with every scope created for this render with the hosted constructor. Null while
   // enableLazyListChildGroups is off: this scope then keeps its hook data in the fields below.
@@ -118,8 +122,17 @@ private constructor(
   internal val resolveContext: ResolveContext
     get() =
         checkNotNull(_resolveContext) {
-          "ResolveContext not found in scope. Did you forget to call ComponentScope.withResolveContext?"
+          if (isHosted) {
+            HOSTED_SCOPE_OUTSIDE_RENDER
+          } else {
+            "ResolveContext not found in scope. Did you forget to call ComponentScope.withResolveContext?"
+          }
         }
+
+  /** Fails when a hosted scope is used after the render that created it. */
+  internal fun checkHostedScopeInRender() {
+    check(!isHosted || _resolveContext != null) { HOSTED_SCOPE_OUTSIDE_RENDER }
+  }
 
   /**
    * The resolve version inherited from the parent tree's resolve pass.
@@ -547,3 +560,7 @@ private object VisitedHookKeysPool {
     }
   }
 }
+
+private const val HOSTED_SCOPE_OUTSIDE_RENDER =
+    "A hook was called on a hosted ComponentScope after the render that created it. Don't keep a " +
+        "hosted scope beyond that render."

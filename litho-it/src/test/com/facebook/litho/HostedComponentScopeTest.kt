@@ -29,6 +29,7 @@ import com.facebook.litho.view.viewTag
 import com.facebook.rendercore.dp
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -263,5 +264,32 @@ class HostedComponentScopeTest(private val enableLazyListChildGroups: Boolean) {
 
     assertThat(blockState.value).isEqualTo(0)
     assertThat(calls).containsExactly("attach", "detach", "attach")
+  }
+
+  @Test
+  fun `a hosted scope kept past its render fails on useEffect and useState`() {
+    lateinit var hosted: HostedScope
+    lateinit var lateEffect: () -> Unit
+    lateinit var lateState: () -> Unit
+
+    class TestComponent : KComponent() {
+      @Suppress("KComponentHookInDeferredLambda")
+      override fun ComponentScope.render(): Component? {
+        hosted = HostedScope(this)
+        lateEffect = { hosted.useEffect(Unit) { null } }
+        lateState = { hosted.useState { 0 } }
+        return null
+      }
+    }
+
+    lithoTestRule.render { TestComponent() }
+
+    assertThatThrownBy { lateEffect() }
+        .isInstanceOf(IllegalStateException::class.java)
+        .hasMessageContaining("after the render that created it")
+    assertThat(hosted.useEffectEntries).isNull()
+    assertThatThrownBy { lateState() }
+        .isInstanceOf(IllegalStateException::class.java)
+        .hasMessageContaining("after the render that created it")
   }
 }
