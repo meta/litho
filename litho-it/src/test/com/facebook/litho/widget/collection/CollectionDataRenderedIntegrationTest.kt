@@ -137,14 +137,43 @@ class CollectionDataRenderedIntegrationTest(private val gated: Boolean) {
     assertThat(early).containsExactly(Report("v1", true, true))
   }
 
+  @Test
+  fun invisibleWindowDeliversAppliedChangeWithoutDrawing() {
+    val host = rule.render(widthPx = 100, heightPx = 100) { Owner(0, false) }
+    rule.idle()
+    val view = checkNotNull(controller.recyclerView)
+    showWindow(view)
+    draw(view)
+    listReports.clear()
+
+    dispatchWindowVisibility(view, false)
+    assertThat(view.isAttachedToWindow).isTrue()
+    assertThat(view.windowVisibility).isNotEqualTo(View.VISIBLE)
+    view.suppressLayout(true)
+    try {
+      host.setRootAndSizeSpecSync(Owner(1, false), spec, spec)
+      assertThat(view.hasPendingAdapterUpdates()).isTrue()
+      rule.idle()
+      assertThat(listReports).containsExactly(Report("v1", true, true))
+    } finally {
+      view.suppressLayout(false)
+    }
+    draw(view)
+    assertThat(listReports).containsExactly(Report("v1", true, true))
+  }
+
   private fun showWindow(view: RecyclerView) {
+    dispatchWindowVisibility(view, true)
+    assertThat(view.windowVisibility).isEqualTo(View.VISIBLE)
+  }
+
+  private fun dispatchWindowVisibility(view: RecyclerView, visible: Boolean) {
     val viewRoot = checkNotNull(view.rootView.parent)
     viewRoot.javaClass
         .getMethod("dispatchAppVisibility", Boolean::class.javaPrimitiveType)
-        .invoke(viewRoot, true)
+        .invoke(viewRoot, visible)
     view.rootView.requestLayout()
     rule.idle()
-    assertThat(view.windowVisibility).isEqualTo(View.VISIBLE)
   }
 
   private fun draw(view: View) {

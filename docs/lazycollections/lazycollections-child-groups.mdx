@@ -49,12 +49,12 @@ A group replaces `@OnCreateTreeProp` by assigning a TreeProp in its body. Declar
 ```kotlin
 childGroup(id = post.id) {
   SomeTreeProp.value = newValue
-  legacyTreePropOf<FbPrivacyContext>().value = FbPrivacyContext()
+  legacyTreePropOf<PostTheme>().value = useCached(post.theme) { PostTheme(post.theme) }
   children(items = post.items, id = { it.id }) { ItemRow(it) }
 }
 ```
 
-When a provided value changes or is removed, affected rows render with the new value or fall back to the value in their enclosing scope. A deferred row factory can run again when its TreeProp environment or row metadata changes, even if its explicit `deps` are unchanged.
+When a provided value changes or is removed, affected rows render with the new value or fall back to the value in their enclosing scope. A deferred row factory can run again when its TreeProp environment or row metadata changes, even if its explicit `deps` are unchanged. A new instance counts as a change unless it is equal to the old one, so cache provided objects that do not implement `equals`.
 
 Where a row is declared decides which TreeProps it reads. A group body and the rows and factories in it read the collection's TreeProps, including a `TreePropProvider` around the `LazyList`, and see a changed outer value when the list renders again. Top-level rows behave as in a list without groups: their factories read the owner's TreeProps, which don't include a `TreePropProvider` declared in the same render, and a top-level row that is kept doesn't see a changed outer value, as in Sections. Moving a row into a group can change what its factory reads.
 

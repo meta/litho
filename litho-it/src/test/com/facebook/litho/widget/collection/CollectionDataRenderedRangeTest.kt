@@ -48,6 +48,7 @@ class CollectionDataRenderedRangeTest {
   private val controller = LazyCollectionController()
   private val group = mutableListOf<Pair<Int, Int>>()
   private val list = mutableListOf<Triple<Int, Int, Int>>()
+  private var replacementNearViewportCalls = 0
 
   private inner class Owner(private val version: Int, private val withGroup: Boolean) :
       KComponent() {
@@ -63,7 +64,11 @@ class CollectionDataRenderedRangeTest {
           child(id = "old-row", component = Text("old:$version"))
         }
       } else {
-        child(id = "different-row", component = Text("different"))
+        child(
+            id = "different-row",
+            component = Text("different"),
+            onNearViewport = OnNearCallback { replacementNearViewportCalls++ },
+        )
       }
     }
   }
@@ -95,6 +100,7 @@ class CollectionDataRenderedRangeTest {
     rule.idle()
     assertThat(list).containsExactly(Triple(1, 0, 0), Triple(2, 0, 0))
     assertThat(group).containsExactly(0 to 0)
+    assertThat(replacementNearViewportCalls).isEqualTo(1)
   }
 
   private var keptNearViewportCalls = 0

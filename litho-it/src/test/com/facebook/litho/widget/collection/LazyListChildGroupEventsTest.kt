@@ -48,6 +48,7 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
   val lithoTestRule = LithoTestRule(
       ComponentsConfiguration.defaultInstance.copy(
           enableNewCollection = enableNewCollection,
+          enableLazyListChildGroups = true,
           enableKeyboardPullToRefresh = true,
       ),
   )
@@ -200,6 +201,7 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
     view.rerender(Feed(feedRows = 11))
 
     assertThat(renderedRanges.size).isGreaterThan(renders)
+    assertThat(renderedRanges.last()).isEqualTo(0..(lastVisiblePosition() - 2))
   }
 
   @Test

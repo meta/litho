@@ -426,4 +426,27 @@ abstract class LazyListChildGroupTreePropsTestCases(enableNewCollection: Boolean
     INDEXED,
     INDEXED_DEFERRED,
   }
+
+  @Test
+  fun aRow_seesTheDefault_afterItsGroupStopsProvidingTheValue() {
+    val reader = Reader("row")
+    class Owner(private val provide: Boolean) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "group") {
+          if (provide) {
+            prop.value = "provided"
+          }
+          child(id = "row", component = reader)
+        }
+      }
+    }
+    val view = lithoTestRule.render(widthPx = 500, heightPx = 1000) { Owner(provide = true) }
+    lithoTestRule.idle()
+    assertThat(seen).containsEntry("row", "provided")
+
+    lithoTestRule.act(view) { view.setRoot(Owner(provide = false)) }
+    lithoTestRule.idle()
+
+    assertThat(seen).containsEntry("row", "default")
+  }
 }

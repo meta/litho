@@ -20,6 +20,7 @@ import com.facebook.litho.testing.testrunner.LithoTestRunner
 import org.junit.runner.RunWith
 import org.robolectric.annotation.LooperMode
 
+/** [LazyListChildGroupTreePropsTestCases] on the `enableNewCollection` engine. */
 @LooperMode(LooperMode.Mode.LEGACY)
 @RunWith(LithoTestRunner::class)
 class LazyListChildGroupTreePropsNewCollectionTest :
