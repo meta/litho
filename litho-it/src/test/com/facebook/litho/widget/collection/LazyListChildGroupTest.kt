@@ -245,6 +245,36 @@ abstract class LazyListChildGroupTestCases(enableNewCollection: Boolean) {
     assertThat(count.value).isEqualTo(0)
   }
 
+  @Test
+  fun `a group moved within the list keeps its state and row ids`() {
+    val counts = mutableMapOf<String, State<Int>>()
+
+    class Owner(private val order: List<String>) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        child(id = "top", component = Text("top"))
+        order.forEach { counterGroup(it, counts) }
+      }
+    }
+
+    val testLithoView =
+        lithoTestRule.render(widthPx = 500, heightPx = 1000) {
+          Owner(listOf("first", "second"))
+        }
+    lithoTestRule.idle()
+    lithoTestRule.act(testLithoView) { counts.getValue("first").update { it + 1 } }
+    lithoTestRule.idle()
+    testLithoView.setRoot(Owner(listOf("second", "first")))
+    lithoTestRule.idle()
+
+    assertThat(counts.getValue("first").value).isEqualTo(1)
+    assertThat(testLithoView.findCollectionComponent()?.items?.map { it.id })
+        .containsExactly(
+            "top",
+            ChildGroupRowId("second", "count:0"),
+            ChildGroupRowId("first", "count:1"),
+        )
+  }
+
   // Packaged lint cannot see this helper's separate synchronous childGroup render scope.
   @Suppress("KComponentHookCallsite")
   private fun LazyListChildrenScope.counterGroup(
