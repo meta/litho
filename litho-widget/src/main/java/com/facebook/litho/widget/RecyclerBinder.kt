@@ -802,6 +802,21 @@ class RecyclerBinder private constructor(builder: Builder) :
     }
   }
 
+  /**
+   * For a layout that ran without the binder lock: if [holder] is a pending insert and [detach]
+   * held pending inserts back meanwhile, the layout may have re-created a tree it released, so it
+   * is released again.
+   */
+  private fun releaseIfHeldBackAfterLayout(holder: ComponentTreeHolder) {
+    if (synchronized(this) { arePendingInsertsHeldBack() && !holder.isInserted }) {
+      mainThreadHandler.post {
+        if (synchronized(this) { arePendingInsertsHeldBack() && !holder.isInserted }) {
+          releaseHeldBackInserts(listOf(holder))
+        }
+      }
+    }
+  }
+
   private fun postReleaseComponentTreeHolders(holders: List<ComponentTreeHolder?>) {
     mainThreadHandler.post { releaseComponentTreeHolders(holders) }
   }
@@ -2047,7 +2062,11 @@ class RecyclerBinder private constructor(builder: Builder) :
       val measuredSize = checkNotNull(this.measuredSize)
       if (_componentTreeHolders.isNotEmpty()) {
         fillListViewport(measuredSize.width, measuredSize.height, null)
-      } else if (asyncBatches.isNotEmpty() && !arePendingInsertsHeldBack()) {
+      } else if (asyncBatches.isNotEmpty()) {
+        if (arePendingInsertsHeldBack()) {
+          // Left unfilled for the next measure; onAttached() restarts the pending insert layouts.
+          return
+        }
         val insertsInFirstBatch =
             asyncBatches.first.operations.filterIsInstance<Insert>().map { it.holder }
         computeLayoutsToFillListViewport(
@@ -2684,6 +2703,9 @@ class RecyclerBinder private constructor(builder: Builder) :
           )
         }
       }
+      if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
+        releaseIfHeldBackAfterLayout(next.holder)
+      }
       if (output.width != UNFILLED_SIZE) {
         next.width = output.width
         next.height = output.height
@@ -2965,6 +2987,10 @@ class RecyclerBinder private constructor(builder: Builder) :
   @GuardedBy("this")
   private fun revalidateLaidOutItems(layouts: MeasureLayouts) {
     for (holder in layouts.computed.map { layout -> layout.holder }.distinct()) {
+      // As in computeLayoutAsync, a pending insert held back since detach() is not laid out.
+      if (!holder.isInserted && arePendingInsertsHeldBack()) {
+        continue
+      }
       requestLayoutIfInvalid(
           holder,
           getActualChildrenWidthSpec(holder, measuredSize, lastWidthSpec),
@@ -3189,15 +3215,7 @@ class RecyclerBinder private constructor(builder: Builder) :
                   Size(),
               )
             }
-            if (synchronized(this) { arePendingInsertsHeldBack() }) {
-              // detach() released this insert while it was laid out, maybe after this layout
-              // re-created its tree.
-              mainThreadHandler.post {
-                if (synchronized(this) { arePendingInsertsHeldBack() }) {
-                  releaseHeldBackInserts(listOf(holder))
-                }
-              }
-            }
+            releaseIfHeldBackAfterLayout(holder)
           },
           "AsyncInsertLayout",
       )
