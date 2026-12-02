@@ -4985,6 +4985,17 @@ class RecyclerBinderTest {
   }
 
   @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_appliesInsertLeftAfterViewportByLaterRemove() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(10, createTestComponentRenderInfo())
+    recyclerBinder.removeItemAtAsync(0)
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getComponentTreeHolderAt(9).hasCompletedLatestLayout()).isFalse
+  }
+
+  @Test
   fun testInsertAsync_layoutBeforeInsertOnlyInViewport_waitsForInsertInViewport() {
     val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
 
@@ -4997,6 +5008,36 @@ class RecyclerBinderTest {
 
     assertThat(recyclerBinder.getItemCount()).isEqualTo(12)
     assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_waitsForInsertMovedIntoViewportByLaterRemoveRange() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(5, createTestComponentRenderInfo())
+    recyclerBinder.removeRangeAtAsync(0, 5)
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(10)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(6)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_waitsForInsertMovedIntoViewportByLaterMove() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(3, createTestComponentRenderInfo())
+    recyclerBinder.moveItemAsync(0, 10)
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(10)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(2).hasCompletedLatestLayout()).isTrue
   }
 
   @Test

@@ -2272,7 +2272,19 @@ class RecyclerBinder private constructor(builder: Builder) :
     var onlyInsert: Insert? = null
     var insertCount = 0
     var hasPendingInsertInViewport = false
-    for (operation in batch.operations) {
+    var laterShift = 0
+    // laterShift is an upper bound, exact for a single DiffUtil result. On a merged Sections
+    // change set it can over-count, which only costs a wait.
+    for (i in batch.operations.lastIndex downTo 0) {
+      val operation = batch.operations[i]
+      if (operation is Remove || operation is Move) {
+        laterShift++
+        continue
+      }
+      if (operation is RemoveRange) {
+        laterShift += operation.count
+        continue
+      }
       if (operation !is Insert) {
         continue
       }
@@ -2290,7 +2302,7 @@ class RecyclerBinder private constructor(builder: Builder) :
           !hasPendingInsertInViewport &&
               !operation.holder.hasCompletedLatestLayout() &&
               viewportManager.insertAffectsVisibleRange(
-                  operation.position,
+                  maxOf(0, operation.position - laterShift),
                   1,
                   estimatedViewportCount,
               )
