@@ -36,7 +36,7 @@ Group ids are list-wide, not scoped to their parent: a `"comments"` group inside
 
 ## Group events
 
-Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. Group events are not dispatched on circular lists.
+Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. On circular lists only `onRefresh` is dispatched.
 
 | Event | Replaces | Behaviour |
 |---|---|---|
@@ -44,6 +44,7 @@ Each event is a property of the group; assigning one again replaces the earlier 
 | `onViewportChanged = { first, last, total, firstFully, lastFully -> }` | The visible range and row count from `@OnViewportChanged` | Indices count only the group's rows, and -1 means none are visible. After the initial report, it fires again when one of the five values changes or when one of the group's visible rows changes, but not for changes elsewhere in the list or to the group's offscreen rows. |
 | `onDataRendered = { isDataChanged, isMounted, timestampMs, first, last -> }` | `@OnDataRendered` | Called whenever the list-level callback is, with that callback's visible range in the group's own indices. |
 | `onDataBound = { }` | `@OnDataBound` | Called whenever the list-level callback is. |
+| `onRefresh = { }` | `@OnRefresh` | Called when the list is refreshed, after the list's own `onPullToRefresh`, outer groups before nested ones, even while the group is empty or offscreen. Product code owns the request and the refresh indicator, so let one callback own each fetch. |
 
 To watch only some of a group's rows, such as its items but not a trailing loading row, wrap them in a nested group.
 

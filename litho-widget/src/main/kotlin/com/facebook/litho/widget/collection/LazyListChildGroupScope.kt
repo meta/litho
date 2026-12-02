@@ -37,7 +37,7 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
    * Called when the group's last row comes within [OnNearCallback.offset] rows of the viewport
    * while some of its rows are visible. It fires once until the group's row count changes, or the
    * list scrolls back away from the group's end. An empty group never fires it, so load the first
-   * page from product code. Group events are not dispatched on circular lists.
+   * page from product code. Group events are not dispatched on circular lists, except [onRefresh].
    */
   var onNearEnd: OnNearCallback? = null
 
@@ -78,12 +78,21 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
    */
   var onDataBound: (() -> Unit)? = null
 
+  /**
+   * Called when the list is refreshed, like `@OnRefresh` on a section, even while the group is
+   * empty or offscreen. Outer groups are called before the groups nested in them, after the list's
+   * own `onPullToRefresh`. Product code owns the request and the refresh indicator; let one
+   * callback own each fetch.
+   */
+  var onRefresh: (() -> Unit)? = null
+
   internal val hasEvents: Boolean
     get() =
         onNearEnd != null ||
             onViewportChanged != null ||
             onDataRendered != null ||
-            onDataBound != null
+            onDataBound != null ||
+            onRefresh != null
 
   internal fun rangeOf(
       start: Int,
@@ -99,6 +108,7 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
         onViewportChanged,
         onDataRendered,
         onDataBound,
+        onRefresh,
         rows = if (onViewportChanged != null) rows.rowsBetween(start, end) else emptyList(),
     )
   }

@@ -16,6 +16,8 @@
 
 package com.facebook.litho.widget.collection
 
+import android.view.View
+import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
@@ -27,6 +29,7 @@ import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.widget.SectionsRecyclerView
 import com.facebook.rendercore.px
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
@@ -43,7 +46,10 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
 
   @get:Rule
   val lithoTestRule = LithoTestRule(
-      ComponentsConfiguration.defaultInstance.copy(enableNewCollection = enableNewCollection),
+      ComponentsConfiguration.defaultInstance.copy(
+          enableNewCollection = enableNewCollection,
+          enableKeyboardPullToRefresh = true,
+      ),
   )
 
   private val controller = LazyCollectionController()
@@ -206,6 +212,93 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
     view.rerender(Feed(feedRows = 11))
 
     assertThat(boundCalls.get()).isGreaterThan(bound)
+  }
+
+  @Test
+  fun onRefresh_callsTheListThenOuterBeforeNestedGroups_includingEmptyAndOffscreenOnes() {
+    val calls = mutableListOf<String>()
+
+    class Refreshable : KComponent() {
+      override fun ComponentScope.render(): Component =
+          LazyList(onPullToRefresh = { calls.add("list") }) {
+            childGroup(id = "outer") {
+              onRefresh = { calls.add("outer") }
+              childGroup(id = "inner") {
+                onRefresh = { calls.add("inner") }
+                child(id = "row", component = Text("row"))
+              }
+            }
+            children(items = 0 until 30, id = { it }) { Text("$it") }
+            childGroup(id = "offscreen") {
+              onRefresh = { calls.add("offscreen") }
+              child(id = "row", component = Text("row"))
+            }
+            childGroup(id = "empty") { onRefresh = { calls.add("empty") } }
+          }
+    }
+
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Refreshable() }
+    lithoTestRule.idle()
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("list", "outer", "inner", "offscreen", "empty")
+  }
+
+  @Test
+  fun onRefresh_enablesPullToRefresh_withoutAListLevelCallback() {
+    val refreshes = AtomicInteger()
+
+    class Refreshable : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "group") {
+          onRefresh = { refreshes.incrementAndGet() }
+          child(id = "row", component = Text("row"))
+        }
+      }
+    }
+
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Refreshable() }
+    lithoTestRule.idle()
+    val list = view.list()
+    checkNotNull(list.onKeyboardRefresh).invoke()
+
+    assertThat(list.isEnabled).isTrue()
+    assertThat(refreshes.get()).isEqualTo(1)
+  }
+
+  @Test
+  fun onRefresh_isCalled_onACircularList() {
+    val refreshes = AtomicInteger()
+
+    class Refreshable : KComponent() {
+      override fun ComponentScope.render(): Component =
+          LazyList(isCircular = true) {
+            childGroup(id = "group") {
+              onRefresh = { refreshes.incrementAndGet() }
+              child(id = "row", component = Text("row"))
+            }
+          }
+    }
+
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Refreshable() }
+    lithoTestRule.idle()
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(refreshes.get()).isEqualTo(1)
+  }
+
+  private fun TestLithoView.list(): SectionsRecyclerView = checkNotNull(lithoView.findList())
+
+  private fun View.findList(): SectionsRecyclerView? {
+    if (this is SectionsRecyclerView) return this
+    if (this is ViewGroup) {
+      for (i in 0 until childCount) {
+        getChildAt(i).findList()?.let {
+          return it
+        }
+      }
+    }
+    return null
   }
 
   private fun lastVisiblePosition(): Int =
