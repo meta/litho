@@ -252,6 +252,13 @@ internal constructor(
     @JvmField val enableLazyListChildGroups: Boolean = false,
 
     /**
+     * Lays out a ComponentTree again when only its TreeProps change, scheduling each render against
+     * the latest root, TreeProps and size. Child groups need it as well as
+     * [enableLazyListChildGroups].
+     */
+    @JvmField val enableTreePropsRenderScheduling: Boolean = false,
+
+    /**
      * When true, animated values produced during the `AnimationController` frame callback are
      * published through a same-frame invalidation path (`StateUpdater.applyAnimationFrameUpdates`)
      * instead of the frame-deferred `updateHookStateSync`. When false, animation frames fall back
@@ -896,6 +903,10 @@ internal constructor(
 
     fun enableLazyListChildGroups(enabled: Boolean): Builder = apply {
       config = config.copy(enableLazyListChildGroups = enabled)
+    }
+
+    fun enableTreePropsRenderScheduling(enabled: Boolean): Builder = apply {
+      config = config.copy(enableTreePropsRenderScheduling = enabled)
     }
 
     fun customLayoutHandlerProvider(provider: RunnableHandlerProvider): Builder = apply {

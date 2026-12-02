@@ -10,7 +10,7 @@ keywords:
 
 A child group is a named set of rows in a `LazyList` that can own state. Its rows are placed where the group is declared, so the screen still shows one flat list, and the group adds no view. Child groups are the Kotlin replacement for a `@GroupSectionSpec`.
 
-Child groups require `ComponentsConfiguration.enableLazyListChildGroups`. It is off by default; while it is off, lists and components that do not use child groups keep their existing behaviour.
+Child groups require `ComponentsConfiguration.enableLazyListChildGroups` and `ComponentsConfiguration.enableTreePropsRenderScheduling`. Both are off by default; while they are off, lists and components that do not use child groups keep their existing behaviour.
 
 ## Declaring a group
 

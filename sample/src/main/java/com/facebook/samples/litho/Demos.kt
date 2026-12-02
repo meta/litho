@@ -202,7 +202,10 @@ import com.facebook.samples.litho.playground.SaveableStatePlaygroundActivity
 import com.facebook.samples.litho.playground.XMLPlaygroundActivity
 
 private val CHILD_GROUPS_CONFIG: ComponentsConfiguration =
-    ComponentsConfiguration.create().enableLazyListChildGroups(true).build()
+    ComponentsConfiguration.create()
+        .enableLazyListChildGroups(true)
+        .enableTreePropsRenderScheduling(true)
+        .build()
 
 class Demos {
   companion object {
