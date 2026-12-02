@@ -85,6 +85,54 @@ class LazyCollectionChildren {
       customAttributes: Map<String, Any?>? = null,
       parentWidthPercent: Float = -1f,
       parentHeightPercent: Float = -1f,
+  ) = addComponent(
+      component,
+      id,
+      isSticky,
+      isFullSpan,
+      spanSize,
+      onNearViewport,
+      customAttributes,
+      parentWidthPercent,
+      parentHeightPercent,
+  ) {
+    treePropsProvider?.invoke()
+  }
+
+  internal inline fun addFromFactory(
+      id: Any,
+      isSticky: Boolean,
+      parentWidthPercent: Float,
+      parentHeightPercent: Float,
+      component: (TreePropContainer?) -> Component?,
+  ) {
+    val treeProps = treePropsProvider?.invoke()
+    addComponent(
+        component(treeProps),
+        id,
+        isSticky,
+        false,
+        null,
+        null,
+        null,
+        parentWidthPercent,
+        parentHeightPercent,
+    ) {
+      treeProps
+    }
+  }
+
+  private inline fun addComponent(
+      component: Component?,
+      id: Any?,
+      isSticky: Boolean,
+      isFullSpan: Boolean,
+      spanSize: Int?,
+      onNearViewport: OnNearCallback?,
+      customAttributes: Map<String, Any?>?,
+      parentWidthPercent: Float,
+      parentHeightPercent: Float,
+      treeProps: () -> TreePropContainer?,
   ) {
     val resolvedId = getResolvedId(id, component)
     component ?: return
@@ -103,7 +151,7 @@ class LazyCollectionChildren {
         null,
         customAttributes,
         onNearViewport,
-        treePropsProvider?.invoke(),
+        treeProps(),
     )
     child.hasExplicitId = id != null
     collectionChildrenBuilder.add(child)
@@ -120,6 +168,54 @@ class LazyCollectionChildren {
       parentWidthPercent: Float = -1f,
       parentHeightPercent: Float = -1f,
       componentFunction: () -> Component?,
+  ) = addDeferredComponent(
+      id,
+      isSticky,
+      isFullSpan,
+      spanSize,
+      onNearViewport,
+      deps,
+      parentWidthPercent,
+      parentHeightPercent,
+      { componentFunction() },
+  ) {
+    treePropsProvider?.invoke()
+  }
+
+  internal fun addDeferredWithTreeProps(
+      id: Any?,
+      isSticky: Boolean,
+      deps: Array<Any?>,
+      parentWidthPercent: Float,
+      parentHeightPercent: Float,
+      treeProps: TreePropContainer?,
+      onNearViewport: OnNearCallback? = null,
+      componentFunction: () -> Component?,
+  ) = addDeferredComponent(
+      id,
+      isSticky,
+      false,
+      null,
+      onNearViewport,
+      deps,
+      parentWidthPercent,
+      parentHeightPercent,
+      componentFunction,
+  ) {
+    treeProps
+  }
+
+  private inline fun addDeferredComponent(
+      id: Any?,
+      isSticky: Boolean,
+      isFullSpan: Boolean,
+      spanSize: Int?,
+      onNearViewport: OnNearCallback?,
+      deps: Array<Any?>,
+      parentWidthPercent: Float,
+      parentHeightPercent: Float,
+      noinline componentFunction: () -> Component?,
+      treeProps: () -> TreePropContainer?,
   ) {
     if (id == null) {
       hasGeneratedIds = true
@@ -127,7 +223,7 @@ class LazyCollectionChildren {
     val child = CollectionChild(
         getResolvedId(id),
         null,
-        { componentFunction() },
+        componentFunction,
         isSticky,
         isFullSpan,
         spanSize,
@@ -136,7 +232,7 @@ class LazyCollectionChildren {
         deps,
         null,
         onNearViewport,
-        treePropsProvider?.invoke(),
+        treeProps(),
     )
     child.hasExplicitId = id != null
     collectionChildrenBuilder.add(child)

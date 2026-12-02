@@ -20,6 +20,7 @@ import com.facebook.litho.Component
 import com.facebook.litho.ComponentContext
 import com.facebook.litho.ContainerDsl
 import com.facebook.litho.ResourcesScope
+import com.facebook.litho.TreePropContainer
 
 @PublishedApi
 internal fun ResourcesScope.lazyListDeclarationContext(): ComponentContext =
@@ -104,14 +105,18 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: Float = -1f,
       componentFunction: ComponentCreationScope.() -> Component?,
   ) {
-    val rowContext = lazyListDeclarationContext()
-    children.add(
+    val declaringContext = context
+    val rowChildren = children
+    val treeProps = rowChildren.treePropsProvider?.invoke()
+    val rowContext = declaringContext.forRowFactory(treeProps)
+    rowChildren.addDeferredWithTreeProps(
         id,
         isSticky,
-        onNearViewport = onNearViewport,
-        deps = deps,
-        parentWidthPercent = parentWidthPercent,
-        parentHeightPercent = parentHeightPercent,
+        deps,
+        parentWidthPercent,
+        parentHeightPercent,
+        treeProps,
+        onNearViewport,
     ) {
       ComponentCreationScope(rowContext).componentFunction()
     }
@@ -139,15 +144,19 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: FloatMapper<T>? = null,
       componentFunction: ComponentCreationScope.(T) -> Component?,
   ) {
-    val componentCreationScope = ComponentCreationScope(lazyListDeclarationContext())
+    val declaringContext = context
+    var lastScope: ComponentCreationScope? = null
     items.forEach { item ->
-      children.add(
+      children.addFromFactory(
           id = id(item),
           isSticky = isSticky?.test(item) ?: false,
           parentWidthPercent = parentWidthPercent?.map(item) ?: -1f,
           parentHeightPercent = parentHeightPercent?.map(item) ?: -1f,
-          component = componentCreationScope.componentFunction(item),
-      )
+      ) { treeProps ->
+        val scope = declaringContext.rowFactoryScope(lastScope, treeProps)
+        lastScope = scope
+        scope.componentFunction(item)
+      }
     }
   }
 
@@ -177,16 +186,21 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: FloatMapper<T>? = null,
       componentFunction: ComponentCreationScope.(T) -> Component?,
   ) {
-    val componentCreationScope = ComponentCreationScope(lazyListDeclarationContext())
+    val declaringContext = context
+    var lastScope: ComponentCreationScope? = null
     items.forEach { item ->
-      children.add(
-          id = id(item),
-          deps = deps(item),
-          isSticky = isSticky?.test(item) ?: false,
-          parentWidthPercent = parentWidthPercent?.map(item) ?: -1f,
-          parentHeightPercent = parentHeightPercent?.map(item) ?: -1f,
-          componentFunction = { componentCreationScope.componentFunction(item) },
-      )
+      val rowChildren = children
+      val rowId = id(item)
+      val rowDeps = deps(item)
+      val sticky = isSticky?.test(item) ?: false
+      val width = parentWidthPercent?.map(item) ?: -1f
+      val height = parentHeightPercent?.map(item) ?: -1f
+      val treeProps = rowChildren.treePropsProvider?.invoke()
+      val scope = declaringContext.rowFactoryScope(lastScope, treeProps)
+      lastScope = scope
+      rowChildren.addDeferredWithTreeProps(rowId, sticky, rowDeps, width, height, treeProps) {
+        scope.componentFunction(item)
+      }
     }
   }
 
@@ -217,15 +231,19 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: IndexedFloatMapper<T>? = null,
       componentFunction: ComponentCreationScope.(Int, T) -> Component?,
   ) {
-    val componentCreationScope = ComponentCreationScope(lazyListDeclarationContext())
+    val declaringContext = context
+    var lastScope: ComponentCreationScope? = null
     items.forEachIndexed { index, item ->
-      children.add(
+      children.addFromFactory(
           id = id(index, item),
           isSticky = isSticky?.test(index, item) ?: false,
           parentWidthPercent = parentWidthPercent?.map(index, item) ?: -1f,
           parentHeightPercent = parentHeightPercent?.map(index, item) ?: -1f,
-          component = componentCreationScope.componentFunction(index, item),
-      )
+      ) { treeProps ->
+        val scope = declaringContext.rowFactoryScope(lastScope, treeProps)
+        lastScope = scope
+        scope.componentFunction(index, item)
+      }
     }
   }
 
@@ -256,16 +274,21 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: IndexedFloatMapper<T>? = null,
       componentFunction: ComponentCreationScope.(Int, T) -> Component?,
   ) {
-    val componentCreationScope = ComponentCreationScope(lazyListDeclarationContext())
+    val declaringContext = context
+    var lastScope: ComponentCreationScope? = null
     items.forEachIndexed { index, item ->
-      children.add(
-          id = id(index, item),
-          deps = deps(index, item),
-          isSticky = isSticky?.test(index, item) ?: false,
-          parentWidthPercent = parentWidthPercent?.map(index, item) ?: -1f,
-          parentHeightPercent = parentHeightPercent?.map(index, item) ?: -1f,
-          componentFunction = { componentCreationScope.componentFunction(index, item) },
-      )
+      val rowChildren = children
+      val rowId = id(index, item)
+      val rowDeps = deps(index, item)
+      val sticky = isSticky?.test(index, item) ?: false
+      val width = parentWidthPercent?.map(index, item) ?: -1f
+      val height = parentHeightPercent?.map(index, item) ?: -1f
+      val treeProps = rowChildren.treePropsProvider?.invoke()
+      val scope = declaringContext.rowFactoryScope(lastScope, treeProps)
+      lastScope = scope
+      rowChildren.addDeferredWithTreeProps(rowId, sticky, rowDeps, width, height, treeProps) {
+        scope.componentFunction(index, item)
+      }
     }
   }
 
@@ -294,14 +317,35 @@ interface LazyListChildrenScope : ResourcesScope {
       parentHeightPercent: FloatMapper<T>? = null,
       componentFunction: ComponentCreationScope.(T) -> Component?,
   ) {
-    val componentCreationScope = ComponentCreationScope(lazyListDeclarationContext())
-    children.add(
-        id = id(item),
-        deps = deps(item),
-        isSticky = isSticky?.test(item) ?: false,
-        parentWidthPercent = parentWidthPercent?.map(item) ?: -1f,
-        parentHeightPercent = parentHeightPercent?.map(item) ?: -1f,
-        componentFunction = { componentCreationScope.componentFunction(item) },
-    )
+    val declaringContext = context
+    val rowChildren = children
+    val rowId = id(item)
+    val rowDeps = deps(item)
+    val sticky = isSticky?.test(item) ?: false
+    val width = parentWidthPercent?.map(item) ?: -1f
+    val height = parentHeightPercent?.map(item) ?: -1f
+    val treeProps = rowChildren.treePropsProvider?.invoke()
+    val scope = ComponentCreationScope(declaringContext.forRowFactory(treeProps))
+    rowChildren.addDeferredWithTreeProps(rowId, sticky, rowDeps, width, height, treeProps) {
+      scope.componentFunction(item)
+    }
   }
+}
+
+private fun ComponentContext.forRowFactory(treeProps: TreePropContainer?): ComponentContext =
+    if (treeProps == null) this else withTreePropsForChildDeclaration(treeProps)
+
+/** Group writes replace the container; reuse the previous scope while its snapshot is current. */
+private fun ComponentContext.rowFactoryScope(
+    previous: ComponentCreationScope?,
+    treeProps: TreePropContainer?,
+): ComponentCreationScope {
+  if (previous != null) {
+    val previousContext = previous.context
+    val matches =
+        if (treeProps == null) previousContext === this
+        else previousContext !== this && previousContext.treePropContainer === treeProps
+    if (matches) return previous
+  }
+  return ComponentCreationScope(forRowFactory(treeProps))
 }
