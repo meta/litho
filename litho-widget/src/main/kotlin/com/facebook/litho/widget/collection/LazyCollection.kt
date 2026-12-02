@@ -152,16 +152,17 @@ class LazyCollection(
         layout.recyclerConfiguration.recyclerBinderConfiguration.recyclerBinderConfig.isCircular
     // A circular list shows virtual positions, which don't map back to its children.
     val childGroupRanges = children.childGroupRanges.takeUnless { isCircular }
+    // Data-bound and refresh take no positions, so they reach groups on circular lists too.
+    val allChildGroupRanges = children.childGroupRanges
     val combinedOnDataBound: (() -> Unit)? =
-        if (childGroupRanges?.any { it.onDataBound != null } != true) {
+        if (allChildGroupRanges?.any { it.onDataBound != null } != true) {
           onDataBound
         } else {
           {
-            childGroupRanges.dispatchDataBound()
+            allChildGroupRanges.dispatchDataBound()
             onDataBound?.invoke()
           }
         }
-    val allChildGroupRanges = children.childGroupRanges
     val combinedOnPullToRefresh: (() -> Unit)? =
         if (allChildGroupRanges?.any { it.onRefresh != null } != true) {
           onPullToRefresh

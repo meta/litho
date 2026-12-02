@@ -174,6 +174,7 @@ private fun ChildGroupRange.checkNearEnd(
   val count = end - start
   val isNearEnd =
       count > 0 &&
+          firstVisibleIndex >= 0 &&
           lastVisibleIndex >= start &&
           firstVisibleIndex < end &&
           lastVisibleIndex >= end - 1 - nearEnd.offset
@@ -218,7 +219,7 @@ internal fun List<ChildGroupRange>.dispatchDataRendered(
 }
 
 private fun ChildGroupRange.overlaps(first: Int, last: Int): Boolean =
-    start < end && first <= last && last >= start && first < end
+    first >= 0 && start < end && first <= last && last >= start && first < end
 
 /** The group-local index of the first of the list's rows `[first, last]` in this group, or -1. */
 private fun ChildGroupRange.localFirst(first: Int, last: Int): Int =

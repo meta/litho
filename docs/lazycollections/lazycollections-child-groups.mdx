@@ -68,11 +68,11 @@ Group ids are list-wide, not scoped to their parent: a `"comments"` group inside
 
 ## Group events
 
-Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. On circular lists only `onRefresh` is dispatched.
+Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. On circular lists only `onDataBound` and `onRefresh` are dispatched, since the other events report row positions.
 
 | Event | Replaces | Behaviour |
 |---|---|---|
-| `onNearEnd = OnNearCallback(offset) { }` | `@OnViewportChanged` used to load more | Fires when the group's last row comes within `offset` rows of the viewport while some of its rows are visible, so jumping past the group does not fire it. Fires once, then again when the group's row count changes or the list scrolls back away from its end. An empty group never fires it, so load the first page from product code. |
+| `onNearEnd = OnNearCallback(offset) { }` | `@OnViewportChanged` used to load more | Fires when the group's last row comes within `offset` rows of the viewport while some of its rows are visible, so jumping past the group does not fire it. Fires once, then again when the group's row count changes or its last row moves back outside those rows, including when the group scrolls out of view, so ignore a request already in flight. An empty group never fires it, so load the first page from product code. |
 | `onViewportChanged = { first, last, total, firstFully, lastFully -> }` | The visible range and row count from `@OnViewportChanged` | Indices count only the group's rows, and -1 means none are visible. After the initial report, it fires again when one of the five values changes or when one of the group's visible rows changes, but not for changes elsewhere in the list or to the group's offscreen rows. |
 | `onDataRendered = { isDataChanged, isMounted, timestampMs, first, last -> }` | `@OnDataRendered` | Called whenever the list-level callback is, with that callback's visible range in the group's own indices. |
 | `onDataBound = { }` | `@OnDataBound` | Called whenever the list-level callback is. |

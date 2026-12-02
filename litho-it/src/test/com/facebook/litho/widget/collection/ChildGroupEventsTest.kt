@@ -153,6 +153,13 @@ class ChildGroupEventsTest {
   }
 
   @Test
+  fun onNearEnd_doesNotFire_whenTheFirstIndexIsMinusOne() {
+    nearEndRange(0, 5, ChildGroupEventState()).dispatchViewportChanged(-1, 4, -1, 4)
+
+    assertThat(nearEndCalls).isEqualTo(0)
+  }
+
+  @Test
   fun onNearEnd_neverFires_forAnEmptyGroup() {
     nearEndRange(5, 5, ChildGroupEventState()).dispatchViewportChanged(0, 10, 0, 10)
 
@@ -205,5 +212,12 @@ class ChildGroupEventsTest {
     assertThat(failures).hasSize(5).allMatch { it is IllegalStateException }
     assertThat(state.nearEndFiredAtCount).isEqualTo(-1)
     assertThat(state.lastViewport).isNull()
+  }
+
+  @Test
+  fun onViewportChanged_reportsNone_whenTheFirstIndexIsMinusOne() {
+    viewportRange(0, 5, ChildGroupEventState()).dispatchViewportChanged(-1, 3, -1, 2)
+
+    assertThat(viewports).containsExactly(listOf(-1, -1, 5, -1, -1))
   }
 }

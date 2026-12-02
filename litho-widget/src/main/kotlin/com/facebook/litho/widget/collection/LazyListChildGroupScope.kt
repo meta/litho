@@ -75,9 +75,11 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
 
   /**
    * Called when the group's last row comes within [OnNearCallback.offset] rows of the viewport
-   * while some of its rows are visible. It fires once until the group's row count changes, or the
-   * list scrolls back away from the group's end. An empty group never fires it, so load the first
-   * page from product code. Group events are not dispatched on circular lists, except [onRefresh].
+   * while some of its rows are visible. It fires once until the group's row count changes or the
+   * group's last row moves back outside those rows, including when the group scrolls out of view,
+   * so ignore a request already in flight. An empty group never fires it, so load the first page
+   * from product code. Group events are not dispatched on circular lists, except [onDataBound] and
+   * [onRefresh].
    */
   var onNearEnd: OnNearCallback? = null
 
