@@ -71,6 +71,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.After
 import org.junit.Assert
 import org.junit.Before
@@ -4810,6 +4811,214 @@ class RecyclerBinderTest {
     assertThat(holder2.renderInfo.component.isEquivalentTo(component2)).isTrue
     assertThat(holder2.hasCompletedLatestLayout()).isTrue
     assertThat(holder2.isTreeValid).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_commitPolicyFromConfig_waitsForLayout() {
+    val recyclerBinder =
+        RecyclerBinder.Builder()
+            .recyclerBinderConfig(
+                RecyclerBinderConfig.create()
+                    .rangeRatio(RANGE_RATIO)
+                    .commitPolicy(RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT)
+                    .build(),
+            )
+            .build(componentContext)
+    val component = SimpleMountSpecTester(StyleCompat.widthPx(100).heightPx(100).build())
+    val renderInfo = ComponentRenderInfo.create().component(component).build()
+
+    recyclerBinder.measure(Size(), makeSizeSpec(1000, EXACTLY), makeSizeSpec(1000, EXACTLY), null)
+    recyclerBinder.insertItemAtAsync(0, renderInfo)
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(0)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    val holder = recyclerBinder.getComponentTreeHolderAt(0)
+    assertThat(holder.renderInfo.component.isEquivalentTo(component)).isTrue
+    assertThat(holder.hasCompletedLatestLayout()).isTrue
+  }
+
+  @Test
+  fun testRecyclerBinderConfig_commitPolicyDefaultsToImmediateAndIsCopied() {
+    val defaultConfig = RecyclerBinderConfig.create().build()
+    assertThat(defaultConfig.commitPolicy).isEqualTo(RecyclerBinder.CommitPolicy.IMMEDIATE)
+    assertThat(defaultConfig.layoutBeforeInsertOnlyInViewport).isFalse
+
+    val config = RecyclerBinderConfig(
+        commitPolicy = RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT,
+        layoutBeforeInsertOnlyInViewport = true,
+        enableAsyncInsertLivenessFix = true,
+    )
+    val copiedConfig = RecyclerBinderConfig.create(config).build()
+    assertThat(copiedConfig.commitPolicy)
+        .isEqualTo(RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT)
+    assertThat(copiedConfig.layoutBeforeInsertOnlyInViewport).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_appliesInsertAfterViewportWithoutWaiting() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(10, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(10).hasCompletedLatestLayout()).isFalse
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_waitsForInsertInViewport() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.insertItemAtAsync(11, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(10)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(12)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_skipAttributeAppliesBatchWithoutWaiting() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+    val renderInfo =
+        ComponentRenderInfo.create()
+            .component(SimpleMountSpecTester(StyleCompat.widthPx(100).heightPx(100).build()))
+            .customAttribute(RecyclerBinder.SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY, true)
+            .build()
+
+    recyclerBinder.insertItemAtAsync(0, renderInfo)
+    recyclerBinder.insertItemAtAsync(1, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(12)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isFalse
+    assertThat(recyclerBinder.getComponentTreeHolderAt(1).hasCompletedLatestLayout()).isFalse
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_skipAttributeAppliesSingleInsertInViewport() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(
+        0,
+        ComponentRenderInfo.create()
+            .component(SimpleMountSpecTester(StyleCompat.widthPx(100).heightPx(100).build()))
+            .customAttribute(RecyclerBinder.SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY, true)
+            .build(),
+    )
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isFalse
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_unknownViewportWaitsForSingleInsert() {
+    val recyclerBinder = createMeasuredLayoutBeforeInsertOnlyInViewportBinder()
+
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(0)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isTrue
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_unknownViewportAppliesMultipleInserts() {
+    val recyclerBinder = createMeasuredLayoutBeforeInsertOnlyInViewportBinder()
+
+    for (i in 0 until 5) {
+      recyclerBinder.insertItemAtAsync(i, createTestComponentRenderInfo())
+    }
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(5)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(4).hasCompletedLatestLayout()).isFalse
+  }
+
+  private fun createMeasuredLayoutBeforeInsertOnlyInViewportBinder(
+      @RecyclerBinder.CommitPolicy
+      commitPolicy: Int = RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT,
+  ): RecyclerBinder {
+    val recyclerBinder =
+        RecyclerBinder.Builder()
+            .recyclerBinderConfig(
+                RecyclerBinderConfig.create()
+                    .rangeRatio(RANGE_RATIO)
+                    .commitPolicy(commitPolicy)
+                    .layoutBeforeInsertOnlyInViewport(true)
+                    .enableAsyncInsertLivenessFix(true)
+                    .build(),
+            )
+            .layoutInfo(layoutInfo)
+            .build(componentContext)
+    recyclerBinder.measure(Size(), makeSizeSpec(1000, EXACTLY), makeSizeSpec(1000, EXACTLY), null)
+    return recyclerBinder
+  }
+
+  @Test
+  fun testRecyclerBinderConfig_layoutBeforeInsertOnlyInViewportRequiresLivenessFix() {
+    assertThatThrownBy { RecyclerBinderConfig(layoutBeforeInsertOnlyInViewport = true) }
+        .isInstanceOf(IllegalArgumentException::class.java)
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_immediatePolicyAppliesWithoutWaiting() {
+    val recyclerBinder =
+        createLoadedLayoutBeforeInsertOnlyInViewportBinder(RecyclerBinder.CommitPolicy.IMMEDIATE)
+
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+    assertThat(recyclerBinder.getComponentTreeHolderAt(0).hasCompletedLatestLayout()).isFalse
+  }
+
+  @Test
+  fun testInsertAsync_layoutBeforeInsertOnlyInViewport_viewportUnknownAfterInsertInViewport() {
+    val recyclerBinder = createLoadedLayoutBeforeInsertOnlyInViewportBinder()
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    runToEndOfTasks()
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+    assertThat(recyclerBinder.viewportManager.shouldUpdate()).isTrue
+
+    recyclerBinder.insertItemAtAsync(11, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(11)
+
+    runToEndOfTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(12)
+  }
+
+  /** Returns a measured binder with 10 laid out items, of which items 0 to 2 are visible. */
+  private fun createLoadedLayoutBeforeInsertOnlyInViewportBinder(
+      @RecyclerBinder.CommitPolicy
+      commitPolicy: Int = RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT,
+  ): RecyclerBinder {
+    val recyclerBinder = createMeasuredLayoutBeforeInsertOnlyInViewportBinder(commitPolicy)
+    for (i in 0 until 10) {
+      recyclerBinder.insertItemAtAsync(i, createTestComponentRenderInfo())
+    }
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    runToEndOfTasks()
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(10)
+
+    whenever(layoutInfo.findFirstVisibleItemPosition()).thenReturn(0)
+    whenever(layoutInfo.findLastVisibleItemPosition()).thenReturn(2)
+    recyclerBinder.viewportManager.onViewportChanged(ViewportInfo.State.DATA_CHANGES)
+    return recyclerBinder
   }
 
   @Test

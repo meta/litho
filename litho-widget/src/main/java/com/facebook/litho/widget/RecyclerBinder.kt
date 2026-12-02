@@ -2261,6 +2261,54 @@ class RecyclerBinder private constructor(builder: Builder) :
     this.currentBatch = null
   }
 
+  @UiThread
+  @GuardedBy("this")
+  private fun isBatchReady(batch: AsyncBatch): Boolean {
+    if (!recyclerBinderConfig.layoutBeforeInsertOnlyInViewport) {
+      return isBatchReady(batch.commitPolicy, batch.operations)
+    }
+    if (batch.commitPolicy == CommitPolicy.IMMEDIATE) {
+      return true
+    }
+    // Until the viewport is known, only a batch with a single insert waits: in a larger batch, the
+    // visible inserts' layouts may be queued behind layouts of inserts that end up off screen.
+    val isViewportKnown = !viewportManager.shouldUpdate() && estimatedViewportCount != UNSET
+    var onlyInsert: Insert? = null
+    var insertCount = 0
+    var hasPendingInsertInViewport = false
+    for (operation in batch.operations) {
+      if (operation !is Insert) {
+        continue
+      }
+      if (
+          operation.holder.renderInfo.getCustomAttribute(
+              SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY,
+          ) == true
+      ) {
+        return true
+      }
+      if (!isViewportKnown) {
+        onlyInsert = operation
+        insertCount++
+      } else if (
+          !hasPendingInsertInViewport &&
+              !operation.holder.hasCompletedLatestLayout() &&
+              viewportManager.insertAffectsVisibleRange(
+                  operation.position,
+                  1,
+                  estimatedViewportCount,
+              )
+      ) {
+        hasPendingInsertInViewport = true
+      }
+    }
+    return if (isViewportKnown) {
+      !hasPendingInsertInViewport
+    } else {
+      insertCount != 1 || onlyInsert?.holder?.hasCompletedLatestLayout() == true
+    }
+  }
+
   private fun maybeUpdateRangeOrRemeasureForMutation() {
     if (!_isMeasured.get()) {
       return
@@ -5287,6 +5335,7 @@ class RecyclerBinder private constructor(builder: Builder) :
     }
 
     this.hScrollAsyncMode = recyclerBinderConfig.hScrollAsyncMode
+    this.commitPolicy = recyclerBinderConfig.commitPolicy
 
     this.stickyHeaderControllerFactory = builder.stickyHeaderControllerFactory
     this.isSubAdapter = builder.isSubAdapter
@@ -5376,6 +5425,13 @@ class RecyclerBinder private constructor(builder: Builder) :
     private const val MAX_DEBUG_OPERATIONS = 3
     const val ID_CUSTOM_ATTR_KEY: String = "id"
 
+    /**
+     * [RenderInfo] custom attribute. With [RecyclerBinderConfig.layoutBeforeInsertOnlyInViewport],
+     * a change set that inserts an item with this attribute set to true is applied without waiting
+     * for layouts, e.g. data that the list scrolls to right away.
+     */
+    const val SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY: String = "skip_layout_before_insert"
+
     @UiThread
     private fun releaseComponentTreeHolders(holders: List<ComponentTreeHolder?>) {
       for (i in 0 until holders.size) {
@@ -5398,9 +5454,6 @@ class RecyclerBinder private constructor(builder: Builder) :
     }
 
     private fun isMatchingParentSize(percent: Float): Boolean = percent in 0.0..100.0
-
-    private fun isBatchReady(batch: AsyncBatch): Boolean =
-        isBatchReady(batch.commitPolicy, batch.operations)
 
     private fun isBatchReady(
         @CommitPolicy commitPolicy: Int,

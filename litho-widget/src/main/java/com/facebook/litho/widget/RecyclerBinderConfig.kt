@@ -198,6 +198,25 @@ data class RecyclerBinderConfig(
      * [RecyclerBinder.mount] lays them out again if the binder is mounted again.
      */
     @JvmField val releasePendingInsertsOnDetach: Boolean = false,
+    /**
+     * The [RecyclerBinder.CommitPolicy] that async change sets start with. With
+     * [RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT], an async insert is applied to the adapter
+     * only after its layout has completed (except where [layoutBeforeInsertOnlyInViewport] applies
+     * it without waiting), so the RecyclerView does not compute that layout on the main thread.
+     * [RecyclerBinder.setCommitPolicy] can still change it later.
+     */
+    @JvmField
+    @RecyclerBinder.CommitPolicy
+    val commitPolicy: Int = RecyclerBinder.CommitPolicy.IMMEDIATE,
+    /**
+     * With [RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT], a change set waits only for the
+     * layouts of inserts at or before the end of the estimated viewport. Inserts after it are
+     * applied without waiting, and their layouts continue in the background. Until the viewport is
+     * known, only a change set with a single insert waits, and a change set that inserts an item
+     * with [RecyclerBinder.SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY] never waits. Requires
+     * [enableAsyncInsertLivenessFix]: without it, a change set can stay pending forever.
+     */
+    @JvmField val layoutBeforeInsertOnlyInViewport: Boolean = false,
 ) {
 
   init {
@@ -208,6 +227,9 @@ data class RecyclerBinderConfig(
     }
 
     require(rangeRatio >= 0) { "range ratio has to be bigger or equal to 0: $rangeRatio" }
+    require(!layoutBeforeInsertOnlyInViewport || enableAsyncInsertLivenessFix) {
+      "layoutBeforeInsertOnlyInViewport requires enableAsyncInsertLivenessFix"
+    }
   }
 
   companion object {
@@ -265,6 +287,8 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   private var deferOutOfRangeTreeReleaseUntilScrollIdle =
       configuration.deferOutOfRangeTreeReleaseUntilScrollIdle
   private var releasePendingInsertsOnDetach = configuration.releasePendingInsertsOnDetach
+  private var commitPolicy = configuration.commitPolicy
+  private var layoutBeforeInsertOnlyInViewport = configuration.layoutBeforeInsertOnlyInViewport
 
   fun isCircular(isCircular: Boolean): RecyclerBinderConfigBuilder = also {
     this.isCircular = isCircular
@@ -363,6 +387,17 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
     this.releasePendingInsertsOnDetach = enabled
   }
 
+  fun commitPolicy(@RecyclerBinder.CommitPolicy commitPolicy: Int): RecyclerBinderConfigBuilder =
+      also {
+        this.commitPolicy = commitPolicy
+      }
+
+  fun layoutBeforeInsertOnlyInViewport(
+      layoutBeforeInsertOnlyInViewport: Boolean,
+  ): RecyclerBinderConfigBuilder = also {
+    this.layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport
+  }
+
   fun build(): RecyclerBinderConfig {
     return RecyclerBinderConfig(
         componentsConfiguration = componentsConfiguration,
@@ -389,6 +424,8 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
         dispatchDataRenderedAfterLayout = dispatchDataRenderedAfterLayout,
         deferOutOfRangeTreeReleaseUntilScrollIdle = deferOutOfRangeTreeReleaseUntilScrollIdle,
         releasePendingInsertsOnDetach = releasePendingInsertsOnDetach,
+        commitPolicy = commitPolicy,
+        layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport,
     )
   }
 }
