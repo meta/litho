@@ -188,6 +188,28 @@ class LithoRendererTreePropsTest {
   }
 
   @Test
+  fun rowReplacementComparesEffectiveValuesRatherThanTheRequestMarker() {
+    val renderer = renderer(treeProps("base"))
+    val root = Reader()
+    val equalValues = treeProps("base")
+    val base = renderer.renderSync(root, constraints, equalValues)
+    val markedEquivalent = equalValues.copyAsRowTreeProps()
+    assertThat(markedEquivalent).isEqualTo(equalValues)
+    assertThat(markedEquivalent.hashCode()).isEqualTo(equalValues.hashCode())
+    assertThat(renderer.renderSync(root, constraints, markedEquivalent)).isSameAs(base)
+
+    val empty = TreePropContainer()
+    val replace = empty.copyAsRowTreeProps()
+    assertThat(replace).isEqualTo(empty)
+    assertThat(renderer.isLayoutFor(base, root, replace)).isFalse()
+    val removed = renderer.renderSync(root, constraints, replace)
+    assertThat(removed.value()).isEqualTo("default")
+    assertThat(renderer.renderSync(root, constraints)).isSameAs(removed)
+    assertThat(renderer.isLayoutFor(removed, root, empty)).isFalse()
+    assertThat(renderer.renderSync(root, constraints, empty).value()).isEqualTo("base")
+  }
+
+  @Test
   fun equalAndOmittedPropsReuseLayoutWhileEmptyPropsRestoreTheBase() {
     val renderer = renderer(treeProps("base"))
     val root = Reader()

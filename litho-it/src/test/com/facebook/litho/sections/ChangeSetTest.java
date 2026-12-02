@@ -20,10 +20,12 @@ import static com.facebook.litho.sections.Change.MOVE;
 import static com.facebook.litho.sections.ChangeSet.acquireChangeSet;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.facebook.litho.TreePropContainer;
 import com.facebook.litho.specmodels.internal.ImmutableList;
 import com.facebook.litho.testing.testrunner.LithoTestRunner;
 import com.facebook.litho.widget.ComponentRenderInfo;
 import com.facebook.litho.widget.RenderInfo;
+import com.facebook.litho.widget.TreePropsWrappedRenderInfo;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -169,5 +171,21 @@ public class ChangeSetTest {
     assertThat(changeSet.getCount()).isEqualTo(2);
     assertThat(changeSet.getChanges().get(5).getPrevData()).isEqualTo(ImmutableList.of(data4));
     assertThat(changeSet.getChanges().get(5).getNextData()).isEqualTo(ImmutableList.of(data4));
+  }
+
+  @Test
+  public void insert_wrapsAWrappedRenderInfoAgain_unlessItIsAChildGroupRow() {
+    final ChangeSet changeSet = ChangeSet.acquireChangeSet(null, false);
+    final TreePropContainer treeProps = new TreePropContainer();
+    final RenderInfo wrapped =
+        new TreePropsWrappedRenderInfo(ComponentRenderInfo.createEmpty(), treeProps);
+    final RenderInfo childGroupRow =
+        new TreePropsWrappedRenderInfo(ComponentRenderInfo.createEmpty(), treeProps, true);
+
+    changeSet.insert(0, wrapped, null);
+    changeSet.insert(1, childGroupRow, null);
+
+    assertThat(changeSet.getChanges().get(0).getRenderInfo()).isNotSameAs(wrapped);
+    assertThat(changeSet.getChanges().get(1).getRenderInfo()).isSameAs(childGroupRow);
   }
 }

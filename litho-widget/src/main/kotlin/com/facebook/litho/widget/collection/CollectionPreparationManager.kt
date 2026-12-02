@@ -374,9 +374,9 @@ internal constructor(
         var index = max(0, firstVisiblePosition)
         while (filler.wantsMore() && index < items.size) {
           val item = items[index]
-          val constraints = getChildSizeConstraints(item, collectionSize)
-          val size = getMeasuredSize(item, constraints)
-          filler.add(item.renderInfo, size.width, size.height)
+          val info = item.renderInfo
+          val size = getMeasuredSize(item, info, collectionSize)
+          filler.add(info, size.width, size.height)
           index++
         }
       }

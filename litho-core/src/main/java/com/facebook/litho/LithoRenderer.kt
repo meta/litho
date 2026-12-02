@@ -419,10 +419,8 @@ class LithoRenderer(
     if (!ComponentUtils.isEquivalent(layout.rootComponent, root)) return false
     if (!treePropsScheduling) return true
     if (treeProps != null) {
-      return treeProps.matchesOverlay(
-          baseTreePropContainer,
-          layout.resolveResult.context.treePropContainer,
-      )
+      val base = baseTreePropContainer.takeUnless { treeProps.replacesInheritedTreeProps }
+      return treeProps.matchesOverlay(base, layout.resolveResult.context.treePropContainer)
     }
     val expected = synchronized(this) { effectiveRenderTreeProps ?: baseTreePropContainer }
     return expected == layout.resolveResult.context.treePropContainer
@@ -727,8 +725,8 @@ class LithoRenderer(
   private fun updateTreeProps(override: TreePropContainer?): Boolean {
     if (override == null || !treePropsScheduling) return false
     val current = effectiveRenderTreeProps ?: baseTreePropContainer
-    effectiveRenderTreeProps =
-        override.mergeOverIfChanged(baseTreePropContainer, current) ?: return false
+    val base = baseTreePropContainer.takeUnless { override.replacesInheritedTreeProps }
+    effectiveRenderTreeProps = override.mergeOverIfChanged(base, current) ?: return false
     firstResolveVersionForTreeProps = nextResolveVersionCounter
     firstLayoutVersionForTreeProps = nextLayoutVersionCounter
     return true

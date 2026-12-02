@@ -21,7 +21,9 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.ComponentContext
+import com.facebook.litho.LithoConfiguration
 import com.facebook.litho.LithoRenderTreeView
+import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.widget.LayoutInfo
 import com.facebook.litho.widget.SectionsRecyclerView
 
@@ -39,6 +41,7 @@ import com.facebook.litho.widget.SectionsRecyclerView
 class NewStickyHeaderController(
     private val layoutInfo: LayoutInfo,
     private val adapter: CollectionPrimitiveViewAdapter,
+    private val componentsConfig: ComponentsConfiguration = ComponentsConfiguration.defaultInstance,
 ) : RecyclerView.OnScrollListener() {
 
   private var sectionsRecyclerView: SectionsRecyclerView? = null
@@ -197,7 +200,7 @@ class NewStickyHeaderController(
     resetStickHeader(stickyHeaderView)
 
     val newStickyHeaderItem = LithoCollectionItem(
-        componentContext = ComponentContext(context),
+        componentContext = ComponentContext(context, LithoConfiguration(context, componentsConfig)),
         renderInfo = item.renderInfo,
     )
         .also { newItem -> this.stickyHeaderItem = newItem }

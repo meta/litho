@@ -18,19 +18,25 @@ package com.facebook.litho.widget.collection
 
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.Component
+import com.facebook.litho.ComponentScope
+import com.facebook.litho.KComponent
 import com.facebook.litho.LithoView
 import com.facebook.litho.ResourcesScope
 import com.facebook.litho.Style
+import com.facebook.litho.TreePropContainer
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
 import com.facebook.litho.core.minHeight
 import com.facebook.litho.core.minWidth
 import com.facebook.litho.core.width
 import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.TestLithoView
+import com.facebook.litho.testing.atMost
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.testing.unspecified
+import com.facebook.litho.treePropOf
 import com.facebook.litho.view.viewTag
 import com.facebook.litho.widget.SectionsRecyclerView
 import com.facebook.rendercore.Dimen
@@ -53,8 +59,78 @@ class CollectionDynamicSizingTest {
 
   @Rule
   @JvmField
-  val lithoTestRule =
-      LithoTestRule(ComponentsConfiguration.defaultInstance.copy(enableNewCollection = true))
+  val lithoTestRule = LithoTestRule(
+      ComponentsConfiguration.defaultInstance.copy(
+          enableNewCollection = true,
+          enableLazyListChildGroups = true,
+          enableTreePropsRenderScheduling = true,
+      ),
+  )
+
+  @Test
+  fun `changing only row TreeProps resizes a wrap-content list`() {
+    val rowHeight = treePropOf { 0 }
+    val row =
+        object : KComponent() {
+          override fun ComponentScope.render(): Component =
+              Column(style = Style.height(rowHeight.value.px))
+        }
+    class Owner(private val height: Int) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList(
+          infraOverride = CollectionInfraOverride.FORCE_NEW,
+          mainAxisWrapContent = true,
+          style = Style.viewTag("recycler_view"),
+      ) {
+        children.addResolved(
+            CollectionChild(
+                id = "row",
+                component = row,
+                treePropContainer = TreePropContainer().apply { put(rowHeight, height) },
+            ),
+        )
+      }
+    }
+    val testLithoView = lithoTestRule.render(widthPx = 500, heightSpec = atMost(1000)) { Owner(50) }
+    lithoTestRule.idle()
+    assertThat(getRecyclerView(testLithoView)?.height).isEqualTo(50)
+
+    lithoTestRule.act(testLithoView) { testLithoView.setRoot(Owner(70)) }
+
+    assertThat(getRecyclerView(testLithoView)?.height).isEqualTo(70)
+  }
+
+  @Test
+  fun `changing only row TreeProps can grow the dynamic cross axis`() {
+    val rowWidth = treePropOf { 0 }
+    val row =
+        object : KComponent() {
+          override fun ComponentScope.render(): Component =
+              Column(style = Style.width(rowWidth.value.px).height(50.px))
+        }
+    class Owner(private val width: Int) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList(
+          infraOverride = CollectionInfraOverride.FORCE_NEW,
+          crossAxisWrapMode = CrossAxisWrapMode.Dynamic,
+          style = Style.height(500.px).viewTag("recycler_view"),
+      ) {
+        children.addResolved(
+            CollectionChild(
+                id = "row",
+                component = row,
+                treePropContainer = TreePropContainer().apply { put(rowWidth, width) },
+            ),
+        )
+      }
+    }
+    val view = lithoTestRule.render(widthSpec = unspecified()) { Owner(50) }
+    lithoTestRule.idle()
+    assertThat(getRecyclerView(view)?.width).isEqualTo(50)
+
+    lithoTestRule.act(view) { view.setRoot(Owner(70)) }
+    lithoTestRule.idle()
+
+    assertThat(getRecyclerView(view)?.width).isEqualTo(70)
+  }
 
   // region: dynamic cross-axis sizing tests
 

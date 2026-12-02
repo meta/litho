@@ -32,8 +32,10 @@ import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.config.RunnableHandlerProvider
 import com.facebook.litho.widget.ComponentTreeHolder
 import com.facebook.litho.widget.RenderInfo
+import com.facebook.litho.widget.TreePropsWrappedRenderInfo
 import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.SizeConstraints
+import com.facebook.rendercore.areCompatible
 import com.meta.rangemanager.PrepareScope
 
 /** A [CollectionItem] that renders a [LithoRenderTreeView]. */
@@ -142,8 +144,72 @@ class LithoCollectionItem(
   override val sizeConstraints: SizeConstraints?
     get() = rendererOrNull?.sizeConstraints
 
+  @Volatile private var hadRowTreeProps = false
+  @Volatile private var rowTreePropsCache: RowTreePropsCache? = null
+
+  private fun rowTreeProps(info: RenderInfo): TreePropContainer? {
+    val group =
+        (info as? TreePropsWrappedRenderInfo)?.takeIf { it.fromChildGroup }?.treePropContainer
+    if (group == null) {
+      // The renderer treats omitted props as sticky; an empty overlay restores its base.
+      return if (hadRowTreeProps) noRowTreeProps else null
+    }
+    hadRowTreeProps = true
+    val registry = saveableStateRegistry
+    rowTreePropsCache
+        ?.takeIf { it.group === group && it.registry === registry }
+        ?.let {
+          return it.props
+        }
+    val props =
+        group.copyAsRowTreeProps().apply {
+          if (registry != null) put(LithoSaveableStateRegistryTreeProp, registry)
+          else remove(LithoSaveableStateRegistryTreeProp)
+        }
+    rowTreePropsCache = RowTreePropsCache(group, registry, props)
+    return props
+  }
+
+  internal fun sizeForRow(info: RenderInfo): IntSize {
+    val existing = rendererOrNull ?: return IntSize.Invalid
+    val props = rowTreeProps(info) ?: return size
+    val layout = existing.currentLayoutState ?: return IntSize.Invalid
+    return if (existing.isLayoutFor(layout, info.component, props)) {
+      IntSize(layout.width, layout.height)
+    } else {
+      IntSize.Invalid
+    }
+  }
+
+  internal fun measureForLayout(info: RenderInfo, constraints: SizeConstraints): IntSize {
+    val target = renderer
+    val component = info.component
+    val props = rowTreeProps(info)
+    if (props == null) {
+      if (areSizeConstraintsCompatible(constraints)) {
+        val cachedSize = size
+        if (cachedSize.isValid) return cachedSize
+      }
+    } else {
+      val layout = target.currentLayoutState
+      if (layout != null) {
+        val cachedSize = IntSize(layout.width, layout.height)
+        if (
+            cachedSize.isValid &&
+                constraints.areCompatible(layout.sizeConstraints, cachedSize) &&
+                target.isLayoutFor(layout, component, props)
+        ) {
+          return cachedSize
+        }
+      }
+    }
+    val layout = target.renderSync(component, constraints, props)
+    return IntSize(layout.width, layout.height)
+  }
+
   override fun measure(sizeConstraints: SizeConstraints, result: IntArray?) {
-    val layoutState = renderer.renderSync(renderInfo.component, sizeConstraints)
+    val info = renderInfo
+    val layoutState = renderer.renderSync(info.component, sizeConstraints, rowTreeProps(info))
     result?.let {
       result[0] = layoutState.width
       result[1] = layoutState.height
@@ -152,9 +218,11 @@ class LithoCollectionItem(
 
   override fun PrepareScope.prepare() {
     this@prepare as ItemSizeConstraintsProviderScope
+    val info = renderInfo
     renderer.renderSync(
-        root = renderInfo.component,
-        constraints = getChildSizeConstraints(this@LithoCollectionItem),
+        root = info.component,
+        constraints = getChildSizeConstraints(this@LithoCollectionItem, info),
+        treeProps = rowTreeProps(info),
     )
   }
 
@@ -163,19 +231,24 @@ class LithoCollectionItem(
     // with matching constraints and component. This prevents the excessive prepareAsync
     // calls observed during rapid scrolling from reaching the expensive render pipeline, saving
     // significant CPU cycles.
+    val info = renderInfo
+    val component = info.component
     val existing = rendererOrNull
-    if (existing != null) {
-      val currentLayoutState = existing.currentLayoutState
-      if (
-          currentLayoutState != null &&
-              currentLayoutState.resolveResult.component === renderInfo.component &&
-              existing.sizeConstraints == sizeConstraints
-      ) {
-        return
-      }
+    val props = existing?.let { rowTreeProps(info) }
+    val layout = existing?.currentLayoutState
+    if (
+        layout != null &&
+            layout.resolveResult.component === component &&
+            existing.sizeConstraints == sizeConstraints &&
+            (props == null ||
+                (layout.sizeConstraints == sizeConstraints &&
+                    existing.isLayoutFor(layout, component, props)))
+    ) {
+      return
     }
 
-    renderer.render(renderInfo.component, sizeConstraints)
+    val target = existing ?: renderer
+    target.render(component, sizeConstraints, if (existing == null) rowTreeProps(info) else props)
   }
 
   override fun ItemSizeConstraintsProviderScope.onBindView(view: LithoRenderTreeView) {
@@ -209,7 +282,10 @@ class LithoCollectionItem(
     // size constraints, like in the following scenarios:
     // 1) We missed chances to prepare content ahead of time
     // 2) The collection size has changed in the dynamic size mode
-    val constraints = getChildSizeConstraints(this@LithoCollectionItem)
+    val info = renderInfo
+    val constraints = getChildSizeConstraints(this@LithoCollectionItem, info)
+    val component = info.component
+    val props = rowTreeProps(info)
     // A different previous view means a change animation is cross-fading to this view, which must
     // not start from stale content. Dynamic sizing needs the real size from onChildMeasured below.
     val keptCommittedLayout =
@@ -217,12 +293,13 @@ class LithoCollectionItem(
             !isDynamicSize &&
             (previousView == null || previousView === view) &&
             renderer.renderAsyncKeepingCommittedLayout(
-                renderInfo.component,
+                component,
                 constraints,
                 postAtFront = prioritizeBoundRows,
+                treeProps = props,
             )
     if (!keptCommittedLayout) {
-      renderer.renderSyncWithCompatibilityChecks(renderInfo.component, constraints)
+      renderer.renderSyncWithCompatibilityChecks(component, constraints, props)
     }
     saveableStateRegistry?.onBoundRowRendered()
     onChildMeasured(this@LithoCollectionItem, size)
@@ -296,7 +373,14 @@ class LithoCollectionItem(
 
   private class RowKey(val renderInfo: RenderInfo, val key: String?)
 
+  private class RowTreePropsCache(
+      val group: TreePropContainer,
+      val registry: LithoSaveableStateRegistry?,
+      val props: TreePropContainer,
+  )
+
   companion object {
     const val DEFAULT_COMPONENT_VIEW_TYPE: Int = 0
+    private val noRowTreeProps = TreePropContainer()
   }
 }

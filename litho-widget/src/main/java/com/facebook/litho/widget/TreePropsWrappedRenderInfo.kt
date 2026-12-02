@@ -26,9 +26,13 @@ import com.facebook.litho.viewcompat.ViewCreator
 import com.facebook.litho.widget.ComponentRenderInfo.Companion.createEmpty
 
 /** A wrapper around [RenderInfo] that also stores TreeProps used for rendering the component. */
-class TreePropsWrappedRenderInfo(
+class TreePropsWrappedRenderInfo
+@JvmOverloads
+constructor(
     renderInfo: RenderInfo?,
     val treePropContainer: TreePropContainer?,
+    /** A LazyList child-group row: its TreeProps already include its section's. */
+    val fromChildGroup: Boolean = false,
 ) : RenderInfo {
 
   private val renderInfo = renderInfo ?: createEmpty()

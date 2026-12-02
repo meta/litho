@@ -122,6 +122,122 @@ class RecyclerBinderLayoutItemsOutsideMeasureLockTest {
     assertThat(leakedTrees()).describedAs("leaked trees\n$state").isEmpty()
   }
 
+  @Test
+  fun `an unchanged component in an ordinary row keeps its compatible layout after a data update`() {
+    val harness = createHarness()
+    harness.hooks.parkLayouts = false
+    val row = com.facebook.litho.EmptyComponent()
+    fun info(label: String): RenderInfo =
+        ComponentRenderInfo.create().component(row).customAttribute("review-control", label).build()
+    harness.binder.insertItemAt(0, info("before"))
+    harness.binder.notifyChangeSetComplete(
+        true,
+        RecyclerBinderTest.NO_OP_CHANGE_SET_COMPLETE_CALLBACK,
+    )
+    harness.measureMain(exactly(260), exactly(600))
+    assertThat(harness.quiesceWithEnvironment()).isTrue()
+    val holder = harness.binder.componentTreeHolders[0]
+    val tree = checkNotNull(holder.componentTree)
+    val width = harness.binder.getChildWidthSpec(0)
+    val height = harness.binder.getChildHeightSpec(0)
+    val worker = LockTestThread("ordinary-row") { 1L }
+    try {
+      synchronized(tree) {
+        worker.run { holder.computeLayoutSync(context, width, height, Size()) }
+        harness.waitUntilBlockedOnTree(worker)
+        harness.binder.updateItemAt(0, info("after"))
+        assertThat(holder.isTreeValidForSizeSpecs(width, height)).isFalse()
+      }
+      worker.waitUntilDone()
+      assertThat(worker.failures).isEmpty()
+      assertThat(holder.isTreeValidForSizeSpecs(width, height)).isTrue()
+    } finally {
+      worker.stop()
+    }
+  }
+
+  @Test
+  fun oldSameComponentRequestCannotValidateUpdatedTreeProps() {
+    assertOldRequestCannotValidateUpdatedTreeProps(layoutsOutsideMeasureLock = true)
+  }
+
+  @Test
+  fun oldUnorderedRequestInvalidatesTheNewerTreePropsItReplaced() {
+    assertOldRequestCannotValidateUpdatedTreeProps(layoutsOutsideMeasureLock = false)
+  }
+
+  private fun assertOldRequestCannotValidateUpdatedTreeProps(layoutsOutsideMeasureLock: Boolean) {
+    context =
+        ComponentContext(
+            context.androidContext,
+            com.facebook.litho.LithoConfiguration(
+                context.androidContext,
+                ComponentsConfiguration.defaultInstance.copy(
+                    enableLazyListChildGroups = true,
+                    enableTreePropsRenderScheduling = true,
+                ),
+            ),
+        )
+    val harness = createHarness(flag = layoutsOutsideMeasureLock)
+    harness.hooks.parkLayouts = false
+    val key = com.facebook.litho.treePropOf { 5 }
+    val seen = java.util.concurrent.CopyOnWriteArrayList<Int>()
+    val row =
+        object : com.facebook.litho.KComponent() {
+          override fun com.facebook.litho.ComponentScope.render(): Component {
+            val height = key.value
+            seen.add(height)
+            return com.facebook.litho.EmptyComponent()
+          }
+        }
+    fun info(value: Int): RenderInfo = TreePropsWrappedRenderInfo(
+        ComponentRenderInfo.create().component(row).build(),
+        com.facebook.litho.TreePropContainer().apply { put(key, value) },
+        true,
+    )
+    harness.binder.insertItemAt(0, info(11))
+    harness.binder.notifyChangeSetComplete(
+        true,
+        RecyclerBinderTest.NO_OP_CHANGE_SET_COMPLETE_CALLBACK,
+    )
+    harness.measureMain(exactly(260), exactly(600))
+    assertThat(harness.quiesceWithEnvironment()).isTrue()
+    assertThat(seen).contains(11)
+    val holder = harness.binder.componentTreeHolders[0]
+    val tree = checkNotNull(holder.componentTree)
+    val width = harness.binder.getChildWidthSpec(0)
+    val height = harness.binder.getChildHeightSpec(0)
+    val worker = LockTestThread("review-holder") { 1L }
+    try {
+      synchronized(tree) {
+        worker.run { holder.computeLayoutSync(context, width, height, Size()) }
+        harness.waitUntilBlockedOnTree(worker)
+        harness.binder.updateItemAt(0, info(22))
+        if (layoutsOutsideMeasureLock) {
+          assertThat(holder.isTreeValidForSizeSpecs(width, height)).isFalse()
+        } else {
+          // Unordered requests: the newer item is laid out and validated before the old one runs.
+          holder.computeLayoutSync(context, width, height, Size())
+        }
+      }
+      worker.waitUntilDone()
+      assertThat(worker.failures).isEmpty()
+      val validBeforeBind = holder.isTreeValidForSizeSpecs(width, height)
+      val adapter = harness.binder.internalAdapter
+      val parentView = androidx.recyclerview.widget.RecyclerView(context.androidContext)
+      val viewHolder = adapter.onCreateViewHolder(parentView, adapter.getItemViewType(0))
+      adapter.onBindViewHolder(viewHolder, 0)
+      assertThat(seen.last())
+          .describedAs(
+              "bind after old request returned (holder prematurely valid=$validBeforeBind; observed=$seen)",
+          )
+          .isEqualTo(22)
+      assertThat(validBeforeBind).isFalse()
+    } finally {
+      worker.stop()
+    }
+  }
+
   /**
    * The render info version: a background measure's holder section reads the old component; main
    * updates the item and lays the new one out; the background request for the old component then

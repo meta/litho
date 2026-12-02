@@ -19,6 +19,7 @@ package com.facebook.litho.widget.collection
 import com.facebook.litho.ThreadUtils
 import com.facebook.litho.widget.GridLayoutInfo
 import com.facebook.litho.widget.LayoutInfo
+import com.facebook.litho.widget.RenderInfo
 import com.facebook.rendercore.FastMath.round
 import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.SizeConstraints
@@ -41,8 +42,13 @@ import kotlin.math.min
 fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
     item: CollectionItem<*>,
     collectionSize: IntSize = this.collectionSize,
-): SizeConstraints {
+): SizeConstraints = getChildSizeConstraints(item, item.renderInfo, collectionSize)
 
+internal fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
+    item: CollectionItem<*>,
+    renderInfo: RenderInfo,
+    collectionSize: IntSize = this.collectionSize,
+): SizeConstraints {
   if (layoutInfo is GridLayoutInfo) {
     val sizeConstraints = layoutInfo.sizeConstraintsCache[item]
     if (sizeConstraints != null) {
@@ -57,25 +63,22 @@ fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
         val measuredSize: IntSize = collectionSize
 
         val resolvedWidthSpec =
-            if (isMatchingParentSize(item.renderInfo.parentWidthPercent)) {
+            if (isMatchingParentSize(renderInfo.parentWidthPercent)) {
               MeasureSpecUtils.exactly(
-                  round(measuredSize.width * item.renderInfo.parentWidthPercent / 100),
+                  round(measuredSize.width * renderInfo.parentWidthPercent / 100),
               )
             } else {
-              layoutInfo.getChildWidthSpec(
-                  MeasureSpecUtils.exactly(measuredSize.width),
-                  item.renderInfo,
-              )
+              layoutInfo.getChildWidthSpec(MeasureSpecUtils.exactly(measuredSize.width), renderInfo)
             }
         val resolvedHeightSpec =
-            if (isMatchingParentSize(item.renderInfo.parentHeightPercent)) {
+            if (isMatchingParentSize(renderInfo.parentHeightPercent)) {
               MeasureSpecUtils.exactly(
-                  round(measuredSize.height * item.renderInfo.parentHeightPercent / 100),
+                  round(measuredSize.height * renderInfo.parentHeightPercent / 100),
               )
             } else {
               layoutInfo.getChildHeightSpec(
                   MeasureSpecUtils.exactly(measuredSize.height),
-                  item.renderInfo,
+                  renderInfo,
               )
             }
         resolvedWidthSpec to resolvedHeightSpec
@@ -85,7 +88,9 @@ fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
         // 2) We've measured the collection but the wrap mode is dynamic, so we need to ensure the
         // child is aligned with the size of the collection.
         val shouldMeasureWidthDynamically = (isDynamicSize && isVertical)
-        val size = item.size
+        val size =
+            if (isDynamicSize && item is LithoCollectionItem) item.sizeForRow(renderInfo)
+            else item.size
         val resolvedWidthSpec =
             if (shouldMeasureWidthDynamically) {
               if (!size.isValid) {
@@ -96,7 +101,7 @@ fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
                 MeasureSpecUtils.exactly(max(collectionSize.width, size.width))
               }
             } else {
-              layoutInfo.getChildWidthSpec(collectionConstraints.toWidthSpec(), item.renderInfo)
+              layoutInfo.getChildWidthSpec(collectionConstraints.toWidthSpec(), renderInfo)
             }
         val shouldMeasureHeightDynamically = (isDynamicSize && !isVertical)
         val resolvedHeightSpec =
@@ -109,7 +114,7 @@ fun ItemSizeConstraintsProviderScope.getChildSizeConstraints(
                 MeasureSpecUtils.exactly(max(collectionSize.height, size.height))
               }
             } else {
-              layoutInfo.getChildHeightSpec(collectionConstraints.toHeightSpec(), item.renderInfo)
+              layoutInfo.getChildHeightSpec(collectionConstraints.toHeightSpec(), renderInfo)
             }
         resolvedWidthSpec to resolvedHeightSpec
       }
@@ -198,8 +203,9 @@ fun CollectionLayoutScope.calculateLayout(): IntSize {
 
       while (filler.wantsMore() && index < collectionItems.size) {
         val item = collectionItems[index]
-        val size = getMeasuredSize(item)
-        filler.add(item.renderInfo, size.width, size.height)
+        val info = item.renderInfo
+        val size = getMeasuredSize(item, info)
+        filler.add(info, size.width, size.height)
         maxChildWidthInTheViewport = max(maxChildWidthInTheViewport, size.width)
         maxChildHeightInTheViewport = max(maxChildHeightInTheViewport, size.height)
         index++
@@ -224,7 +230,7 @@ fun CollectionLayoutScope.calculateLayout(): IntSize {
     // earlier pass with other items or constraints.
     val firstChild = collectionItems.first()
     val firstChildSize =
-        getMeasuredSize(firstChild, getChildSizeConstraints(firstChild, IntSize.Invalid))
+        getMeasuredSize(firstChild, firstChild.renderInfo, collectionSize = IntSize.Invalid)
     sizeInCrossAxis = if (isVertical) firstChildSize.width else firstChildSize.height
 
     // Perform synchronous layout for other visible items when on the UI thread
@@ -271,12 +277,9 @@ private fun CollectionLayoutScope.prepareVisibleItemsSync(
 ) {
   if (collectionItems.isEmpty()) return
 
+  val firstChild = collectionItems.first()
   val measuredFirstChildSize =
-      firstChildSize
-          ?: run {
-            val constraints = getChildSizeConstraints(collectionItems.first(), collectionSize)
-            getMeasuredSize(collectionItems.first(), constraints)
-          }
+      firstChildSize ?: getMeasuredSize(firstChild, firstChild.renderInfo, collectionSize)
 
   val itemCount = collectionItems.size
   if (startIndex >= itemCount) return
@@ -298,25 +301,31 @@ private fun CollectionLayoutScope.prepareVisibleItemsSync(
   // Synchronously measure each visible item to ensure they're all ready at the same time
   for (index in startIndex until endIndex) {
     val item = collectionItems[index]
-    val constraints = getChildSizeConstraints(item, collectionSize)
-    getMeasuredSize(item, constraints)
+    getMeasuredSize(item, item.renderInfo, collectionSize)
   }
 }
 
-/**
- * Gets the size of a collection item, either from its cached size or by measuring it.
- *
- * @param item The collection item to get the size for
- * @param constraints The size constraints to use for measuring. Defaults to child size constraints
- *   calculated from the ItemSizeConstraintsProviderScope. These constraints define the minimum and
- *   maximum width/height bounds for the item.
- * @return The size of the item as a Size object containing width and height values, either
- *   retrieved from cache or freshly measured
- */
+/** Gets the size of a collection item from its cache or by measuring it. */
 internal fun ItemSizeConstraintsProviderScope.getMeasuredSize(
     item: CollectionItem<*>,
-    constraints: SizeConstraints = getChildSizeConstraints(item),
+    constraints: SizeConstraints? = null,
 ): IntSize {
+  val info = item.renderInfo
+  return measureItem(item, info, constraints ?: getChildSizeConstraints(item, info))
+}
+
+internal fun ItemSizeConstraintsProviderScope.getMeasuredSize(
+    item: CollectionItem<*>,
+    info: RenderInfo,
+    collectionSize: IntSize = this.collectionSize,
+): IntSize = measureItem(item, info, getChildSizeConstraints(item, info, collectionSize))
+
+private fun measureItem(
+    item: CollectionItem<*>,
+    info: RenderInfo,
+    constraints: SizeConstraints,
+): IntSize {
+  if (item is LithoCollectionItem) return item.measureForLayout(info, constraints)
   val itemSize =
       if (item.areSizeConstraintsCompatible(constraints)) {
         item.size

@@ -136,8 +136,7 @@ public final class ChangeSet {
     if (mSection != null && LithoDebugConfigurations.isRenderInfoDebuggingEnabled) {
       renderInfo.addDebugInfo(SectionsDebugParams.SECTION_GLOBAL_KEY, mSection.getGlobalKey());
     }
-    addChange(
-        Change.insert(index, new TreePropsWrappedRenderInfo(renderInfo, treePropContainer), data));
+    addChange(Change.insert(index, wrapTreePropRenderInfo(renderInfo, treePropContainer), data));
   }
 
   public void insertRange(
@@ -180,10 +179,7 @@ public final class ChangeSet {
       @Nullable Object nextData) {
     addChange(
         Change.update(
-            index,
-            new TreePropsWrappedRenderInfo(renderInfo, treePropContainer),
-            prevData,
-            nextData));
+            index, wrapTreePropRenderInfo(renderInfo, treePropContainer), prevData, nextData));
   }
 
   public void updateRange(
@@ -267,6 +263,19 @@ public final class ChangeSet {
     return changeSet;
   }
 
+  /**
+   * Wraps {@code renderInfo} in a {@link TreePropsWrappedRenderInfo}, unless it is a LazyList
+   * child-group row, which already carries its group's TreeProps, including the section's.
+   */
+  private static RenderInfo wrapTreePropRenderInfo(
+      RenderInfo renderInfo, @Nullable TreePropContainer treePropContainer) {
+    if (renderInfo instanceof TreePropsWrappedRenderInfo
+        && ((TreePropsWrappedRenderInfo) renderInfo).getFromChildGroup()) {
+      return renderInfo;
+    }
+    return new TreePropsWrappedRenderInfo(renderInfo, treePropContainer);
+  }
+
   /** Wrap the given list of {@link RenderInfo} in a {@link TreePropsWrappedRenderInfo}. */
   private static List<RenderInfo> wrapTreePropRenderInfos(
       List<RenderInfo> renderInfos, @Nullable TreePropContainer treePropContainer) {
@@ -276,7 +285,7 @@ public final class ChangeSet {
 
     final List<RenderInfo> wrappedRenderInfos = new ArrayList<>(renderInfos.size());
     for (int i = 0; i < renderInfos.size(); i++) {
-      wrappedRenderInfos.add(new TreePropsWrappedRenderInfo(renderInfos.get(i), treePropContainer));
+      wrappedRenderInfos.add(wrapTreePropRenderInfo(renderInfos.get(i), treePropContainer));
     }
 
     return wrappedRenderInfos;

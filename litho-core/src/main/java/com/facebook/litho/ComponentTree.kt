@@ -3200,16 +3200,12 @@ open class ComponentTree protected constructor(builder: Builder) :
       component === root && (treeProps == null || equals(context.treePropContainer, treeProps))
 
   private fun createTreePropContainer(inputTreeProps: TreePropContainer?): TreePropContainer? {
-    var treePropContainer = TreePropContainer.copy(parentTreePropContainer)
-    if (inputTreeProps != null) {
-      if (treePropContainer == null) {
-        treePropContainer = TreePropContainer()
-      }
-      treePropContainer.putAll(inputTreeProps)
-    }
-    if (treePropContainer == null) {
-      treePropContainer = TreePropContainer()
-    }
+    val treePropContainer =
+        if (inputTreeProps?.replacesInheritedTreeProps == true) {
+          TreePropContainer.acquire(inputTreeProps)
+        } else {
+          TreePropContainer.acquire(parentTreePropContainer).apply { putAll(inputTreeProps) }
+        }
     // The default tree props implicit to the component tree so we don't want them to be
     // overridden by the parent.
     val implicitContainer =

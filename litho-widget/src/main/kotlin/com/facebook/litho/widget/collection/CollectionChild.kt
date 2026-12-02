@@ -17,9 +17,11 @@
 package com.facebook.litho.widget.collection
 
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
+import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.Mode
 import com.facebook.litho.Component
+import com.facebook.litho.TreePropContainer
 
-@DataClassGenerate
+@DataClassGenerate(equalsHashCode = Mode.KEEP)
 data class CollectionChild(
     val id: Any,
     val component: Component? = null,
@@ -32,4 +34,74 @@ data class CollectionChild(
     val deps: Array<Any?>? = null,
     val customAttributes: Map<String, Any?>? = null,
     val onNearViewport: OnNearCallback? = null,
-)
+) {
+  internal var treePropContainer: TreePropContainer? = null
+    private set
+
+  internal constructor(
+      id: Any,
+      component: Component? = null,
+      componentFunction: (() -> Component?)? = null,
+      isSticky: Boolean = false,
+      isFullSpan: Boolean = false,
+      spanSize: Int? = null,
+      parentWidthPercent: Float = -1f,
+      parentHeightPercent: Float = -1f,
+      deps: Array<Any?>? = null,
+      customAttributes: Map<String, Any?>? = null,
+      onNearViewport: OnNearCallback? = null,
+      treePropContainer: TreePropContainer?,
+  ) : this(
+      id,
+      component,
+      componentFunction,
+      isSticky,
+      isFullSpan,
+      spanSize,
+      parentWidthPercent,
+      parentHeightPercent,
+      deps,
+      customAttributes,
+      onNearViewport,
+  ) {
+    this.treePropContainer = treePropContainer
+  }
+
+  // Keep the generated public copy method independent of the internal row metadata.
+  internal fun copy(id: Any, treePropContainer: TreePropContainer?): CollectionChild =
+      copy(id = id).also { it.treePropContainer = treePropContainer }
+
+  // Sections also compares the data list before dispatching the row-level comparator.
+  // Preserve the generated equality's callback-object comparison, not lambda equivalence.
+  @android.annotation.SuppressLint("LambdaEquality")
+  override fun equals(other: Any?): Boolean =
+      this === other ||
+          (other is CollectionChild &&
+              id == other.id &&
+              component == other.component &&
+              componentFunction == other.componentFunction &&
+              isSticky == other.isSticky &&
+              isFullSpan == other.isFullSpan &&
+              spanSize == other.spanSize &&
+              parentWidthPercent.compareTo(other.parentWidthPercent) == 0 &&
+              parentHeightPercent.compareTo(other.parentHeightPercent) == 0 &&
+              deps === other.deps &&
+              customAttributes == other.customAttributes &&
+              onNearViewport == other.onNearViewport &&
+              treePropContainer == other.treePropContainer)
+
+  override fun hashCode(): Int {
+    var result = id.hashCode()
+    result = 31 * result + component.hashCode()
+    result = 31 * result + componentFunction.hashCode()
+    result = 31 * result + isSticky.hashCode()
+    result = 31 * result + isFullSpan.hashCode()
+    result = 31 * result + spanSize.hashCode()
+    result = 31 * result + parentWidthPercent.hashCode()
+    result = 31 * result + parentHeightPercent.hashCode()
+    result = 31 * result + deps.contentHashCode()
+    result = 31 * result + customAttributes.hashCode()
+    result = 31 * result + onNearViewport.hashCode()
+    return treePropContainer?.let { 31 * result + it.hashCode() } ?: result
+  }
+}

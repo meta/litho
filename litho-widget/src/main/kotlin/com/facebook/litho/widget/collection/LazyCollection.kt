@@ -49,6 +49,8 @@ import com.facebook.litho.widget.LithoRecyclerView
 import com.facebook.litho.widget.LithoRecyclerView.OnAfterLayoutListener
 import com.facebook.litho.widget.LithoRecyclerView.OnBeforeLayoutListener
 import com.facebook.litho.widget.RecyclerBinder
+import com.facebook.litho.widget.RenderInfo
+import com.facebook.litho.widget.TreePropsWrappedRenderInfo
 import com.facebook.litho.withNewScope
 import com.facebook.rendercore.Dimen
 import com.facebook.rendercore.LogLevel
@@ -121,6 +123,10 @@ class LazyCollection(
   override fun ComponentScope.render(): Component {
     val childTracker = useState { ChildVisibilityTracker() }.value
     val children = useFlattenedChildGroups(lazyCollectionChildren)
+    val appliesRowTreeProps =
+        with(context.lithoConfiguration.componentsConfig) {
+          enableLazyListChildGroups && enableTreePropsRenderScheduling
+        }
     val resolvedItemAnimator =
         when {
           itemAnimator !== CollectionRecyclerSpec.itemAnimator -> itemAnimator
@@ -343,6 +349,7 @@ class LazyCollection(
                   }
                   .component(component)
                   .build()
+                  .withTreeProps(model, appliesRowTreeProps)
             } else {
               ComponentRenderInfo.createEmpty()
             }
@@ -367,6 +374,7 @@ class LazyCollection(
                             context,
                             children.collectionChildren,
                             alwaysDetectDuplicates,
+                            appliesRowTreeProps,
                         ),
                     )
               }
@@ -429,6 +437,7 @@ class LazyCollection(
       sectionContext: SectionContext,
       children: List<CollectionChild>,
       alwaysDetectDuplicates: Boolean,
+      appliesRowTreeProps: Boolean,
   ): Section {
     return DataDiffSection.create<CollectionChild>(sectionContext)
         .alwaysDetectDuplicates(alwaysDetectDuplicates)
@@ -462,6 +471,7 @@ class LazyCollection(
                   }
                   .component(component)
                   .build()
+                  .withTreeProps(item, appliesRowTreeProps)
             },
         )
         .onCheckIsSameItemEventHandler(eventHandlerWithReturn(::isSameID))
@@ -553,13 +563,22 @@ private inline fun uniqueGroupKey(id: Any, isUsed: (Any) -> Boolean): Any {
 }
 
 private fun CollectionChild.inGroup(groupId: Any?): CollectionChild =
-    if (groupId == null) this else copy(id = ChildGroupRowId(groupId, id))
+    if (groupId == null) this
+    else copy(id = ChildGroupRowId(groupId, id), treePropContainer = treePropContainer)
+
+private fun RenderInfo.withTreeProps(child: CollectionChild, enabled: Boolean): RenderInfo =
+    child.treePropContainer
+        ?.takeIf { enabled }
+        ?.let {
+          TreePropsWrappedRenderInfo(this, it.copyAsRowTreeProps(), fromChildGroup = true)
+        } ?: this
 
 internal fun isChildEquivalent(previous: CollectionChild, next: CollectionChild): Boolean {
   // These end up in the row's render info, not its component, and the render info is only
   // rebuilt for rows that compare as changed.
   if (
-      previous.isSticky != next.isSticky ||
+      previous.treePropContainer != next.treePropContainer ||
+          previous.isSticky != next.isSticky ||
           previous.isFullSpan != next.isFullSpan ||
           previous.spanSize != next.spanSize ||
           previous.parentWidthPercent != next.parentWidthPercent ||

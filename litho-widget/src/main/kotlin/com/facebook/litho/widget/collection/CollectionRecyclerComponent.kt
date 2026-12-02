@@ -206,7 +206,14 @@ class CollectionRecyclerComponent(
         useStateWithDeps(layoutInfo, adapter) { CollectionPreparationManager(layoutInfo, adapter) }
             .value
     val stickyHeaderController =
-        useStateWithDeps(layoutInfo) { NewStickyHeaderController(layoutInfo, adapter) }.value
+        useStateWithDeps(layoutInfo) {
+              NewStickyHeaderController(
+                  layoutInfo,
+                  adapter,
+                  context.lithoConfiguration.componentsConfig,
+              )
+            }
+            .value
     val onChildMeasured: (CollectionItem<*>, IntSize) -> Unit =
         useCallback { _: CollectionItem<*>, size: IntSize ->
           if (layoutConfig.crossAxisWrapMode == CrossAxisWrapMode.Dynamic) {

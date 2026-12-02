@@ -22,11 +22,14 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.Component
+import com.facebook.litho.ComponentContext
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.EmptyComponent
 import com.facebook.litho.KComponent
+import com.facebook.litho.LithoConfiguration
 import com.facebook.litho.LithoRenderTreeView
 import com.facebook.litho.Style
+import com.facebook.litho.TreePropContainer
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.config.RunnableHandlerProvider
 import com.facebook.litho.core.height
@@ -35,9 +38,12 @@ import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.onCleanup
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.treePropOf
 import com.facebook.litho.useEffect
 import com.facebook.litho.widget.ComponentRenderInfo
 import com.facebook.litho.widget.LinearLayoutInfo
+import com.facebook.litho.widget.RenderInfo
+import com.facebook.litho.widget.TreePropsWrappedRenderInfo
 import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.RunnableHandler
 import com.facebook.rendercore.SizeConstraints
@@ -408,6 +414,114 @@ class LithoCollectionItemContentUpdateOnBindTest {
         .isEqualTo(NESTED_ITEM_INDEXES.size)
   }
 
+  @Test
+  fun `ordinary RenderInfo wrapper does not override row TreeProps`() {
+    val row = TreePropSizedRow()
+    val item = createItem(row)
+    item.renderInfo = TreePropsWrappedRenderInfo(renderInfoOf(row), rowProps(HEIGHT_B))
+
+    val size = IntArray(2)
+    item.measure(childConstraints(createScope(item), item), size)
+
+    assertThat(size[1]).isEqualTo(HEIGHT_A)
+  }
+
+  @Test
+  fun `measure uses TreeProps from the same RenderInfo as the component`() {
+    val row = TreePropSizedRow()
+    val item = createItem(row)
+    val nextInfo = childGroupRowInfo(renderInfoOf(TreePropSizedRow()), HEIGHT_B)
+    val oldInfo =
+        object : RenderInfo by renderInfoOf(row) {
+          override val component: Component
+            get() {
+              item.renderInfo = nextInfo
+              return row
+            }
+        }
+    item.renderInfo = childGroupRowInfo(oldInfo, HEIGHT_A)
+    val constraints = childConstraints(createScope(item), item)
+    val size = IntArray(2)
+
+    item.measure(constraints, size)
+    assertThat(size[1]).isEqualTo(HEIGHT_A)
+    assertThat(item.renderInfo).isSameAs(nextInfo)
+
+    item.measure(constraints, size)
+    assertThat(size[1]).isEqualTo(HEIGHT_B)
+  }
+
+  @Test
+  fun `bind keeps the row snapshot when RenderInfo changes during constraint calculation`() {
+    val row = TreePropSizedRow()
+    val item = createItem(row, useCommittedLayoutOnBind = false)
+    val oldInfo = childGroupRowInfo(renderInfoOf(row), HEIGHT_A)
+    val nextInfo = childGroupRowInfo(renderInfoOf(TreePropSizedRow()), HEIGHT_B)
+    item.renderInfo = oldInfo
+    val updatingLayoutInfo =
+        object : LinearLayoutInfo(LinearLayoutManager(lithoTestRule.context.androidContext)) {
+          override fun getChildWidthSpec(widthSpec: Int, renderInfo: RenderInfo): Int {
+            assertThat(renderInfo).isSameAs(oldInfo)
+            item.renderInfo = nextInfo
+            return super.getChildWidthSpec(widthSpec, renderInfo)
+          }
+
+          override fun getChildHeightSpec(heightSpec: Int, renderInfo: RenderInfo): Int {
+            assertThat(renderInfo).isSameAs(oldInfo)
+            return super.getChildHeightSpec(heightSpec, renderInfo)
+          }
+        }
+    val scope = createScope(item, layoutInfo = updatingLayoutInfo)
+    val view = newView()
+
+    with(item) { scope.onBindView(view) }
+
+    assertThat(view.layoutState?.height).isEqualTo(HEIGHT_A)
+    assertThat(item.renderInfo).isSameAs(nextInfo)
+  }
+
+  @Test
+  fun `a grouped row without a registry owns its input and clears it when unwrapped`() {
+    val row = TreePropSizedRow()
+    val item = createItem(row, useCommittedLayoutOnBind = true)
+    val baseInfo = renderInfoOf(row)
+    val props = rowProps(HEIGHT_B).copyAsRowTreeProps()
+    item.renderInfo = TreePropsWrappedRenderInfo(baseInfo, props, fromChildGroup = true)
+    val scope = createScope(item)
+    val view = newView()
+    with(item) { scope.onBindView(view) }
+    assertThat(view.layoutState?.height).isEqualTo(HEIGHT_B)
+
+    props.put(rowHeight, HEIGHT_A)
+    with(item) { scope.onBindView(view) }
+    assertThat(handler.pendingCount).isEqualTo(0)
+    assertThat(view.layoutState?.height).isEqualTo(HEIGHT_B)
+
+    item.renderInfo = baseInfo
+    item.prepareAsync(childConstraints(scope, item))
+    assertThat(handler.pendingCount).isGreaterThan(0)
+    drainAndIdle()
+    with(item) { scope.onBindView(view) }
+    assertThat(view.layoutState?.height).isEqualTo(HEIGHT_A)
+  }
+
+  @Test
+  fun `prepare again for changed child-group TreeProps at equal constraints`() {
+    val row = TreePropSizedRow()
+    val item = createItem(row)
+    val constraints = childConstraints(createScope(item), item)
+    item.renderInfo = childGroupRowInfo(renderInfoOf(row), HEIGHT_A)
+    item.prepareAsync(constraints)
+    handler.drain()
+    assertThat(item.size.height).isEqualTo(HEIGHT_A)
+
+    item.renderInfo = childGroupRowInfo(renderInfoOf(row), HEIGHT_B)
+    item.prepareAsync(constraints)
+    handler.drain()
+
+    assertThat(item.size.height).isEqualTo(HEIGHT_B)
+  }
+
   /** Item prepared in the background with component A and bound to a view that shows A. */
   private fun boundItemShowingA(
       prioritizeBoundRows: Boolean = false,
@@ -457,7 +571,13 @@ class LithoCollectionItemContentUpdateOnBindTest {
       prioritizeBoundRows: Boolean = false,
       useCommittedLayoutOnBind: Boolean? = null,
   ): LithoCollectionItem = LithoCollectionItem(
-      lithoTestRule.context,
+      ComponentContext(
+          lithoTestRule.context.androidContext,
+          LithoConfiguration(
+              lithoTestRule.context.androidContext,
+              ComponentsConfiguration.defaultInstance.copy(enableTreePropsRenderScheduling = true),
+          ),
+      ),
       renderInfo = renderInfoOf(component),
       runnableHandlerProvider = handlerProvider,
       prioritizeBoundRows = prioritizeBoundRows,
@@ -468,6 +588,7 @@ class LithoCollectionItemContentUpdateOnBindTest {
       item: LithoCollectionItem,
       collectionWidth: Int = COLLECTION_WIDTH,
       crossAxisWrapMode: CrossAxisWrapMode = CrossAxisWrapMode.NoWrap,
+      layoutInfo: LinearLayoutInfo = this.layoutInfo,
   ): CollectionLayoutScope = CollectionLayoutScope(
       layoutInfo = layoutInfo,
       collectionConstraints = SizeConstraints.exact(collectionWidth, COLLECTION_HEIGHT),
@@ -487,6 +608,17 @@ class LithoCollectionItemContentUpdateOnBindTest {
 
   private fun renderInfoOf(component: Component) =
       ComponentRenderInfo.create().component(component).build()
+
+  private fun childGroupRowInfo(info: RenderInfo, height: Int): RenderInfo =
+      TreePropsWrappedRenderInfo(info, rowProps(height), fromChildGroup = true)
+
+  private fun rowProps(height: Int): TreePropContainer =
+      TreePropContainer().apply { put(rowHeight, height) }
+
+  private class TreePropSizedRow : KComponent() {
+    override fun ComponentScope.render(): Component =
+        Column(style = Style.height(rowHeight.value.px))
+  }
 
   private fun newView() = LithoRenderTreeView(lithoTestRule.context.androidContext)
 
@@ -611,6 +743,7 @@ class LithoCollectionItemContentUpdateOnBindTest {
   }
 
   private companion object {
+    val rowHeight = treePropOf { HEIGHT_A }
     const val LABEL_A = "A"
     const val LABEL_B = "B"
     const val HEIGHT_A = 50

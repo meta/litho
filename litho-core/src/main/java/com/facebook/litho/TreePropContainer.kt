@@ -16,6 +16,7 @@
 
 package com.facebook.litho
 
+import androidx.annotation.RestrictTo
 import androidx.collection.MutableScatterMap
 import com.facebook.infer.annotation.ThreadConfined
 import com.facebook.infer.annotation.ThreadSafe
@@ -40,7 +41,16 @@ private constructor(
     private val scatterMap: MutableScatterMap<TreeProp<*>, Any?>?,
 ) {
 
+  // Request metadata: consumed when forming the effective values, not part of value equality.
+  internal var replacesInheritedTreeProps: Boolean = false
+    private set
+
   constructor() : this(ComponentsConfiguration.useScatterMapInTreePropContainer)
+
+  /** A row carries its entire current environment, not an overlay on the tree's initial inputs. */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  fun copyAsRowTreeProps(): TreePropContainer =
+      acquire(this).also { it.replacesInheritedTreeProps = true }
 
   private constructor(
       useScatterMap: Boolean,
@@ -247,6 +257,17 @@ private constructor(
       synchronized(scatterMap) { scatterMap.clear() }
     } else {
       map.clear()
+    }
+  }
+
+  /** Removes a framework-owned entry from a private row snapshot. */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  fun remove(treeProp: TreeProp<*>) {
+    val scatterMap = scatterMap
+    if (scatterMap != null) {
+      synchronized(scatterMap) { scatterMap.remove(treeProp) }
+    } else {
+      map.remove(treeProp)
     }
   }
 
