@@ -3629,6 +3629,253 @@ class RecyclerBinderTest {
     }
   }
 
+  @Test
+  fun testDetachAndSubAdapterReattach_showsPendingAsyncInserts() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+        isSubAdapter = true,
+    )
+    val recyclerView = RecyclerView(componentContext.androidContext)
+    recyclerBinder.setSubAdapterModeRecyclerView(recyclerView)
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    recyclerBinder.removeSubAdapterModeRecyclerView(recyclerView)
+    recyclerBinder.detach()
+    recyclerBinder.setSubAdapterModeRecyclerView(RecyclerView(componentContext.androidContext))
+    drainLayoutAndMainTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+  }
+
+  @Test
+  fun testDetach_holdsBackLayoutOnAsyncInsertHandlerUntilMounted() {
+    val handler = QueueRunnableHandler()
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+        asyncInsertLayoutHandler = handler,
+    )
+    val steps = ArrayList<String>()
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, effectRow(steps, "row"))
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    recyclerBinder.unmount(recyclerView)
+    recyclerBinder.detach()
+    handler.runAll()
+    drainLayoutAndMainTasks()
+
+    assertThat(steps).isEmpty()
+    assertThat(recyclerBinder.getItemCount()).isZero()
+
+    recyclerBinder.mount(mock(RecyclerView::class.java))
+    handler.runAll()
+    drainLayoutAndMainTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    assertThat(steps).containsExactly("row:${AttachDetachTester.ON_ATTACHED}")
+  }
+
+  @Test
+  fun testDetach_layoutRunDuringReleaseDoesNotRecreateReleasedTree() {
+    val handler = QueueRunnableHandler()
+    val holders = ArrayList<ComponentTreeHolder>()
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+        asyncInsertLayoutHandler = handler,
+        holderFactory = { renderInfo, layoutHandler, measureListenerFactory, config, controller ->
+          ComponentTreeHolder.create(config)
+              .renderInfo(renderInfo)
+              .layoutHandler(layoutHandler)
+              .componentTreeMeasureListenerFactory(measureListenerFactory)
+              .lithoVisibilityEventsController(controller)
+              .build()
+              .also { holders.add(it) }
+        },
+    )
+    val steps = ArrayList<String>()
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, effectRow(steps, "a"))
+    recyclerBinder.insertItemAtAsync(1, effectRow(steps, "b"))
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    // Lays out only b; a's layout runs while detach() releases b's tree.
+    handler.tasks.removeAt(1).run()
+    checkNotNull(holders[1].componentTree).addOnReleaseListener { handler.runAll() }
+
+    recyclerBinder.detach()
+    drainLayoutAndMainTasks()
+
+    assertThat(steps.count { it == "a:${AttachDetachTester.ON_ATTACHED}" })
+        .isEqualTo(steps.count { it == "a:${AttachDetachTester.ON_DETACHED}" })
+  }
+
+  @Test
+  fun testDetachOffMainThread_holdsBackInsertAddedBeforeReleaseRuns() {
+    val handler = QueueRunnableHandler()
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+        asyncInsertLayoutHandler = handler,
+    )
+    val steps = ArrayList<String>()
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, effectRow(steps, "a"))
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    try {
+      ShadowLooper.pauseMainLooper()
+      recyclerBinder.unmount(recyclerView)
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_MAIN_THREAD_FALSE,
+      )
+      recyclerBinder.detach()
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      // b is added and laid out before the release that detach() posted runs.
+      recyclerBinder.insertItemAtAsync(1, effectRow(steps, "b"))
+      recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      handler.runAll()
+      drainLayoutAndMainTasks()
+
+      assertThat(steps.count { it == "b:${AttachDetachTester.ON_ATTACHED}" })
+          .isEqualTo(steps.count { it == "b:${AttachDetachTester.ON_DETACHED}" })
+
+      recyclerBinder.mount(mock(RecyclerView::class.java))
+      handler.runAll()
+      drainLayoutAndMainTasks()
+
+      assertThat(recyclerBinder.getItemCount()).isEqualTo(2)
+    } finally {
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      ShadowLooper.unPauseMainLooper()
+    }
+  }
+
+  @Test
+  fun testDetach_holdsBackBatchClosedAfterDetachUntilMounted() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = false,
+        releasePendingInsertsOnDetach = true,
+    )
+    recyclerBinder.setCommitPolicy(RecyclerBinder.CommitPolicy.IMMEDIATE)
+    val steps = ArrayList<String>()
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, effectRow(steps, "row"))
+
+    recyclerBinder.unmount(recyclerView)
+    recyclerBinder.detach()
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    drainLayoutAndMainTasks()
+
+    assertThat(steps).isEmpty()
+    assertThat(recyclerBinder.getItemCount()).isZero()
+
+    recyclerBinder.mount(mock(RecyclerView::class.java))
+    drainLayoutAndMainTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+  }
+
+  @Test
+  fun testDetachThenMeasure_holdsBackPendingInsertsUntilMounted() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+    )
+    val steps = ArrayList<String>()
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    measureBinder(recyclerBinder)
+    recyclerBinder.insertItemAtAsync(0, effectRow(steps, "row"))
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    recyclerBinder.unmount(recyclerView)
+    recyclerBinder.detach()
+    measureBinder(recyclerBinder, width = 1100)
+    drainLayoutAndMainTasks()
+
+    assertThat(steps).isEmpty()
+    assertThat(recyclerBinder.getItemCount()).isZero()
+    assertThat(recyclerBinder.getPendingAsyncBatchesDebugInfo()).contains("heldBack=true")
+
+    recyclerBinder.mount(mock(RecyclerView::class.java))
+    drainLayoutAndMainTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    assertThat(steps).containsExactly("row:${AttachDetachTester.ON_ATTACHED}")
+  }
+
+  @Test
+  fun testDetachThenMountBeforeMeasure_laysOutPendingInsertsOnMeasure() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+    )
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    recyclerBinder.unmount(recyclerView)
+    recyclerBinder.detach()
+    recyclerBinder.mount(mock(RecyclerView::class.java))
+    drainLayoutAndMainTasks()
+    assertThat(recyclerBinder.getItemCount()).isZero()
+
+    measureBinder(recyclerBinder)
+    drainLayoutAndMainTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+  }
+
+  private fun measureBinder(recyclerBinder: RecyclerBinder, width: Int = 1000) {
+    recyclerBinder.measure(Size(), makeSizeSpec(width, EXACTLY), makeSizeSpec(1000, EXACTLY), null)
+  }
+
+  private fun drainLayoutAndMainTasks() {
+    runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+  }
+
+  private fun effectRow(steps: MutableList<String>, name: String): RenderInfo =
+      ComponentRenderInfo.create().component(AttachDetachTester(steps, name)).build()
+
+  private class QueueRunnableHandler : RunnableHandler {
+    val tasks = ArrayList<Runnable>()
+
+    override fun isTracing(): Boolean = false
+
+    override fun post(runnable: Runnable, tag: String) {
+      tasks.add(runnable)
+    }
+
+    override fun postAtFront(runnable: Runnable, tag: String) {
+      tasks.add(0, runnable)
+    }
+
+    override fun remove(runnable: Runnable) {
+      tasks.remove(runnable)
+    }
+
+    fun runAll() {
+      while (tasks.isNotEmpty()) {
+        tasks.removeAt(0).run()
+      }
+    }
+  }
+
   private fun insertWarmedLayoutAfterAccessibilityChange(
       enableLivenessFix: Boolean,
       initialAccessibility: Boolean,
@@ -3816,9 +4063,17 @@ class RecyclerBinderTest {
       enableLivenessFix: Boolean,
       wrapContent: Boolean = false,
       releasePendingInsertsOnDetach: Boolean = false,
+      isSubAdapter: Boolean = false,
+      asyncInsertLayoutHandler: RunnableHandler? = null,
+      holderFactory: RecyclerBinder.ComponentTreeHolderFactory? = null,
   ): RecyclerBinder {
     val recyclerBinder =
         RecyclerBinder.Builder()
+            .isSubAdapter(isSubAdapter)
+            .apply {
+              asyncInsertLayoutHandler?.let { asyncInsertLayoutHandler(it) }
+              holderFactory?.let { componentTreeHolderFactory(it) }
+            }
             .recyclerBinderConfig(
                 RecyclerBinderConfig.create()
                     .rangeRatio(RANGE_RATIO)

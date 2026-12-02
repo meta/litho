@@ -445,13 +445,17 @@ class RecyclerBinder private constructor(builder: Builder) :
 
   @GuardedBy("this") private var currentBatch: AsyncBatch? = null
 
-  // Set when detach() released the trees of inserts still waiting in a batch; mount() lays them out
-  // again.
+  // Set when detach() finds inserts still waiting in a batch and releases their trees, until the
+  // binder is attached again. Meanwhile no pending insert layout starts and no async batch is
+  // applied.
   @GuardedBy("this") private var hasReleasedPendingInserts = false
 
-  // Counts mount() calls, so a release that detach() posts from a background thread can tell that
-  // the binder was mounted again before it ran.
-  @GuardedBy("this") private var mountCount = 0
+  // Set when the binder was attached again before it was measured; measure() lays them out then.
+  @GuardedBy("this") private var needsReleasedPendingInsertsLayout = false
+
+  // Counts mount() and setSubAdapterModeRecyclerView() calls, so a release that detach() posts
+  // from a background thread can tell that the binder was attached again before it ran.
+  @GuardedBy("this") private var attachCount = 0
 
   @JvmField @VisibleForTesting val viewportManager: ViewportManager
   private val viewportChangedListener: ViewportChanged =
@@ -742,7 +746,14 @@ class RecyclerBinder private constructor(builder: Builder) :
 
     val pendingInserts =
         if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
-          synchronized(this) { getPendingInsertHolders() to mountCount }
+          synchronized(this) {
+                val holders = getPendingInsertHolders()
+                // Held back from here, so an insert added before a posted release runs waits too.
+                if (holders.isNotEmpty()) {
+                  hasReleasedPendingInserts = true
+                }
+                holders to attachCount
+              }
               .takeIf { (holders, _) -> holders.isNotEmpty() }
         } else {
           null
@@ -751,15 +762,15 @@ class RecyclerBinder private constructor(builder: Builder) :
     // immediately if we're on main thread, or post a runnable on main thread.
     if (ThreadUtils.isMainThread) {
       releaseComponentTreeHolders(_componentTreeHolders)
-      pendingInserts?.let { (holders, mountCountAtDetach) ->
-        releasePendingInserts(holders, mountCountAtDetach)
+      pendingInserts?.let { (holders, attachCountAtDetach) ->
+        releasePendingInserts(holders, attachCountAtDetach)
       }
     } else {
       val toRelease: List<ComponentTreeHolder?>
       synchronized(this) { toRelease = ArrayList(_componentTreeHolders) }
       postReleaseComponentTreeHolders(toRelease)
-      pendingInserts?.let { (holders, mountCountAtDetach) ->
-        mainThreadHandler.post { releasePendingInserts(holders, mountCountAtDetach) }
+      pendingInserts?.let { (holders, attachCountAtDetach) ->
+        mainThreadHandler.post { releasePendingInserts(holders, attachCountAtDetach) }
       }
     }
   }
@@ -771,11 +782,16 @@ class RecyclerBinder private constructor(builder: Builder) :
       }
 
   @UiThread
-  private fun releasePendingInserts(holders: List<ComponentTreeHolder>, mountCountAtDetach: Int) {
-    // A binder mounted again since detach() keeps them: they belong to the mounted list now.
-    if (synchronized(this) { mountCount != mountCountAtDetach }) {
+  private fun releasePendingInserts(holders: List<ComponentTreeHolder>, attachCountAtDetach: Int) {
+    // A binder attached again since detach() keeps them: they belong to the attached list now.
+    if (synchronized(this) { attachCount != attachCountAtDetach }) {
       return
     }
+    releaseHeldBackInserts(holders)
+  }
+
+  @UiThread
+  private fun releaseHeldBackInserts(holders: List<ComponentTreeHolder>) {
     releaseComponentTreeHolders(holders)
     synchronized(this) {
       // A warmed holder had its listener set on the released tree. A holder applied since the
@@ -783,12 +799,51 @@ class RecyclerBinder private constructor(builder: Builder) :
       holders
           .filter { !it.isInserted }
           .forEach { it.setNewLayoutReadyListener(asyncLayoutReadyListener) }
-      hasReleasedPendingInserts = true
     }
   }
 
   private fun postReleaseComponentTreeHolders(holders: List<ComponentTreeHolder?>) {
     mainThreadHandler.post { releaseComponentTreeHolders(holders) }
+  }
+
+  /**
+   * With [RecyclerBinderConfig.releasePendingInsertsOnDetach], called by [mount] and
+   * [setSubAdapterModeRecyclerView]. Pending inserts whose trees [detach] released are laid out
+   * again, now if the binder is measured or else by the next [measure], and async batches held back
+   * since then can be applied.
+   */
+  @UiThread
+  private fun onAttached() {
+    if (!recyclerBinderConfig.releasePendingInsertsOnDetach) {
+      return
+    }
+    val resumed =
+        synchronized(this) {
+          attachCount++
+          val resumed = hasReleasedPendingInserts
+          if (resumed) {
+            hasReleasedPendingInserts = false
+            needsReleasedPendingInsertsLayout = true
+          }
+          maybeLayOutReleasedPendingInserts()
+          resumed
+        }
+    if (resumed && hasAsyncOperations) {
+      ensureApplyReadyBatches()
+    }
+  }
+
+  /** Whether pending inserts are held back until the binder is attached again; see [detach]. */
+  @GuardedBy("this")
+  private fun arePendingInsertsHeldBack(): Boolean =
+      recyclerBinderConfig.releasePendingInsertsOnDetach && hasReleasedPendingInserts
+
+  @GuardedBy("this")
+  private fun maybeLayOutReleasedPendingInserts() {
+    if (needsReleasedPendingInsertsLayout && isMeasured) {
+      needsReleasedPendingInsertsLayout = false
+      updateAsyncInsertOperations()
+    }
   }
 
   @Suppress("DEPRECATION")
@@ -958,6 +1013,7 @@ class RecyclerBinder private constructor(builder: Builder) :
     registerDrawListener(recyclerView)
     subAdapterRecyclerView = recyclerView
     isInitMounted = true
+    onAttached()
   }
 
   fun removeSubAdapterModeRecyclerView(recyclerView: RecyclerView) {
@@ -1042,6 +1098,11 @@ class RecyclerBinder private constructor(builder: Builder) :
             shouldBreak = true
             return@synchronized
           }
+          if (arePendingInsertsHeldBack()) {
+            // Applied once the binder is attached again.
+            shouldBreak = true
+            return@synchronized
+          }
           val firstBatch = asyncBatches.peekFirst()
           batch = firstBatch
           if (firstBatch != null && !isBatchReady(firstBatch)) {
@@ -1090,7 +1151,12 @@ class RecyclerBinder private constructor(builder: Builder) :
                       " requiresRemeasure=${requiresRemeasure.get()}" +
                       " inMeasure=${isMeasuring()}" +
                       " measuredSize=${measuredSize?.let { "${it.width}x${it.height}" }}" +
-                      " items=${_componentTreeHolders.size}",
+                      " items=${_componentTreeHolders.size}" +
+                      (if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
+                        " heldBack=$hasReleasedPendingInserts"
+                      } else {
+                        ""
+                      }),
               firstBatch = firstBatch,
               recyclerView = if (isSubAdapter) subAdapterRecyclerView else mountedView,
               commitPolicy = firstBatch.commitPolicy,
@@ -1981,7 +2047,7 @@ class RecyclerBinder private constructor(builder: Builder) :
       val measuredSize = checkNotNull(this.measuredSize)
       if (_componentTreeHolders.isNotEmpty()) {
         fillListViewport(measuredSize.width, measuredSize.height, null)
-      } else if (asyncBatches.isNotEmpty()) {
+      } else if (asyncBatches.isNotEmpty() && !arePendingInsertsHeldBack()) {
         val insertsInFirstBatch =
             asyncBatches.first.operations.filterIsInstance<Insert>().map { it.holder }
         computeLayoutsToFillListViewport(
@@ -2420,6 +2486,9 @@ class RecyclerBinder private constructor(builder: Builder) :
           }
         }
 
+        if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
+          maybeLayOutReleasedPendingInserts()
+        }
         return
       }
 
@@ -2482,6 +2551,9 @@ class RecyclerBinder private constructor(builder: Builder) :
 
     maybeFillHScrollViewport()
     updateAsyncInsertOperations()
+    if (recyclerBinderConfig.releasePendingInsertsOnDetach && !hasReleasedPendingInserts) {
+      needsReleasedPendingInsertsLayout = false
+    }
     if (estimatedViewportCount != RecyclerView.NO_POSITION) {
       computeRange(
           currentFirstVisiblePosition,
@@ -2703,7 +2775,7 @@ class RecyclerBinder private constructor(builder: Builder) :
             measured.height,
             null,
         )
-      } else if (asyncBatches.isNotEmpty()) {
+      } else if (asyncBatches.isNotEmpty() && !arePendingInsertsHeldBack()) {
         val insertsInFirstBatch =
             asyncBatches.first.operations.filterIsInstance<Insert>().map { it.holder }
         return nextFillLayout(
@@ -3055,6 +3127,10 @@ class RecyclerBinder private constructor(builder: Builder) :
   @SuppressLint("VisibleForTests")
   @GuardedBy("this")
   private fun computeLayoutAsync(holder: ComponentTreeHolder) {
+    if (arePendingInsertsHeldBack()) {
+      // Laid out once the binder is attached again.
+      return
+    }
     // If there's an existing async layout that's compatible, this is a no-op. Otherwise, that
     // computation will be canceled (if it hasn't started) and this new one will run.
     val widthSpec = getActualChildrenWidthSpec(holder, measuredSize, lastWidthSpec)
@@ -3084,6 +3160,10 @@ class RecyclerBinder private constructor(builder: Builder) :
     if (asyncInsertHandler != null) {
       asyncInsertHandler.post(
           {
+            if (synchronized(this) { arePendingInsertsHeldBack() }) {
+              // detach() released this insert after the layout was posted.
+              return@post
+            }
             var layoutWidthSpec = widthSpec
             var layoutHeightSpec = heightSpec
             if (layoutItemsOutsideMeasureLock) {
@@ -3108,6 +3188,15 @@ class RecyclerBinder private constructor(builder: Builder) :
                   layoutHeightSpec,
                   Size(),
               )
+            }
+            if (synchronized(this) { arePendingInsertsHeldBack() }) {
+              // detach() released this insert while it was laid out, maybe after this layout
+              // re-created its tree.
+              mainThreadHandler.post {
+                if (synchronized(this) { arePendingInsertsHeldBack() }) {
+                  releaseHeldBackInserts(listOf(holder))
+                }
+              }
             }
           },
           "AsyncInsertLayout",
@@ -3441,15 +3530,7 @@ class RecyclerBinder private constructor(builder: Builder) :
     }
 
     saveableStateRegistry?.attachToParent()
-    if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
-      synchronized(this) {
-        mountCount++
-        if (hasReleasedPendingInserts && isMeasured) {
-          hasReleasedPendingInserts = false
-          updateAsyncInsertOperations()
-        }
-      }
-    }
+    onAttached()
 
     val mountedView = this.mountedView
     if (mountedView === view) {
@@ -4922,7 +5003,7 @@ class RecyclerBinder private constructor(builder: Builder) :
         holderForRangeInfo =
             ComponentTreeHolderRangeInfo(positionToComputeLayout, _componentTreeHolders)
       }
-    } else if (asyncComponentTreeHolders.isNotEmpty()) {
+    } else if (asyncComponentTreeHolders.isNotEmpty() && !arePendingInsertsHeldBack()) {
       val positionToComputeLayout =
           findInitialComponentPosition(asyncComponentTreeHolders, traverseLayoutBackwards)
       if (positionToComputeLayout >= 0) {
