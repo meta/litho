@@ -277,6 +277,20 @@ class CollectionRecyclerComponent(
     )
 
     val recyclerEventsController = useState { RecyclerEventsController() }.value
+    // The tree's config is fixed for its lifetime, so this hook runs in every render or none.
+    val dataRenderedDispatcher =
+        if (
+            context.lithoConfiguration.componentsConfig.enableOnDataRenderedAfterDrawInNewCollection
+        ) {
+          useState {
+            CollectionDataRenderedDispatcher(
+                context.lithoConfiguration.componentsConfig.boundDataRenderedCallbacksBeforeMount,
+            )
+          }
+              .value
+        } else {
+          null
+        }
     val collectionPrimitiveViewScroller = useState {
       CollectionPrimitiveViewScroller(context.androidContext)
     }
@@ -350,6 +364,7 @@ class CollectionRecyclerComponent(
     useEffect(Unit) {
       latestCommittedData.saveableStateRegistries.attach()
       onCleanup {
+        dataRenderedDispatcher?.release()
         poolScope.releaseScope()
         latestCommittedData.saveableStateRegistries.detach()
         // A row's state handle can outlive the list, e.g. held by a pooled view, so the rows are
@@ -423,7 +438,9 @@ class CollectionRecyclerComponent(
                 preparationManager = collectionPreparationManager,
                 stickyHeaderController = stickyHeaderController,
                 recyclerEventsController = recyclerEventsController,
-                onDataRendered = onDataRenderedCallback,
+                onDataRendered =
+                    if (dataRenderedDispatcher == null) onDataRenderedCallback else onDataRendered,
+                dataRenderedDispatcher = dataRenderedDispatcher,
                 onDataBound = onDataBoundCallback,
                 onNearEndCallbackLock = onNearEndCallbackLock,
                 measureVersion = measureVersion.value,
@@ -468,6 +485,7 @@ class CollectionRecyclerComponent(
                 overScrollMode = overScrollMode,
                 pullToRefreshEnabled = pullToRefreshEnabled,
                 recyclerEventsController = recyclerEventsController,
+                dataRenderedDispatcher = dataRenderedDispatcher,
                 stickyHeaderController = stickyHeaderController,
                 recyclerViewId = recyclerViewId,
                 refreshProgressBarBackgroundColor = refreshProgressBarBackgroundColor,
@@ -938,6 +956,7 @@ private class CollectionPrimitiveViewLayoutBehavior(
             firstVisibleIndex: Int,
             lastVisibleIndex: Int,
         ) -> Unit)?,
+    private val dataRenderedDispatcher: CollectionDataRenderedDispatcher?,
     private val onNearEndCallbackLock: Ref<Boolean>,
     private val preparationManager: CollectionPreparationManager,
     private val stickyHeaderController: NewStickyHeaderController,
@@ -1161,6 +1180,7 @@ private class CollectionPrimitiveViewLayoutBehavior(
           layoutInfo,
           onDataBound,
           onDataRendered,
+          dataRenderedDispatcher,
           0,
           if (layoutConfig.orientation == CollectionOrientation.VERTICAL) RecyclerView.VERTICAL
           else RecyclerView.HORIZONTAL,
@@ -1239,6 +1259,7 @@ private class CollectionPrimitiveViewLayoutBehavior(
                 firstVisibleIndex: Int,
                 lastVisibleIndex: Int,
             ) -> Unit)?,
+        dataRenderedDispatcher: CollectionDataRenderedDispatcher?,
         retryCount: Int,
         orientation: Int,
     ) {
@@ -1275,6 +1296,7 @@ private class CollectionPrimitiveViewLayoutBehavior(
                         layoutInfo,
                         onDataBound,
                         onDataRendered,
+                        dataRenderedDispatcher,
                         retryCount + 1,
                         orientation,
                     )
@@ -1285,18 +1307,59 @@ private class CollectionPrimitiveViewLayoutBehavior(
       }
 
       val removedItems = latestCommittedData.commit(changeset)
+      val appliedItems = latestCommittedData.items
       // Range preparation relies on layout data to determine which items need to be prepared for
       // rendering. We must commit the layout data before notifying the adapter of changes.
       layoutData.items = latestCommittedData.items
       val changesetStartNs = System.nanoTime()
       adapter.applyChangeset(changeset) {
-        dispatchUpdateCallback(
-            firstVisiblePosition = layoutInfo.findFirstVisibleItemPosition(),
-            lastVisiblePosition = layoutInfo.findLastVisibleItemPosition(),
-            isDataChanged = changeset.operation.hasChanges,
-            onDataBound = onDataBound,
-            onDataRendered = onDataRendered,
-        )
+        if (dataRenderedDispatcher == null) {
+          dispatchUpdateCallback(
+              firstVisiblePosition = layoutInfo.findFirstVisibleItemPosition(),
+              lastVisiblePosition = layoutInfo.findLastVisibleItemPosition(),
+              isDataChanged = changeset.operation.hasChanges,
+              onDataBound = onDataBound,
+              onDataRendered = onDataRendered,
+          )
+          return@applyChangeset
+        }
+        val isDataChanged = changeset.operation.hasChanges
+        if (isDataChanged) {
+          onDataBound?.invoke()
+        }
+        if (onDataRendered != null) {
+          val tracking = onDataRendered as? ViewportRestoringDataRendered
+          val restoreViewport = tracking?.let { listener ->
+            {
+              if (latestCommittedData.items === appliedItems) {
+                val layout = latestCommittedData.layoutInfo
+                listener.onViewportRestored(
+                    layout.findFirstVisibleItemPosition(),
+                    layout.findLastVisibleItemPosition(),
+                )
+              }
+            }
+          }
+          dataRenderedDispatcher.add(isDataChanged, restoreViewport) {
+              isMounted,
+              isDrawn,
+              uptimeMillis ->
+            // An unmounted list's layout manager is detached, so it reports its last known range.
+            val layout = latestCommittedData.layoutInfo
+            val first =
+                if (isMounted) layout.findFirstVisibleItemPosition()
+                else latestCommittedData.firstVisiblePosition
+            val last =
+                if (isMounted) layout.findLastVisibleItemPosition()
+                else latestCommittedData.lastVisiblePosition
+            // Only a drawn layout of the latest rows says which of them are visible; callbacks get
+            // the last range either way, as Sections reports its last known range.
+            if (isDrawn && latestCommittedData.items === appliedItems) {
+              tracking?.onViewportRestored(first, last)
+            }
+            onDataRendered(isDataChanged, isMounted, uptimeMillis, first, last)
+          }
+        }
       }
       // A removed row's state handle can outlive it, e.g. held by a pooled view, so the row is
       // released or that handle would keep it alive. Released once the adapter has the new data,
@@ -1516,6 +1579,7 @@ private fun PrimitiveComponentScope.CollectionPrimitiveViewMountBehavior(
     overScrollMode: Int,
     pullToRefreshEnabled: Boolean,
     recyclerEventsController: RecyclerEventsController?,
+    dataRenderedDispatcher: CollectionDataRenderedDispatcher?,
     stickyHeaderController: NewStickyHeaderController,
     recyclerViewId: Int,
     refreshProgressBarBackgroundColor: Int?,
@@ -1649,10 +1713,14 @@ private fun PrimitiveComponentScope.CollectionPrimitiveViewMountBehavior(
     }
 
     withDescription("recycler-adapter") {
-      bind(adapter) { sectionsRecyclerView ->
+      bind(adapter, dataRenderedDispatcher) { sectionsRecyclerView ->
         val recyclerView = sectionsRecyclerView.requireLithoRecyclerView()
         recyclerView.adapter = adapter
-        onUnbind { saveableStateRegistries.keepRowsSavedWhile { recyclerView.adapter = null } }
+        dataRenderedDispatcher?.bind(recyclerView)
+        onUnbind {
+          dataRenderedDispatcher?.unbind(recyclerView)
+          saveableStateRegistries.keepRowsSavedWhile { recyclerView.adapter = null }
+        }
       }
     }
 

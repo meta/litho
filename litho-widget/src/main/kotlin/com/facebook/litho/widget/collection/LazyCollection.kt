@@ -145,6 +145,9 @@ class LazyCollection(
           CollectionInfraOverride.DEFAULT ->
               context.lithoConfiguration.componentsConfig.enableNewCollection
         }
+    val reportsAfterDraw =
+        useNewInfra &&
+            context.lithoConfiguration.componentsConfig.enableOnDataRenderedAfterDrawInNewCollection
     val isCircular =
         layout.recyclerConfiguration.recyclerBinderConfiguration.recyclerBinderConfig.isCircular
     // A circular list shows virtual positions, which don't map back to its children.
@@ -232,40 +235,43 @@ class LazyCollection(
           )
         }
 
-    val combinedOnDataRendered:
-        (
-            isDataChanged: Boolean,
-            isMounted: Boolean,
-            monoTimestampMs: Long,
-            firstVisibleIndex: Int,
-            lastVisibleIndex: Int,
-        ) -> Unit =
-        {
-            isDataChanged: Boolean,
-            isMounted: Boolean,
-            monoTimestampMs: Long,
-            firstVisibleIndex: Int,
-            lastVisibleIndex: Int ->
-          childTracker.onScrollOrUpdated(
-              children.effectiveIndexToId,
-              children.idToChild,
-              firstVisibleIndex,
-              lastVisibleIndex,
-          )
-          childGroupRanges?.dispatchDataRendered(
-              isDataChanged,
-              isMounted,
-              monoTimestampMs,
-              firstVisibleIndex,
-              lastVisibleIndex,
-          )
-          onDataRendered?.invoke(
-              isDataChanged,
-              isMounted,
-              monoTimestampMs,
-              firstVisibleIndex,
-              lastVisibleIndex,
-          )
+    val combinedOnDataRendered =
+        object : ViewportRestoringDataRendered {
+          override fun invoke(
+              isDataChanged: Boolean,
+              isMounted: Boolean,
+              monoTimestampMs: Long,
+              firstVisibleIndex: Int,
+              lastVisibleIndex: Int,
+          ) {
+            // After draw, the collection tracks rows only from a drawn report of its latest rows.
+            if (!reportsAfterDraw) {
+              onViewportRestored(firstVisibleIndex, lastVisibleIndex)
+            }
+            childGroupRanges?.dispatchDataRendered(
+                isDataChanged,
+                isMounted,
+                monoTimestampMs,
+                firstVisibleIndex,
+                lastVisibleIndex,
+            )
+            onDataRendered?.invoke(
+                isDataChanged,
+                isMounted,
+                monoTimestampMs,
+                firstVisibleIndex,
+                lastVisibleIndex,
+            )
+          }
+
+          override fun onViewportRestored(firstVisibleIndex: Int, lastVisibleIndex: Int) {
+            childTracker.onScrollOrUpdated(
+                children.effectiveIndexToId,
+                children.idToChild,
+                firstVisibleIndex,
+                lastVisibleIndex,
+            )
+          }
         }
 
     if (useNewInfra) {

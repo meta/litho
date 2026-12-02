@@ -259,6 +259,12 @@ internal constructor(
     @JvmField val enableTreePropsRenderScheduling: Boolean = false,
 
     /**
+     * On the new collection infra, reports `onDataRendered` after the list draws the update, as
+     * Sections does, instead of when the adapter takes it.
+     */
+    @JvmField val enableOnDataRenderedAfterDrawInNewCollection: Boolean = false,
+
+    /**
      * When true, animated values produced during the `AnimationController` frame callback are
      * published through a same-frame invalidation path (`StateUpdater.applyAnimationFrameUpdates`)
      * instead of the frame-deferred `updateHookStateSync`. When false, animation frames fall back
@@ -907,6 +913,10 @@ internal constructor(
 
     fun enableTreePropsRenderScheduling(enabled: Boolean): Builder = apply {
       config = config.copy(enableTreePropsRenderScheduling = enabled)
+    }
+
+    fun enableOnDataRenderedAfterDrawInNewCollection(enabled: Boolean): Builder = apply {
+      config = config.copy(enableOnDataRenderedAfterDrawInNewCollection = enabled)
     }
 
     fun customLayoutHandlerProvider(provider: RunnableHandlerProvider): Builder = apply {
