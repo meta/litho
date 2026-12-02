@@ -127,6 +127,38 @@ class LithoHookUsageCheckerTest : AbstractCompilerTest() {
   }
 
   @Test
+  fun hooks_in_crossinline_own_hook_scope_receiver_lambdas() {
+    val result = compile(
+        SourceFile.kotlin(
+            "CrossinlineReceiver.kt",
+            """
+            import com.facebook.litho.ComponentScope
+            import com.facebook.litho.annotations.ExperimentalLithoApi
+            import com.facebook.litho.annotations.RunsInOwnHookScope
+            import com.facebook.litho.useState
+
+            @OptIn(ExperimentalLithoApi::class)
+            @RunsInOwnHookScope
+            abstract class OwnScope(host: ComponentScope) : ComponentScope(host)
+
+            fun hosted(scope: OwnScope, body: OwnScope.() -> Unit) = scope.body()
+            inline fun section(scope: OwnScope, crossinline body: OwnScope.() -> Unit) {
+              hosted(scope) { body() }
+            }
+
+            fun helper(scope: OwnScope) {
+              section(scope) { useState { 1 } }
+            }
+            """
+                .trimIndent(),
+        ),
+    )
+    assertThat(result.exitCode)
+        .describedAs(result.messages)
+        .isEqualTo(KotlinCompilation.ExitCode.OK)
+  }
+
+  @Test
   fun hooks_in_plain_scope_receiver_lambdas_in_a_plain_helper_are_rejected() {
     val result = compile(
         SourceFile.kotlin(

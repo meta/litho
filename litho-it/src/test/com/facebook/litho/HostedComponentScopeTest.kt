@@ -59,13 +59,11 @@ class HostedComponentScopeTest(private val enableLazyListChildGroups: Boolean) {
   )
 
   // Compiler identity fixture: the returned receiver body runs synchronously in render below.
-  @Suppress("KComponentHookCallsite")
   private fun stateBody(): HostedScope.() -> Pair<State<Int>, State<Int>> = {
     useState { 1 } to useState { 2 }
   }
 
   // Compiler identity fixture: the returned receiver body runs synchronously in render below.
-  @Suppress("KComponentHookCallsite")
   private fun <S : HostedScope> genericStateBody(): S.() -> Pair<State<Int>, State<Int>> = {
     useState { 1 } to useState { 2 }
   }
@@ -116,7 +114,6 @@ class HostedComponentScopeTest(private val enableLazyListChildGroups: Boolean) {
       override fun ComponentScope.render(): Component {
         class Holder {
           // Deliberate stored-body control, invoked synchronously under withNewScope below.
-          @Suppress("KComponentHookInDeferredLambda")
           val body: HostedScope.() -> Pair<State<Int>, State<Int>> = {
             useState { 1 } to useState { 2 }
           }
