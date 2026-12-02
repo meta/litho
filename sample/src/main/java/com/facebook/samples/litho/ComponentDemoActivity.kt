@@ -19,6 +19,7 @@ package com.facebook.samples.litho
 import android.os.Bundle
 import com.facebook.litho.ComponentContext
 import com.facebook.litho.surface.getLithoView
+import com.facebook.litho.surface.lithoViewModel
 import com.facebook.litho.surface.setLithoContent
 import com.facebook.samples.litho.Demos.SingleDemo
 import java.lang.RuntimeException
@@ -31,7 +32,17 @@ open class ComponentDemoActivity : NavigatableDemoActivity() {
       throw RuntimeException("Invalid model: $model")
     }
 
-    setLithoContent { model.componentCreator?.create(ComponentContext(this)) ?: model.component!! }
-    setContentView(getLithoView())
+    val content = { model.componentCreator?.create(ComponentContext(this)) ?: model.component!! }
+    val config = model.componentsConfiguration
+    if (config == null) {
+      setLithoContent(content)
+      setContentView(getLithoView())
+    } else {
+      val surface = lithoViewModel(CONFIGURED_SURFACE_KEY, componentsConfiguration = config).value
+      surface.setLithoContent(content)
+      setContentView(surface.getLithoView())
+    }
   }
 }
+
+private const val CONFIGURED_SURFACE_KEY = "configured_demo"

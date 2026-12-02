@@ -26,6 +26,13 @@ Write reusable helpers as extensions of `LazyListChildrenScope`, as `postGroup` 
 
 A group body runs whenever the list renders. A state update inside a group re-renders the list; rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
 
+## Recursive groups
+
+A group helper can call itself, which replaces a `@GroupSectionSpec` that nests itself. Each comment thread below is a group with its own expanded state and its own `onNearEnd`, at any depth, and the top row jumps to a thread with `scrollToIdInGroup`.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/CommentThreadsCollectionKComponent.kt start=start_comment_threads_example end=end_comment_threads_example
+```
+
 ## Ids and scrolling
 
 A row id only needs to be unique within its group, so two groups can both have a row called `"title"`. A group id must be unique across the whole list.

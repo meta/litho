@@ -19,6 +19,7 @@ package com.facebook.samples.litho
 import android.content.Context
 import android.content.Intent
 import com.facebook.litho.Component
+import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.sections.SectionContext
 import com.facebook.litho.sections.widget.RecyclerCollectionComponent
 import com.facebook.litho.widget.ComponentCreator
@@ -129,6 +130,7 @@ import com.facebook.samples.litho.kotlin.canvas.SimpleImageViewExamplePrimitiveC
 import com.facebook.samples.litho.kotlin.collection.ChangeableItemsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.ChildGroupsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.CollectionKComponent
+import com.facebook.samples.litho.kotlin.collection.CommentThreadsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.DepsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.FriendsCollectionKComponent
 import com.facebook.samples.litho.kotlin.collection.GridCollectionExample
@@ -198,6 +200,9 @@ import com.facebook.samples.litho.onboarding.model.UserStories
 import com.facebook.samples.litho.playground.HostPlaygroundActivity
 import com.facebook.samples.litho.playground.SaveableStatePlaygroundActivity
 import com.facebook.samples.litho.playground.XMLPlaygroundActivity
+
+private val CHILD_GROUPS_CONFIG: ComponentsConfiguration =
+    ComponentsConfiguration.create().enableLazyListChildGroups(true).build()
 
 class Demos {
   companion object {
@@ -469,6 +474,12 @@ class Demos {
                         SingleDemo(
                             name = "Child Groups",
                             component = ChildGroupsCollectionKComponent(),
+                            componentsConfiguration = CHILD_GROUPS_CONFIG,
+                        ),
+                        SingleDemo(
+                            name = "Comment Threads",
+                            component = CommentThreadsCollectionKComponent(),
+                            componentsConfiguration = CHILD_GROUPS_CONFIG,
                         ),
                         SingleDemo(name = "Friends", component = FriendsCollectionKComponent()),
                         SingleDemo(
@@ -1182,17 +1193,20 @@ class Demos {
     val klass: Class<*>?
     val componentCreator: ComponentCreator?
     val component: Component?
+    val componentsConfiguration: ComponentsConfiguration?
 
     internal constructor(
         name: String,
         klass: Class<*>? = null,
         component: Component? = null,
+        componentsConfiguration: ComponentsConfiguration? = null,
         componentCreator: ComponentCreator? = null,
     ) {
       this.name = name
       this.klass = klass
       this.componentCreator = componentCreator
       this.component = component
+      this.componentsConfiguration = componentsConfiguration
     }
 
     private val activityClass: Class<*>
