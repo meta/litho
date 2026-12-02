@@ -365,9 +365,22 @@ private constructor(
     val draining = extension.isDrainingOffscreen(incrementalMountState)
     // Releases first: they are owed, while premounting is speculative.
     delegate.startNotifyVisibleBoundsChangedSection()
+    // The releases run outside any layout pass, so each removed view would request a layout that
+    // reaches the list holding the row and lays it out again on the next frame, although the
+    // released content is off screen and nothing on screen moves. For a tree that tracks its
+    // lifecycle, its root is marked as in layout, as unmountAllItems does, so the request stops at
+    // the root. Premounting is left as it is: suppressing the requests of views being added
+    // defers their layout to the frame that shows them.
+    val stopsLayoutRequestsAtRoot = extension.tracksTreeLifecycle(incrementalMountState)
+    if (stopsLayoutRequestsAtRoot) {
+      extensionState.rootHost.setInLayout()
+    }
     try {
       extension.releaseQueuedOffscreenForGapWorker(incrementalMountState, deadlineNs, nanoTime)
     } finally {
+      if (stopsLayoutRequestsAtRoot) {
+        extensionState.rootHost.unsetInLayout()
+      }
       delegate.endNotifyVisibleBoundsChangedSection()
     }
     if (draining) {

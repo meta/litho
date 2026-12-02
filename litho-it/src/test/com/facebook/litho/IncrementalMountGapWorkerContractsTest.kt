@@ -18,6 +18,7 @@ package com.facebook.litho
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.graphics.Rect
 import android.os.Looper
 import android.view.View
@@ -1004,6 +1005,103 @@ class IncrementalMountGapWorkerContractsTest {
     assertThat(hostsAfterItemZeroScrollsOff(treeCap = 0, tracksTreeLifecycle = false)).isEqualTo(5)
   }
 
+  // The gap worker releases off-screen content outside any layout pass. With the switch on, neither
+  // the queued item's release nor its emptied host's release requests a layout, so the parent that
+  // holds the row, such as a list, is not laid out again for content that moved nothing on screen.
+  @Test
+  fun `releasing off-screen content requests no layout from the row's parent`() {
+    val trace = layoutRequestsWhileItemZeroIsReleased(tracksTreeLifecycle = true)
+    assertThat(trace.hostsLeft).describedAs("hosts left").isEqualTo(4)
+    assertThat(trace.layoutRequests).describedAs("layout requests").isEqualTo(0)
+  }
+
+  // Old behaviour, switch off: the queued item's release requests a layout from the row's parent.
+  @Test
+  fun `releasing off-screen content requests a layout without the fix`() {
+    val trace = layoutRequestsWhileItemZeroIsReleased(tracksTreeLifecycle = false)
+    assertThat(trace.hostsLeft).describedAs("hosts left").isEqualTo(5)
+    assertThat(trace.layoutRequests).describedAs("layout requests").isGreaterThan(0)
+  }
+
+  // Premounting keeps requesting layouts, also with the switch on: views being added may need a
+  // layout pass, and suppressing their requests would defer it to the frame that shows them.
+  @Test
+  fun `premounting off-screen content still requests a layout from the row's parent`() {
+    assertThat(layoutRequestsWhilePremounting(tracksTreeLifecycle = true)).isGreaterThan(0)
+  }
+
+  /**
+   * Shows item 0 of five hosted items in a parent that counts layout requests, then lets the gap
+   * worker premount items 1 to 4. Returns the layout requests that reached the parent.
+   */
+  private fun layoutRequestsWhilePremounting(tracksTreeLifecycle: Boolean): Int {
+    val row = LayoutRequestCountingFrameLayout(activity)
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Never,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+        content = HostedContent(itemCount = 5),
+        parent = row,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    assertThat(mountedItems(5)).containsExactly(true, false, false, false, false)
+    assertThat(row.isLayoutRequested).describedAs("layout pending before premounting").isFalse()
+
+    row.layoutRequests = 0
+    runFrames()
+    assertThat(mountedItems(5)).describedAs("premounted").containsOnly(true)
+    return row.layoutRequests
+  }
+
+  private class LayoutRequestTrace(val hostsLeft: Int, val layoutRequests: Int)
+
+  /**
+   * Like [hostsAfterItemZeroScrollsOff] with a tree cap of 8, inside a parent that counts the
+   * layout requests reaching it while the gap worker releases item 0 and its host.
+   */
+  private fun layoutRequestsWhileItemZeroIsReleased(
+      tracksTreeLifecycle: Boolean,
+  ): LayoutRequestTrace {
+    IncrementalMountExtensionConfigs.maxPendingOffscreenReleases = 0
+    val row = LayoutRequestCountingFrameLayout(activity)
+    val lithoView = show(
+        GapWorkerMode.COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT,
+        itemCount = 5,
+        height = 100,
+        containerHeight = 20,
+        unmountOnDetach = UnmountOnDetach.Never,
+        maxPendingOffscreenReleases = 8,
+        tracksTreeLifecycle = tracksTreeLifecycle,
+        content = HostedContent(itemCount = 5),
+        parent = row,
+    )
+    lithoView.onRegisterForPremount(0L)
+    scroll(lithoView, Rect(0, 0, WIDTH, 15))
+    runFrames()
+    assertThat(mountedItems(5)).containsExactly(true, true, true, true, true)
+    assertThat(row.isLayoutRequested).describedAs("layout pending before the release").isFalse()
+
+    row.layoutRequests = 0
+    lithoView.translationY = -65f
+    runFrames()
+    assertThat(mountedItems(5)[0]).describedAs("item 0 released").isFalse()
+
+    return LayoutRequestTrace(lithoView.childCount, row.layoutRequests)
+  }
+
+  private class LayoutRequestCountingFrameLayout(context: Context) : FrameLayout(context) {
+    var layoutRequests = 0
+
+    override fun requestLayout() {
+      layoutRequests++
+      super.requestLayout()
+    }
+  }
+
   /**
    * Five items, each in its own host, with [treeCap] as the tree's own release cap; item 0 is moved
    * off screen and a few frames run. Returns how many hosts are still mounted in the root.
@@ -1147,6 +1245,7 @@ class IncrementalMountGapWorkerContractsTest {
       maxPendingOffscreenReleases: Int? = null,
       tracksTreeLifecycle: Boolean = false,
       content: Component = Content(itemCount),
+      parent: ViewGroup = container,
   ): LithoView {
     val lithoView = LithoView(activity)
     lithoView.componentTree =
@@ -1160,7 +1259,10 @@ class IncrementalMountGapWorkerContractsTest {
                 ),
             )
             .build()
-    container.addView(lithoView, FrameLayout.LayoutParams(WIDTH, height))
+    parent.addView(lithoView, FrameLayout.LayoutParams(WIDTH, height))
+    if (parent !== container) {
+      container.addView(parent, FrameLayout.LayoutParams(WIDTH, height))
+    }
     if (container.parent == null) {
       activity.setContentView(
           container,
