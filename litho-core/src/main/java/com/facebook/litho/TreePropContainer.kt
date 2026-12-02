@@ -141,6 +141,71 @@ private constructor(
     return if (scatterMap != null) synchronized(scatterMap) { scatterMap.size } else map.size
   }
 
+  /** Returns an owned overlay, or null if it would not change [current]. */
+  internal fun mergeOverIfChanged(
+      base: TreePropContainer?,
+      current: TreePropContainer?,
+  ): TreePropContainer? {
+    if (base != null && base === current && isEmpty()) return null
+    val overrides = snapshotForOverlay()
+    if (base != null && base === current && current.containsOverlayEntries(overrides)) return null
+    val inherited = base?.entries()
+    if (base !== current && matchesOverlay(inherited, overrides, current)) return null
+
+    return TreePropContainer().apply {
+      if (inherited != null) putEntries(inherited)
+      for ((key, value) in overrides) putEntry(key, value)
+    }
+  }
+
+  /** Tests the merged values without constructing a destination container. */
+  internal fun matchesOverlay(base: TreePropContainer?, expected: TreePropContainer?): Boolean {
+    if (expected == null) return false
+    if (base === expected && isEmpty()) return true
+    val overrides = snapshotForOverlay()
+    return if (base === expected) expected.containsOverlayEntries(overrides)
+    else matchesOverlay(base?.entries(), overrides, expected)
+  }
+
+  /** Capture the caller's entries once; neither comparison nor copying nests container locks. */
+  private fun snapshotForOverlay(): Map<TreeProp<*>, Any?> {
+    val source = scatterMap ?: return snapshot()
+    return synchronized(source) {
+      buildMap(source.size) { source.forEach { key, value -> put(key, value) } }
+    }
+  }
+
+  private fun containsOverlayEntries(overrides: Map<TreeProp<*>, Any?>): Boolean {
+    if (overrides.size > size()) return false
+    for ((key, value) in overrides) {
+      val actual = valueOrMissing(key)
+      if (actual === MISSING || value != actual) return false
+    }
+    return true
+  }
+
+  private fun matchesOverlay(
+      inherited: Array<Any?>?,
+      overrides: Map<TreeProp<*>, Any?>,
+      expected: TreePropContainer?,
+  ): Boolean {
+    if (expected == null || !expected.containsOverlayEntries(overrides)) return false
+    var size = overrides.size
+    if (inherited != null) {
+      var i = 0
+      while (i < inherited.size) {
+        val key = inherited[i] as TreeProp<*>
+        if (!overrides.containsKey(key)) {
+          val actual = expected.valueOrMissing(key)
+          if (actual === MISSING || inherited[i + 1] != actual) return false
+          size++
+        }
+        i += 2
+      }
+    }
+    return size == expected.size()
+  }
+
   @JvmName("putAll")
   internal fun putAll(treeProps: TreePropContainer?) {
     if (treeProps == null) {

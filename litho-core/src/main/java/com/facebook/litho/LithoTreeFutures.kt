@@ -78,6 +78,7 @@ internal class LithoLayoutTreeFuture(
     private val sizeConstraints: SizeConstraints,
     private val previousLayoutState: LayoutState?,
     private val treeState: TreeState,
+    private val treePropsEpoch: Int,
 ) : TreeFuture<LayoutState>(treeId, false) {
 
   override fun getDescription(): String = DESCRIPTION
@@ -105,7 +106,9 @@ internal class LithoLayoutTreeFuture(
     if (that !is LithoLayoutTreeFuture) {
       return false
     }
-    return (sizeConstraints == that.sizeConstraints) && (resolveResult == that.resolveResult)
+    return treePropsEpoch == that.treePropsEpoch &&
+        sizeConstraints == that.sizeConstraints &&
+        resolveResult == that.resolveResult
   }
 
   companion object {
