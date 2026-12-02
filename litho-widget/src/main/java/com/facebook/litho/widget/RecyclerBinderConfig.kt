@@ -192,6 +192,12 @@ data class RecyclerBinderConfig(
      * lists, where the list goes idle after every page.
      */
     @JvmField val deferOutOfRangeTreeReleaseUntilScrollIdle: Boolean = false,
+    /**
+     * When true, [RecyclerBinder.detach] also releases the trees of inserts still waiting in an
+     * async change set, as it does for inserted items, so their effect cleanups run, and
+     * [RecyclerBinder.mount] lays them out again if the binder is mounted again.
+     */
+    @JvmField val releasePendingInsertsOnDetach: Boolean = false,
 ) {
 
   init {
@@ -258,6 +264,7 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   private var dispatchDataRenderedAfterLayout = configuration.dispatchDataRenderedAfterLayout
   private var deferOutOfRangeTreeReleaseUntilScrollIdle =
       configuration.deferOutOfRangeTreeReleaseUntilScrollIdle
+  private var releasePendingInsertsOnDetach = configuration.releasePendingInsertsOnDetach
 
   fun isCircular(isCircular: Boolean): RecyclerBinderConfigBuilder = also {
     this.isCircular = isCircular
@@ -352,6 +359,10 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
         this.deferOutOfRangeTreeReleaseUntilScrollIdle = enabled
       }
 
+  fun releasePendingInsertsOnDetach(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    this.releasePendingInsertsOnDetach = enabled
+  }
+
   fun build(): RecyclerBinderConfig {
     return RecyclerBinderConfig(
         componentsConfiguration = componentsConfiguration,
@@ -377,6 +388,7 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
         layoutItemsOutsideMeasureLock = layoutItemsOutsideMeasureLock,
         dispatchDataRenderedAfterLayout = dispatchDataRenderedAfterLayout,
         deferOutOfRangeTreeReleaseUntilScrollIdle = deferOutOfRangeTreeReleaseUntilScrollIdle,
+        releasePendingInsertsOnDetach = releasePendingInsertsOnDetach,
     )
   }
 }

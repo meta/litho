@@ -445,6 +445,14 @@ class RecyclerBinder private constructor(builder: Builder) :
 
   @GuardedBy("this") private var currentBatch: AsyncBatch? = null
 
+  // Set when detach() released the trees of inserts still waiting in a batch; mount() lays them out
+  // again.
+  @GuardedBy("this") private var hasReleasedPendingInserts = false
+
+  // Counts mount() calls, so a release that detach() posts from a background thread can tell that
+  // the binder was mounted again before it ran.
+  @GuardedBy("this") private var mountCount = 0
+
   @JvmField @VisibleForTesting val viewportManager: ViewportManager
   private val viewportChangedListener: ViewportChanged =
       object : ViewportChanged {
@@ -732,14 +740,50 @@ class RecyclerBinder private constructor(builder: Builder) :
       return
     }
 
+    val pendingInserts =
+        if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
+          synchronized(this) { getPendingInsertHolders() to mountCount }
+              .takeIf { (holders, _) -> holders.isNotEmpty() }
+        } else {
+          null
+        }
     // Since ComponentTree#release() can only be called on main thread, release the trees
     // immediately if we're on main thread, or post a runnable on main thread.
     if (ThreadUtils.isMainThread) {
       releaseComponentTreeHolders(_componentTreeHolders)
+      pendingInserts?.let { (holders, mountCountAtDetach) ->
+        releasePendingInserts(holders, mountCountAtDetach)
+      }
     } else {
       val toRelease: List<ComponentTreeHolder?>
       synchronized(this) { toRelease = ArrayList(_componentTreeHolders) }
       postReleaseComponentTreeHolders(toRelease)
+      pendingInserts?.let { (holders, mountCountAtDetach) ->
+        mainThreadHandler.post { releasePendingInserts(holders, mountCountAtDetach) }
+      }
+    }
+  }
+
+  @GuardedBy("this")
+  private fun getPendingInsertHolders(): List<ComponentTreeHolder> =
+      (asyncBatches + listOfNotNull(currentBatch)).flatMap { batch ->
+        batch.operations.filterIsInstance<Insert>().map { it.holder }.filter { !it.isInserted }
+      }
+
+  @UiThread
+  private fun releasePendingInserts(holders: List<ComponentTreeHolder>, mountCountAtDetach: Int) {
+    // A binder mounted again since detach() keeps them: they belong to the mounted list now.
+    if (synchronized(this) { mountCount != mountCountAtDetach }) {
+      return
+    }
+    releaseComponentTreeHolders(holders)
+    synchronized(this) {
+      // A warmed holder had its listener set on the released tree. A holder applied since the
+      // snapshot (detach() off the main thread) is released like the other inserted rows.
+      holders
+          .filter { !it.isInserted }
+          .forEach { it.setNewLayoutReadyListener(asyncLayoutReadyListener) }
+      hasReleasedPendingInserts = true
     }
   }
 
@@ -3397,6 +3441,15 @@ class RecyclerBinder private constructor(builder: Builder) :
     }
 
     saveableStateRegistry?.attachToParent()
+    if (recyclerBinderConfig.releasePendingInsertsOnDetach) {
+      synchronized(this) {
+        mountCount++
+        if (hasReleasedPendingInserts && isMeasured) {
+          hasReleasedPendingInserts = false
+          updateAsyncInsertOperations()
+        }
+      }
+    }
 
     val mountedView = this.mountedView
     if (mountedView === view) {

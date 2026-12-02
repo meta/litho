@@ -3465,6 +3465,170 @@ class RecyclerBinderTest {
     assertThat(checkNotNull(holder.componentTree).newLayoutStateReadyListener).isNull()
   }
 
+  @Test
+  fun testDetach_runsEffectCleanupsOfPendingAsyncInserts() {
+    assertThat(detachWithPendingAsyncInserts(offMainThread = false))
+        .containsExactly(
+            "laidOut:${AttachDetachTester.ON_ATTACHED}",
+            "laidOut:${AttachDetachTester.ON_DETACHED}",
+        )
+  }
+
+  @Test
+  fun testDetachOffMainThread_runsEffectCleanupsOfPendingAsyncInserts() {
+    assertThat(detachWithPendingAsyncInserts(offMainThread = true))
+        .containsExactly(
+            "laidOut:${AttachDetachTester.ON_ATTACHED}",
+            "laidOut:${AttachDetachTester.ON_DETACHED}",
+        )
+  }
+
+  @Test
+  fun testDetach_keepsPendingAsyncInsertsWhenReleaseIsOff() {
+    assertThat(RecyclerBinderConfig.create().build().releasePendingInsertsOnDetach).isFalse
+    assertThat(
+        detachWithPendingAsyncInserts(
+            offMainThread = false,
+            releasePendingInsertsOnDetach = false,
+        ),
+    )
+        .containsExactly(
+            "laidOut:${AttachDetachTester.ON_ATTACHED}",
+            "pending:${AttachDetachTester.ON_ATTACHED}",
+        )
+  }
+
+  private fun detachWithPendingAsyncInserts(
+      offMainThread: Boolean,
+      releasePendingInsertsOnDetach: Boolean = true,
+  ): List<String> {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = releasePendingInsertsOnDetach,
+    )
+    val steps = ArrayList<String>()
+    val laidOut =
+        ComponentRenderInfo.create().component(AttachDetachTester(steps, "laidOut")).build()
+    val pending =
+        ComponentRenderInfo.create().component(AttachDetachTester(steps, "pending")).build()
+    try {
+      ShadowLooper.pauseMainLooper()
+      recyclerBinder.measure(
+          Size(),
+          makeSizeSpec(1000, EXACTLY),
+          makeSizeSpec(1000, EXACTLY),
+          null,
+      )
+      recyclerBinder.insertItemAtAsync(0, laidOut)
+      recyclerBinder.insertItemAtAsync(1, pending)
+      recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+      val laidOutCompleted = "{insert pos=0 name=${laidOut.name} completed=true"
+      var tasks = 0
+      while (recyclerBinder.getPendingAsyncBatchesDebugInfo()?.contains(laidOutCompleted) != true) {
+        check(tasks++ < 10) { "The first insert layout was never completed" }
+        runOneTask()
+      }
+      assertThat(recyclerBinder.getPendingAsyncBatchesDebugInfo())
+          .contains("{insert pos=1 name=${pending.name} completed=false")
+      ShadowLooper.runUiThreadTasks()
+      assertThat(recyclerBinder.getItemCount()).isZero()
+      assertThat(steps).containsExactly("laidOut:${AttachDetachTester.ON_ATTACHED}")
+
+      if (offMainThread) {
+        com.facebook.litho.ThreadUtils.setMainThreadOverride(
+            com.facebook.litho.ThreadUtils.OVERRIDE_MAIN_THREAD_FALSE,
+        )
+      }
+      recyclerBinder.detach()
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      ShadowLooper.runUiThreadTasks()
+      runToEndOfTasks()
+      ShadowLooper.runUiThreadTasks()
+
+      return steps
+    } finally {
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      ShadowLooper.unPauseMainLooper()
+    }
+  }
+
+  @Test
+  fun testDetachAndMountAgain_showsPendingAsyncInserts() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+    )
+    val steps = ArrayList<String>()
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    recyclerBinder.measure(
+        Size(),
+        makeSizeSpec(1000, EXACTLY),
+        makeSizeSpec(1000, EXACTLY),
+        null,
+    )
+    recyclerBinder.insertItemAtAsync(
+        0,
+        ComponentRenderInfo.create().component(AttachDetachTester(steps, "row")).build(),
+    )
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+
+    recyclerBinder.unmount(recyclerView)
+    recyclerBinder.detach()
+    recyclerBinder.mount(mock(RecyclerView::class.java))
+    runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+
+    assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    assertThat(steps).containsExactly("row:${AttachDetachTester.ON_ATTACHED}")
+  }
+
+  @Test
+  fun testDetachOffMainThreadThenMount_showsPendingAsyncInserts() {
+    val recyclerBinder = createLayoutBeforeInsertBinder(
+        enableLivenessFix = true,
+        releasePendingInsertsOnDetach = true,
+    )
+    val recyclerView = mock(RecyclerView::class.java)
+    recyclerBinder.mount(recyclerView)
+    recyclerBinder.measure(
+        Size(),
+        makeSizeSpec(1000, EXACTLY),
+        makeSizeSpec(1000, EXACTLY),
+        null,
+    )
+    recyclerBinder.insertItemAtAsync(0, createTestComponentRenderInfo())
+    recyclerBinder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+    try {
+      ShadowLooper.pauseMainLooper()
+      recyclerBinder.unmount(recyclerView)
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_MAIN_THREAD_FALSE,
+      )
+      recyclerBinder.detach()
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      // Mounted again before the release that detach() posted runs.
+      recyclerBinder.mount(mock(RecyclerView::class.java))
+      ShadowLooper.runUiThreadTasks()
+      runToEndOfTasks()
+      ShadowLooper.runUiThreadTasks()
+
+      assertThat(recyclerBinder.getItemCount()).isEqualTo(1)
+    } finally {
+      com.facebook.litho.ThreadUtils.setMainThreadOverride(
+          com.facebook.litho.ThreadUtils.OVERRIDE_DISABLED,
+      )
+      ShadowLooper.unPauseMainLooper()
+    }
+  }
+
   private fun insertWarmedLayoutAfterAccessibilityChange(
       enableLivenessFix: Boolean,
       initialAccessibility: Boolean,
@@ -3651,6 +3815,7 @@ class RecyclerBinderTest {
   private fun createLayoutBeforeInsertBinder(
       enableLivenessFix: Boolean,
       wrapContent: Boolean = false,
+      releasePendingInsertsOnDetach: Boolean = false,
   ): RecyclerBinder {
     val recyclerBinder =
         RecyclerBinder.Builder()
@@ -3659,6 +3824,7 @@ class RecyclerBinderTest {
                     .rangeRatio(RANGE_RATIO)
                     .wrapContent(wrapContent)
                     .enableAsyncInsertLivenessFix(enableLivenessFix)
+                    .releasePendingInsertsOnDetach(releasePendingInsertsOnDetach)
                     .build(),
             )
             .build(componentContext)
