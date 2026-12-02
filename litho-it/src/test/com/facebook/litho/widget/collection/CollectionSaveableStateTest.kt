@@ -56,6 +56,7 @@ import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.treePropOf
 import com.facebook.litho.useSaveableState
 import com.facebook.litho.useState
 import com.facebook.litho.view.viewTag
@@ -1324,12 +1325,82 @@ class CollectionSaveableStateTest {
     return restoredOwner to render(restoredOwner, root(restored))
   }
 
+  private class GroupedRows(
+      private val rows: RowRecorder,
+      private val provide: Boolean,
+      private val ids: List<String?>,
+  ) : KComponent() {
+    override fun ComponentScope.render(): Component =
+        LazyList(style = Style.height(LIST_HEIGHT_PX.px).viewTag(LIST_TAG)) {
+          childGroup(id = "group") {
+            if (provide) {
+              groupLabel.value = "provided"
+            }
+            ids.forEachIndexed { index, id -> child(id = id, component = SaveableRow(index, rows)) }
+          }
+        }
+  }
+
+  @Test
+  fun `grouped rows restore per row after recreation`() {
+    assertGroupedRowsRestore(provide = false)
+  }
+
+  @Test
+  fun `grouped rows restore per row when their group provides TreeProps`() {
+    assertGroupedRowsRestore(provide = true)
+  }
+
+  private fun assertGroupedRowsRestore(provide: Boolean) {
+    val owner = TestSavedStateOwner()
+    val rows = RowRecorder()
+    render(owner, GroupedRows(rows, provide, listOf("row0", "row1")))
+    rows.update(0, 10)
+    rows.update(1, 11)
+
+    val restored = RowRecorder()
+    recreate(owner, GroupedRows(restored, provide, listOf("row0", "row1")))
+
+    assertThat(rows.registry(0)).isNotSameAs(rows.registry(1))
+    assertThat(restored.value(0)).isEqualTo(10)
+    assertThat(restored.value(1)).isEqualTo(11)
+  }
+
+  @Test
+  fun `a generated grouped row id does not persist across recreation`() {
+    val owner = TestSavedStateOwner()
+    val rows = RowRecorder()
+    render(owner, GroupedRows(rows, provide = true, listOf(null)))
+    rows.update(0, 10)
+
+    val restored = RowRecorder()
+    recreate(owner, GroupedRows(restored, provide = true, listOf(null)))
+
+    assertThat(restored.value(0)).isEqualTo(0)
+  }
+
+  @Test
+  fun `a grouped row does not restore the value of a row with another id`() {
+    val owner = TestSavedStateOwner()
+    val rows = RowRecorder()
+    render(owner, GroupedRows(rows, provide = true, listOf("old")))
+    rows.update(0, 10)
+
+    val restored = RowRecorder()
+    recreate(owner, GroupedRows(restored, provide = true, listOf("new")))
+
+    assertThat(restored.value(0)).isEqualTo(0)
+  }
+
   private fun render(owner: SavedStateRegistryOwner, root: Component): TestLithoView =
       show(tree(owner, root))
 
   private fun tree(owner: SavedStateRegistryOwner, root: Component): ComponentTree =
       ComponentTree.create(lithoTestRule.context.androidContext, owner, root)
-          .componentsConfiguration(NEW_COLLECTION)
+          .componentsConfiguration(
+              if (root is GroupedRows) NEW_COLLECTION.copy(enableLazyListChildGroups = true)
+              else NEW_COLLECTION,
+          )
           .build()
 
   private fun render(
@@ -1857,3 +1928,5 @@ class CollectionSaveableStateTest {
         ComponentsConfiguration.defaultInstance.copy(enableNewCollection = true)
   }
 }
+
+private val groupLabel = treePropOf { "default" }

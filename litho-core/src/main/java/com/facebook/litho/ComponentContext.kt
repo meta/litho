@@ -177,6 +177,18 @@ open class ComponentContext {
 
   fun makeNewCopy(): ComponentContext = ComponentContext(this)
 
+  /** Keeps this component's scope metadata while overriding TreeProps for child declarations. */
+  @androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)
+  fun withTreePropsForChildDeclaration(treeProps: TreePropContainer): ComponentContext =
+      ComponentContext(this, treeProps).also { declarationContext ->
+        declarationContext._scopedComponentInfo = _scopedComponentInfo
+        declarationContext.isContextForLayout = isContextForLayout
+        declarationContext.isIgnoreMeasureInResolve = isIgnoreMeasureInResolve
+        declarationContext.defStyleAttr = defStyleAttr
+        declarationContext.defStyleRes = defStyleRes
+        declarationContext.noStateUpdatesMethod = noStateUpdatesMethod
+      }
+
   var calculationStateContext: CalculationContext?
     /** Returns the current calculate state context */
     get() = calculationStateContextThreadLocal.get()

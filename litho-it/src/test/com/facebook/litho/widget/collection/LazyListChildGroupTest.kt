@@ -213,6 +213,32 @@ abstract class LazyListChildGroupTestCases(enableNewCollection: Boolean) {
   }
 
   @Test
+  fun `group scrolling does not fall back to an internal generated ID`() {
+    val controller = LazyCollectionController()
+    val row = Column(style = Style.height(30.px))
+    class Owner : KComponent() {
+      override fun ComponentScope.render(): Component =
+          LazyList(style = Style.height(100.px), lazyCollectionController = controller) {
+            repeat(20) { index -> child(id = index, component = Text("$index")) }
+            childGroup(id = "generated") { child(component = row) }
+            repeat(20) { index -> child(id = index + 20, component = Text("$index")) }
+          }
+    }
+    val view = lithoTestRule.render(widthPx = 100, heightPx = 100) { Owner() }
+    lithoTestRule.idle()
+    val layoutManager = controller.recyclerView?.layoutManager as LinearLayoutManager
+    lithoTestRule.act(view) { controller.scrollToIdInGroup("generated", "${row.typeId}:1") }
+    view.setRoot(Owner())
+    lithoTestRule.idle()
+    assertThat(layoutManager.findFirstVisibleItemPosition()).isEqualTo(0)
+
+    lithoTestRule.act(view) { controller.scrollToIndex(20) }
+    view.setRoot(Owner())
+    lithoTestRule.idle()
+    assertThat(layoutManager.findFirstVisibleItemPosition()).isEqualTo(20)
+  }
+
+  @Test
   fun `an effect in a group attaches with the group and detaches when the group is removed`() {
     val calls = mutableListOf<String>()
     lateinit var count: State<Int>

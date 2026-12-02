@@ -706,16 +706,30 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     fun stableIdSaveableStateKey(renderInfo: RenderInfo): String? =
-        when (val id = renderInfo.getCustomAttribute(RecyclerBinder.ID_CUSTOM_ATTR_KEY)) {
-          is String -> "string:${id.length}:$id"
-          is Byte,
-          is Short,
-          is Int,
-          is Long,
-          is Boolean,
-          is Char -> "${id.javaClass.name}:$id"
-          is Enum<*> -> "${id.javaClass.name}:${id.name}"
-          else -> null
+        stableIdKey(renderInfo.getCustomAttribute(RecyclerBinder.ID_CUSTOM_ATTR_KEY))
+
+    private fun stableIdKey(id: Any?): String? {
+      return when (id) {
+        is String -> "string:${id.length}:$id"
+        is Byte,
+        is Short,
+        is Int,
+        is Long,
+        is Boolean,
+        is Char -> "${id.javaClass.name}:$id"
+        is Enum<*> -> "${id.javaClass.name}:${id.name}"
+        is CompositeStableId -> {
+          val parts = id.stableIdParts?.map { stableIdKey(it) ?: return null } ?: return null
+          "${id.javaClass.name}:${parts.size}:" + parts.joinToString("") { "${it.length}:$it" }
         }
+        else -> null
+      }
+    }
   }
+}
+
+/** A row id made of parts; it has a stable saveable state encoding when every part has one. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+interface CompositeStableId {
+  val stableIdParts: List<Any?>?
 }

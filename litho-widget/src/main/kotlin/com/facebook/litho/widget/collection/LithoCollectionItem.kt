@@ -152,7 +152,7 @@ class LithoCollectionItem(
         (info as? TreePropsWrappedRenderInfo)?.takeIf { it.fromChildGroup }?.treePropContainer
     if (group == null) {
       // The renderer treats omitted props as sticky; an empty overlay restores its base.
-      return if (hadRowTreeProps) noRowTreeProps else null
+      return if (hadRowTreeProps) TreePropContainer.EMPTY_ROW_TREE_PROPS else null
     }
     hadRowTreeProps = true
     val registry = saveableStateRegistry
@@ -381,6 +381,5 @@ class LithoCollectionItem(
 
   companion object {
     const val DEFAULT_COMPONENT_VIEW_TYPE: Int = 0
-    private val noRowTreeProps = TreePropContainer()
   }
 }

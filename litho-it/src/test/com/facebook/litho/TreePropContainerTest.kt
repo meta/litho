@@ -49,6 +49,34 @@ class TreePropContainerTest(private val useScatterMap: Boolean) {
   }
 
   @Test
+  fun `shared row snapshots reject mutation and allow mutable copies`() {
+    val source = filled(useScatterMap)
+    val shared = source.asReadOnlyRowTreeProps()
+    assertThat(shared.asReadOnlyRowTreeProps()).isSameAs(shared)
+    assertThat(shared.replacesInheritedTreeProps).isTrue()
+    source.put(intProp, 2)
+    assertThat(shared[intProp]).isEqualTo(1)
+    assertThat(runCatching { shared.put(intProp, 3) }.exceptionOrNull())
+        .isInstanceOf(IllegalStateException::class.java)
+    assertThat(runCatching { shared.remove(intProp) }.exceptionOrNull())
+        .isInstanceOf(IllegalStateException::class.java)
+    assertThat(runCatching { shared.reset() }.exceptionOrNull())
+        .isInstanceOf(IllegalStateException::class.java)
+    assertThat(runCatching { shared.putAll(source) }.exceptionOrNull())
+        .isInstanceOf(IllegalStateException::class.java)
+    val copy = shared.copyAsRowTreeProps()
+    copy.put(intProp, 4)
+    assertThat(copy[intProp]).isEqualTo(4)
+    assertThat(shared[intProp]).isEqualTo(1)
+
+    val reset = TreePropContainer.EMPTY_ROW_TREE_PROPS
+    assertThat(reset.replacesInheritedTreeProps).isFalse()
+    assertThat(runCatching { reset.put(intProp, 5) }.exceptionOrNull())
+        .isInstanceOf(IllegalStateException::class.java)
+    assertThat(reset.isEmpty()).isTrue()
+  }
+
+  @Test
   fun `a tree prop that was never set reads its default`() {
     val container = TreePropContainer()
 

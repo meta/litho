@@ -213,9 +213,10 @@ class LazyCollectionController {
   }
 
   /**
-   * Scroll the [LazyCollection] so that the child declared with [id] inside the child group
-   * [groupId] is fully visible. Not an overload of [scrollToId]: `scrollToId(groupId, 9)` would
-   * resolve to its `offset` parameter.
+   * Scroll the [LazyCollection] so that the child declared with the explicit [id] inside the child
+   * group [groupId] is fully visible. Generated IDs are internal, may change with row order, and
+   * are not a fallback if no explicit ID matches. Use [scrollToIndex] for a row without an ID. Not
+   * an overload of [scrollToId]: `scrollToId(groupId, 9)` would resolve to its `offset` parameter.
    *
    * @param offset Attempt to offset the child by this number of pixels from the start of the
    *   Collection.

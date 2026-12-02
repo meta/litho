@@ -45,12 +45,20 @@ private constructor(
   internal var replacesInheritedTreeProps: Boolean = false
     private set
 
+  private var isReadOnly: Boolean = false
+
   constructor() : this(ComponentsConfiguration.useScatterMapInTreePropContainer)
 
   /** A row carries its entire current environment, not an overlay on the tree's initial inputs. */
   @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
   fun copyAsRowTreeProps(): TreePropContainer =
       acquire(this).also { it.replacesInheritedTreeProps = true }
+
+  /** An authoritative snapshot that can be shared by rows; call [copyAsRowTreeProps] to edit. */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  fun asReadOnlyRowTreeProps(): TreePropContainer =
+      if (isReadOnly && replacesInheritedTreeProps) this
+      else copyAsRowTreeProps().also { it.isReadOnly = true }
 
   private constructor(
       useScatterMap: Boolean,
@@ -69,6 +77,7 @@ private constructor(
   }
 
   private fun putEntry(treeProp: TreeProp<*>, value: Any?) {
+    check(!isReadOnly) { "Shared row TreeProps must be copied before writing" }
     val scatterMap = scatterMap
     if (scatterMap != null) {
       synchronized(scatterMap) { scatterMap[treeProp] = value }
@@ -221,6 +230,7 @@ private constructor(
     if (treeProps == null) {
       return
     }
+    check(!isReadOnly) { "Shared row TreeProps must be copied before writing" }
     if (scatterMap == null && treeProps.scatterMap == null) {
       map.putAll(treeProps.snapshot())
     } else {
@@ -252,6 +262,7 @@ private constructor(
   operator fun set(key: Class<*>, value: Any?) = put(key, value)
 
   fun reset() {
+    check(!isReadOnly) { "Shared row TreeProps must be copied before writing" }
     val scatterMap = scatterMap
     if (scatterMap != null) {
       synchronized(scatterMap) { scatterMap.clear() }
@@ -263,6 +274,7 @@ private constructor(
   /** Removes a framework-owned entry from a private row snapshot. */
   @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
   fun remove(treeProp: TreeProp<*>) {
+    check(!isReadOnly) { "Shared row TreeProps must be copied before writing" }
     val scatterMap = scatterMap
     if (scatterMap != null) {
       synchronized(scatterMap) { scatterMap.remove(treeProp) }
@@ -325,6 +337,14 @@ private constructor(
 
     /** Stands in for [map] in a container backed by its [scatterMap]; never read or written. */
     private val UNUSED_MAP: MutableMap<TreeProp<*>, Any?> = Collections.emptyMap()
+
+    /**
+     * An empty, additive request: restores the renderer's base instead of retaining an override.
+     */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    val EMPTY_ROW_TREE_PROPS: TreePropContainer by lazy {
+      TreePropContainer().also { it.isReadOnly = true }
+    }
 
     /** @return a copy of the provided TreeProps instance; returns null if source is null */
     @JvmStatic

@@ -17,6 +17,7 @@
 package com.facebook.litho.widget.collection
 
 import com.facebook.litho.Component
+import com.facebook.litho.TreePropContainer
 
 /**
  * A container for the children of a Lazy Collection. Manages the creation of ids, and callback
@@ -102,7 +103,9 @@ class LazyCollectionChildren {
         null,
         customAttributes,
         onNearViewport,
+        treePropsProvider?.invoke(),
     )
+    child.hasExplicitId = id != null
     collectionChildrenBuilder.add(child)
     maybeRegisterForOnEnterOrNearCallbacks(child)
   }
@@ -133,7 +136,9 @@ class LazyCollectionChildren {
         deps,
         null,
         onNearViewport,
+        treePropsProvider?.invoke(),
     )
+    child.hasExplicitId = id != null
     collectionChildrenBuilder.add(child)
     maybeRegisterForOnEnterOrNearCallbacks(child)
   }
@@ -155,9 +160,14 @@ class LazyCollectionChildren {
     )
   }
 
+  /** The TreeProps that rows and groups declared from now on are provided with. */
+  internal var treePropsProvider: (() -> TreePropContainer?)? = null
+
   internal fun addChildGroup(id: Any, content: LazyListChildGroupScope.() -> Unit) {
     val groups = childGroups ?: ArrayList<ChildGroup>().also { childGroups = it }
-    groups.add(ChildGroup(id, content, position = collectionChildrenBuilder.size))
+    groups.add(
+        ChildGroup(id, content, collectionChildrenBuilder.size, treePropsProvider?.invoke()),
+    )
   }
 
   internal fun inheritGeneratedIds(children: LazyCollectionChildren) {

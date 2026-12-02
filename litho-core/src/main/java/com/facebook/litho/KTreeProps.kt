@@ -16,6 +16,8 @@
 
 package com.facebook.litho
 
+import com.facebook.litho.annotations.ExperimentalLithoApi
+
 /**
  * A component which provides one or more tree props to the given child hierarchy. A tree prop is a
  * mapping from a type to an instance of that type which is accessible throughout the entire subtree
@@ -119,12 +121,22 @@ private fun <T> ComponentScope.createTreeProp(prop: TreeProp<out T>, value: T) {
   context.treePropContainer?.put(prop, value)
 }
 
+/** A scope whose [TreeProp.value] reads its own provided values, not just its live context. */
+@ExperimentalLithoApi interface TreePropProvidingScope : ResourcesScope
+
 /**
  * Returns the instance registered for the type [T] in this hierarchy, and `null` if no value was
  * registered. Tree props are registered for a sub-hierarchy via [TreePropProvider] or
- * [com.facebook.litho.annotations.OnCreateTreeProp] in the Spec API.
+ * [com.facebook.litho.annotations.OnCreateTreeProp] in the Spec API. Child group bodies also see
+ * the values they provide.
  */
-inline fun <reified T : Any> ResourcesScope.getTreeProp(): T? = context.getTreeProp(T::class.java)
+@OptIn(ExperimentalLithoApi::class)
+inline fun <reified T : Any> ResourcesScope.getTreeProp(): T? =
+    if (this is TreePropProvidingScope) {
+      legacyTreePropOf<T>().value
+    } else {
+      context.getTreeProp(T::class.java)
+    }
 
 /**
  * Returns the instance registered for the type [T] in this hierarchy, throws if no value was

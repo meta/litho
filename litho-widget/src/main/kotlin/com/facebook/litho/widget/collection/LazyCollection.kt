@@ -28,6 +28,7 @@ import com.facebook.litho.Handle
 import com.facebook.litho.KComponent
 import com.facebook.litho.LithoStartupLogger
 import com.facebook.litho.Style
+import com.facebook.litho.TreePropContainer
 import com.facebook.litho.annotations.Hook
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.debug.DebugInfoReporter
@@ -41,6 +42,7 @@ import com.facebook.litho.sections.common.DataDiffSection
 import com.facebook.litho.sections.common.OnCheckIsSameContentEvent
 import com.facebook.litho.sections.common.OnCheckIsSameItemEvent
 import com.facebook.litho.useEffect
+import com.facebook.litho.useRowTreePropSnapshot
 import com.facebook.litho.useSaveableState
 import com.facebook.litho.useState
 import com.facebook.litho.widget.ComponentRenderInfo
@@ -122,11 +124,11 @@ class LazyCollection(
 
   override fun ComponentScope.render(): Component {
     val childTracker = useState { ChildVisibilityTracker() }.value
-    val children = useFlattenedChildGroups(lazyCollectionChildren)
     val appliesRowTreeProps =
         with(context.lithoConfiguration.componentsConfig) {
           enableLazyListChildGroups && enableTreePropsRenderScheduling
         }
+    val children = useFlattenedChildGroups(lazyCollectionChildren, appliesRowTreeProps)
     val resolvedItemAnimator =
         when {
           itemAnimator !== CollectionRecyclerSpec.itemAnimator -> itemAnimator
@@ -489,25 +491,27 @@ class LazyCollection(
 
 /**
  * Runs the body of every child group in [children], each under a hook scope keyed by its id, and
- * returns the list with each group replaced by its rows. A list without groups is returned as is.
+ * returns the list with each group replaced by its rows. Lists that have never declared groups
+ * retain the default row transport.
  */
 @Hook
 private fun ComponentScope.useFlattenedChildGroups(
     children: LazyCollectionChildren,
+    appliesRowTreeProps: Boolean,
 ): LazyCollectionChildren {
-  children.childGroups ?: return children
-  if (
-      LithoDebugConfigurations.isDebugModeEnabled &&
-          !context.lithoConfiguration.componentsConfig.enableLazyListChildGroups
-  ) {
+  val hasGroups = children.childGroups != null
+  // Only rows inside groups carry TreeProps, so top-level rows render as in a list without groups.
+  val listTreeProps = if (appliesRowTreeProps) useRowTreePropSnapshot(hasGroups) else null
+  if (!hasGroups) return children
+  if (!appliesRowTreeProps && LithoDebugConfigurations.isDebugModeEnabled) {
     Log.e(
         "LazyCollection",
-        "LazyList child groups require ComponentsConfiguration.enableLazyListChildGroups; " +
-            "with it off, their rows may render stale TreeProps.",
+        "LazyList child groups require ComponentsConfiguration.enableLazyListChildGroups and " +
+            "enableTreePropsRenderScheduling; with either off, their rows ignore group TreeProps.",
     )
   }
   val flattened = LazyCollectionChildren()
-  useAppendRows(children, groupId = null, into = flattened, groupIds = HashSet())
+  useAppendRows(children, groupId = null, into = flattened, groupIds = HashSet(), listTreeProps)
   return flattened
 }
 
@@ -517,13 +521,14 @@ private fun ComponentScope.useAppendRows(
     groupId: Any?,
     into: LazyCollectionChildren,
     groupIds: MutableSet<Any>,
+    listTreeProps: TreePropContainer?,
 ) {
   into.inheritGeneratedIds(children)
   val rows = children.collectionChildren
   var next = 0
   children.childGroups?.forEach { group ->
     while (next < group.position) {
-      into.addResolved(rows[next++].inGroup(groupId))
+      into.addResolved(rows[next++].inGroup(groupId, listTreeProps))
     }
     val key = uniqueGroupKey(group.id) { it in groupIds }
     groupIds.add(key)
@@ -531,8 +536,8 @@ private fun ComponentScope.useAppendRows(
     // Ranges are kept parent-before-child, the order Sections dispatches its events in.
     val rangeIndex = into.childGroupRangeCount
     withNewScope(key) {
-      val scope = LazyListChildGroupScope(this).apply(group.content)
-      useAppendRows(scope.children, key, into, groupIds)
+      val scope = LazyListChildGroupScope(this, group.treeProps).apply(group.content)
+      useAppendRows(scope.children, key, into, groupIds, listTreeProps)
       if (scope.hasEvents) {
         val state = useState { ChildGroupEventState() }.value
         into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into, state))
@@ -540,7 +545,7 @@ private fun ComponentScope.useAppendRows(
     }
   }
   while (next < rows.size) {
-    into.addResolved(rows[next++].inGroup(groupId))
+    into.addResolved(rows[next++].inGroup(groupId, listTreeProps))
   }
 }
 
@@ -562,20 +567,28 @@ private inline fun uniqueGroupKey(id: Any, isUsed: (Any) -> Boolean): Any {
   return DuplicateChildGroupId(id, occurrence)
 }
 
-private fun CollectionChild.inGroup(groupId: Any?): CollectionChild =
+private fun CollectionChild.inGroup(
+    groupId: Any?,
+    listTreeProps: TreePropContainer?,
+): CollectionChild =
     if (groupId == null) this
-    else copy(id = ChildGroupRowId(groupId, id), treePropContainer = treePropContainer)
+    else
+        copy(
+            id = ChildGroupRowId(groupId, id, hasExplicitId),
+            treePropContainer = treePropContainer ?: listTreeProps,
+        )
 
 private fun RenderInfo.withTreeProps(child: CollectionChild, enabled: Boolean): RenderInfo =
     child.treePropContainer
         ?.takeIf { enabled }
         ?.let {
-          TreePropsWrappedRenderInfo(this, it.copyAsRowTreeProps(), fromChildGroup = true)
+          TreePropsWrappedRenderInfo(this, it.asReadOnlyRowTreeProps(), fromChildGroup = true)
         } ?: this
 
 internal fun isChildEquivalent(previous: CollectionChild, next: CollectionChild): Boolean {
   // These end up in the row's render info, not its component, and the render info is only
-  // rebuilt for rows that compare as changed.
+  // rebuilt for rows that compare as changed. A deferred factory may also read the TreeProps
+  // of its declaration, so matching explicit deps can't suppress a TreeProp change.
   if (
       previous.treePropContainer != next.treePropContainer ||
           previous.isSticky != next.isSticky ||

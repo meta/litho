@@ -16,6 +16,7 @@
 
 package com.facebook.litho
 
+import androidx.annotation.RestrictTo
 import com.facebook.litho.annotations.Hook
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.state.ComponentState
@@ -137,6 +138,30 @@ internal fun <T> ComponentScope.getUpdatedStateByHookKey(
   }
 
   return value
+}
+
+/**
+ * The inherited TreeProps for rows of this collection's groups, reused while equal; null without
+ * groups.
+ */
+@Hook
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+fun ComponentScope.useRowTreePropSnapshot(hasGroups: Boolean): TreePropContainer? {
+  val hookKey = requireCurrentHookKey()
+  val prior =
+      (resolveContext.treeState.getState(context.globalKey, context.isContextForLayout)?.value
+              as? KStateContainer)
+          ?.getByHookKey(hookKey)
+          ?.value as? TreePropContainer
+  val ambient = context.treePropContainer
+  val snapshot =
+      when {
+        !hasGroups -> null
+        prior != null && (ambient == prior || (ambient == null && prior.isEmpty())) -> prior
+        else -> (ambient ?: TreePropContainer.EMPTY_ROW_TREE_PROPS).asReadOnlyRowTreeProps()
+      }
+  // Store on this resolve/layout's fork, never by mutating an object the committed state owns.
+  return getUpdatedStateByHookKey(hookKey, arrayOf(snapshot)) { snapshot }
 }
 
 /**

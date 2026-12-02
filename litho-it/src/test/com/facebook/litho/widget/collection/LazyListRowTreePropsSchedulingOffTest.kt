@@ -21,6 +21,7 @@ import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
 import com.facebook.litho.Style
 import com.facebook.litho.TreePropContainer
+import com.facebook.litho.TreePropProvider
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
 import com.facebook.litho.kotlin.widget.Text
@@ -82,5 +83,80 @@ abstract class LazyListRowTreePropsSchedulingOffCases(enableNewCollection: Boole
     lithoTestRule.idle()
 
     assertThat(seen).isNotEmpty.containsOnlyNulls()
+  }
+
+  /** A TreeProp value that counts `equals` calls. */
+  private class Tracked(private val onEquals: () -> Unit) {
+    override fun equals(other: Any?): Boolean {
+      onEquals()
+      return other is Tracked
+    }
+
+    override fun hashCode(): Int = 0
+  }
+
+  @Test
+  fun `a group's TreeProp reaches neither its row factories nor its rows`() {
+    val theme = treePropOf { "default" }
+    val seen = mutableMapOf<String, String>()
+
+    class ThemedRow(private val name: String) : KComponent() {
+      override fun ComponentScope.render(): Component {
+        seen[name] = theme.value
+        return Text(name, style = Style.height(100.px))
+      }
+    }
+
+    class Owner : KComponent() {
+      override fun ComponentScope.render(): Component =
+          TreePropProvider(theme to "light") {
+            LazyList(style = Style.height(1000.px)) {
+              childGroup("g") {
+                theme.value = "dark"
+                child(id = "factory", deps = arrayOf()) {
+                  seen["factory"] = theme.value
+                  Text("factory", style = Style.height(100.px))
+                }
+                child(id = "row", component = ThemedRow("row"))
+              }
+            }
+          }
+    }
+
+    lithoTestRule.render(widthPx = 500, heightPx = 1000) { Owner() }
+    lithoTestRule.idle()
+
+    assertThat(seen).containsEntry("factory", "light").containsEntry("row", "light")
+  }
+
+  @Test
+  fun `re-rendering a grouped list compares TreeProp values as often as without groups`() {
+    fun equalsCallsOverRerenders(withGroup: Boolean): Int {
+      val tracked = treePropOf<Tracked?> { null }
+      var equalsCalls = 0
+
+      class Owner(private val round: Int) : KComponent() {
+        override fun ComponentScope.render(): Component =
+            TreePropProvider(tracked to Tracked { equalsCalls++ }) {
+              LazyList(style = Style.height(1000.px)) {
+                child(id = "top", component = Text("top $round"))
+                if (withGroup)
+                    childGroup(id = "group") { child(id = "row", component = Text("row")) }
+              }
+            }
+      }
+
+      val view = lithoTestRule.render(widthPx = 500, heightPx = 1000) { Owner(0) }
+      lithoTestRule.idle()
+      equalsCalls = 0
+      repeat(5) { round ->
+        lithoTestRule.act(view) { view.setRoot(Owner(round + 1)) }
+        lithoTestRule.idle()
+      }
+      return equalsCalls
+    }
+
+    assertThat(equalsCallsOverRerenders(withGroup = true))
+        .isEqualTo(equalsCallsOverRerenders(withGroup = false))
   }
 }

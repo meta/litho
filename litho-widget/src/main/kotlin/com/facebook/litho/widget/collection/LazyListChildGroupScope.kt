@@ -17,9 +17,14 @@
 package com.facebook.litho.widget.collection
 
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
+import com.facebook.litho.ComponentContext
 import com.facebook.litho.ComponentScope
+import com.facebook.litho.TreeProp
+import com.facebook.litho.TreePropContainer
+import com.facebook.litho.TreePropProvidingScope
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.annotations.RunsInOwnHookScope
+import com.facebook.litho.widget.CompositeStableId
 
 /**
  * The receiver of a [LazyListChildrenScope.childGroup] body. It is a [ComponentScope], so hooks
@@ -28,10 +33,45 @@ import com.facebook.litho.annotations.RunsInOwnHookScope
  */
 @OptIn(ExperimentalLithoApi::class)
 @RunsInOwnHookScope
-class LazyListChildGroupScope internal constructor(host: ComponentScope) :
-    ComponentScope(host), LazyListChildrenScope {
+class LazyListChildGroupScope
+internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer?) :
+    ComponentScope(host), LazyListChildrenScope, TreePropProvidingScope {
 
-  override val children: LazyCollectionChildren = LazyCollectionChildren()
+  // Null until this group or an enclosing one provides a TreeProp, so other rows keep their path.
+  private var treeProps: TreePropContainer? = inheritedTreeProps
+
+  private val effectiveTreeProps: TreePropContainer?
+    get() = treeProps ?: context.treePropContainer
+
+  // Factories must read what rows render with, and rows get group TreeProps only with both flags.
+  private val providesTreeProps: Boolean =
+      with(context.lithoConfiguration.componentsConfig) {
+        enableLazyListChildGroups && enableTreePropsRenderScheduling
+      }
+
+  private val providedTreeProps: TreePropContainer?
+    get() = treeProps.takeIf { providesTreeProps }
+
+  override val children: LazyCollectionChildren =
+      LazyCollectionChildren().also { it.treePropsProvider = { providedTreeProps } }
+
+  internal fun createTreePropDeclarationContext(): ComponentContext =
+      providedTreeProps?.let(context::withTreePropsForChildDeclaration) ?: context
+
+  /**
+   * A TreeProp as this group sees it. Setting it provides the value to the rows and nested groups
+   * declared after it in this group, like `@OnCreateTreeProp`, without changing it for sibling
+   * groups or the rest of the list. Use `legacyTreePropOf<T>()` for class-based TreeProps.
+   */
+  override var <T> TreeProp<T>.value: T
+    get() {
+      val container = effectiveTreeProps
+      return if (container != null) container[this] else defaultValue
+    }
+    set(newValue) {
+      // Copy on write: earlier row factories and nested declarations still hold this snapshot.
+      treeProps = TreePropContainer.acquire(effectiveTreeProps).also { it.put(this, newValue) }
+    }
 
   /**
    * Called when the group's last row comes within [OnNearCallback.offset] rows of the viewport
@@ -114,11 +154,15 @@ class LazyListChildGroupScope internal constructor(host: ComponentScope) :
   }
 }
 
-/** A group declared with [LazyListChildrenScope.childGroup], after [position] rows. */
+/**
+ * A group declared with [LazyListChildrenScope.childGroup], after [position] rows, with the
+ * [treeProps] an enclosing group provided at that point.
+ */
 internal class ChildGroup(
     val id: Any,
     val content: LazyListChildGroupScope.() -> Unit,
     val position: Int,
+    val treeProps: TreePropContainer?,
 )
 
 /**
@@ -126,7 +170,15 @@ internal class ChildGroup(
  * that declared it. Group ids are unique across the list, so the pair is unique even though a row
  * id only needs to be unique within its group.
  */
-@DataClassGenerate internal data class ChildGroupRowId(val groupId: Any, val id: Any)
+@DataClassGenerate
+internal data class ChildGroupRowId(
+    val groupId: Any,
+    val id: Any,
+    val hasExplicitId: Boolean = true,
+) : CompositeStableId {
+  override val stableIdParts: List<Any?>?
+    get() = if (hasExplicitId) listOf(groupId, id) else null
+}
 
 /** The key of a child group whose id an earlier group in the same list already uses. */
 @DataClassGenerate internal data class DuplicateChildGroupId(val id: Any, val occurrence: Int)

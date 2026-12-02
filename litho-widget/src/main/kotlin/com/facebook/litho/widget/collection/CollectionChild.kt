@@ -35,6 +35,8 @@ data class CollectionChild(
     val customAttributes: Map<String, Any?>? = null,
     val onNearViewport: OnNearCallback? = null,
 ) {
+  internal var hasExplicitId: Boolean = true
+
   internal var treePropContainer: TreePropContainer? = null
     private set
 
@@ -69,7 +71,10 @@ data class CollectionChild(
 
   // Keep the generated public copy method independent of the internal row metadata.
   internal fun copy(id: Any, treePropContainer: TreePropContainer?): CollectionChild =
-      copy(id = id).also { it.treePropContainer = treePropContainer }
+      copy(id = id).also { child ->
+        child.treePropContainer = treePropContainer
+        child.hasExplicitId = hasExplicitId
+      }
 
   // Sections also compares the data list before dispatching the row-level comparator.
   // Preserve the generated equality's callback-object comparison, not lambda equivalence.

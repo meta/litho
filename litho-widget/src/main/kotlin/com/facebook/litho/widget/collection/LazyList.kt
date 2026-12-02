@@ -127,7 +127,7 @@ inline fun ResourcesScope.LazyList(
     useCommittedLayoutOnBind: Boolean? = null,
     crossinline init: LazyListScope.() -> Unit,
 ): Component {
-  val lazyListScope = LazyListScope(context).apply { init() }
+  val lazyListScope = LazyListScope(lazyListDeclarationContext()).apply { init() }
 
   return LazyCollection(
       layout =
