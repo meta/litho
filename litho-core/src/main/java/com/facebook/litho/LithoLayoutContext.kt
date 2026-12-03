@@ -83,6 +83,14 @@ constructor(
    */
   var reflowTargetSizes: MutableScatterMap<GlobalKey, IntSize>? = null
 
+  /** Records [naturalSize] as reflow node [key]'s natural size this pass in [reflowTargetSizes]. */
+  internal fun captureReflowNaturalSize(key: GlobalKey, naturalSize: IntSize) {
+    val targetSizes =
+        reflowTargetSizes
+            ?: MutableScatterMap<GlobalKey, IntSize>(2).also { sizes -> reflowTargetSizes = sizes }
+    targetSizes[key] = naturalSize
+  }
+
   /**
    * The tree's reflow read view, captured once at the start of this pass. All reflow reads during
    * the layout walk go through this stable reference, never the store directly.

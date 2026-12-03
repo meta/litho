@@ -76,7 +76,8 @@ internal data class BoxConstraints(
  * 4. **Own width or height** fixes the axis at that size, limited only by the child's own min and
  *    max, whatever the room, as Compose's `requiredWidth` does. A **percentage** size is of the
  *    room's maximum, and fixes the axis the same way, as in a `Column`. A negative size has no
- *    effect, so the axis is as if it were auto, as in Yoga and CSS.
+ *    effect, so the axis is as if it were auto, as in Yoga and CSS. A [heldSize], where a reflow
+ *    animation holds the child, takes the place of both, as a size in pixels.
  * 5. **Aspect ratio** derives the other axis when exactly one is fixed, limited only by that axis's
  *    own min and max. A ratio that is not a finite number above 0 counts as none, as in Yoga.
  * 6. **Padding and border** set the smallest the border box can be.
@@ -118,6 +119,7 @@ internal fun resolveBoxConstraints(
     constraints: SizeConstraints,
     props: BoxLayoutProps,
     isRtl: Boolean,
+    heldSize: IntSize? = null,
 ): BoxConstraints {
   val roomMinWidth = constraints.minWidth
   val roomMaxWidth = constraints.maxWidth
@@ -150,8 +152,13 @@ internal fun resolveBoxConstraints(
           ?.toPx(heightBase)
   widthRange.requireWithin(minWidth, maxWidth)
   heightRange.requireWithin(minHeight, maxHeight)
-  widthRange.fixAt(props.width, widthBase, minWidth, maxWidth)
-  heightRange.fixAt(props.height, heightBase, minHeight, maxHeight)
+  if (heldSize != null) {
+    widthRange.fix(coerceOwn(heldSize.width, minWidth, maxWidth))
+    heightRange.fix(coerceOwn(heldSize.height, minHeight, maxHeight))
+  } else {
+    widthRange.fixAt(props.width, widthBase, minWidth, maxWidth)
+    heightRange.fixAt(props.height, heightBase, minHeight, maxHeight)
+  }
   val ratio = props.aspectRatio
   if (ratio.isFinite() && ratio > 0f) {
     if (widthRange.isExact && !heightRange.isExact) {

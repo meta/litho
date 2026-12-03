@@ -57,6 +57,14 @@ internal class YogaTreeBuilder(
 ) : LithoLayoutBuilder {
 
   private var tree: LithoLayoutResult? = null
+
+  // The reflow nodes below its tree's root, collected as the tree is made: pinned each time it's
+  // laid out, as a Yoga root's are once, and captured if it's built. Null if it has none.
+  private var reflowResults: List<LithoLayoutResult>? = null
+
+  // What each of [reflowResults] laid out at, by index, in the latest layout of its tree, before
+  // it was pinned: captured if the tree is built in that layout's box.
+  private var reflowNaturalSizes: Array<IntSize?>? = null
   private var laidOutBox: BoxConstraints? = null
   private var isDone = false
 
@@ -98,6 +106,7 @@ internal class YogaTreeBuilder(
     val tree = treeIn(box)
     isDone = true
     this.tree = null
+    captureReflowNodes()
     return LithoYogaLayoutFunction.buildTree(context, tree)
   }
 
@@ -132,7 +141,18 @@ internal class YogaTreeBuilder(
     tree?.let {
       return it
     }
-    val tree = LithoYogaLayoutFunction.newTree(context, node, previousDiffNode)
+    // Collected for this tree alone: a pass laying out the tree that holds its `Layout` may be
+    // collecting its own.
+    val renderContext = checkNotNull(context.renderContext)
+    val enclosingReflowResults = renderContext.reflowResults
+    renderContext.reflowResults = null
+    val tree =
+        try {
+          LithoYogaLayoutFunction.newTree(context, node, previousDiffNode)
+        } finally {
+          reflowResults = renderContext.reflowResults
+          renderContext.reflowResults = enclosingReflowResults
+        }
     deferredContent = LithoYogaLayoutFunction.deferredContentOf(tree)
     this.tree = tree
     return tree
@@ -168,7 +188,41 @@ internal class YogaTreeBuilder(
     // TODO: content that throws reports it as it's measured, as in any Yoga tree; hold it on its
     // result instead, until the tree is built.
     trace({ "layout.yogaCalculateLayout:${tree.node.headComponent.simpleName}" }) {
+      val reflowNodes = reflowResults
+      // Each starts from its own size: one pinned for an earlier box is pinned again for this one.
+      reflowNodes?.let(LithoYogaLayoutFunction::restoreDeclaredSizes)
       tree.getYogaNode().layOutWithin(box)
+      if (reflowNodes != null) {
+        val naturalSizes =
+            reflowNaturalSizes
+                ?: arrayOfNulls<IntSize>(reflowNodes.size).also { sizes ->
+                  reflowNaturalSizes = sizes
+                }
+        if (
+            LithoYogaLayoutFunction.pinReflowNodes(
+                checkNotNull(context.renderContext),
+                reflowNodes,
+                naturalSizes,
+            )
+        ) {
+          tree.getYogaNode().layOutWithin(box)
+        }
+      }
+    }
+  }
+
+  /**
+   * Captures the natural size each reflow node below its tree's root laid out at in the box it's
+   * built in: only a built tree reaches the final tree, so only its nodes are animated towards
+   * their sizes.
+   */
+  private fun captureReflowNodes() {
+    val reflowNodes = reflowResults ?: return
+    val naturalSizes = reflowNaturalSizes ?: return
+    val renderContext = checkNotNull(context.renderContext)
+    for (i in reflowNodes.indices) {
+      val naturalSize = naturalSizes[i] ?: continue
+      renderContext.captureReflowNaturalSize(reflowNodes[i].node.tailComponentKey, naturalSize)
     }
   }
 

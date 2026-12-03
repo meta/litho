@@ -19,7 +19,6 @@ package com.facebook.litho
 import android.graphics.Point
 import android.graphics.Rect
 import android.util.Pair
-import androidx.collection.MutableScatterMap
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.Mode
 import com.facebook.litho.ComponentsSystrace.trace
@@ -231,15 +230,8 @@ internal object LithoYogaLayoutFunction {
       // Non-null only when the walk collected a reflow node that did not drive this pass.
       val lsc = context.renderContext
       val reflowResults = lsc?.reflowResults
-      if (reflowResults != null) {
-        var pinned = false
-        val reflowView = lsc.reflowReadView
-        for (i in reflowResults.indices) {
-          if (pinAndCaptureReflowNode(reflowResults[i], reflowView, lsc)) pinned = true
-        }
-        if (pinned) {
-          yogaRoot.calculateLayout(width, height)
-        }
+      if (reflowResults != null && pinAndCaptureReflowNodes(lsc, reflowResults)) {
+        yogaRoot.calculateLayout(width, height)
       }
 
       if (layoutResult.subtreeHasCustomLayout) buildLayoutsIn(layoutResult)
@@ -252,6 +244,51 @@ internal object LithoYogaLayoutFunction {
     }
 
     return layoutResult
+  }
+
+  /**
+   * Pins and captures each of [reflowResults], collected as their tree was built
+   * ([pinAndCaptureReflowNode]), once that tree has laid out. Whether any was pinned: the tree is
+   * then laid out again.
+   */
+  internal fun pinAndCaptureReflowNodes(
+      lsc: LithoLayoutContext,
+      reflowResults: List<LithoLayoutResult>,
+  ): Boolean {
+    var pinned = false
+    val reflowView = lsc.reflowReadView
+    for (i in reflowResults.indices) {
+      if (pinAndCaptureReflowNode(reflowResults[i], reflowView, lsc)) pinned = true
+    }
+    return pinned
+  }
+
+  /**
+   * Pins each of [reflowResults] as [pinAndCaptureReflowNodes] does, without capturing it: its
+   * natural size goes into [naturalSizes], by index, for its tree's builder to capture if it builds
+   * that tree. Whether any was pinned: the tree is then laid out again.
+   */
+  internal fun pinReflowNodes(
+      lsc: LithoLayoutContext,
+      reflowResults: List<LithoLayoutResult>,
+      naturalSizes: Array<IntSize?>,
+  ): Boolean {
+    var pinned = false
+    val reflowView = lsc.reflowReadView
+    for (i in reflowResults.indices) {
+      val result = reflowResults[i]
+      val naturalSize = IntSize(result.width, result.height)
+      naturalSizes[i] = naturalSize
+      if (pinReflowNode(result, reflowView, naturalSize)) pinned = true
+    }
+    return pinned
+  }
+
+  /**
+   * Undoes the pin on each of [reflowResults], before their tree is laid out again in a new box.
+   */
+  internal fun restoreDeclaredSizes(reflowResults: List<LithoLayoutResult>) {
+    for (i in reflowResults.indices) reflowResults[i].restoreDeclaredSize()
   }
 
   /**
@@ -278,14 +315,23 @@ internal object LithoYogaLayoutFunction {
       reflowView: ReflowReadView,
       lsc: LithoLayoutContext,
   ): Boolean {
-    val naturalWidth = result.width
-    val naturalHeight = result.height
-    val naturalSize = IntSize(naturalWidth, naturalHeight)
+    val naturalSize = IntSize(result.width, result.height)
+    lsc.captureReflowNaturalSize(result.node.tailComponentKey, naturalSize)
+    return pinReflowNode(result, reflowView, naturalSize)
+  }
+
+  /**
+   * Pins reflow node [result], which laid out at [naturalSize], as [pinAndCaptureReflowNode]
+   * describes. Whether its Yoga node was pinned.
+   */
+  private fun pinReflowNode(
+      result: LithoLayoutResult,
+      reflowView: ReflowReadView,
+      naturalSize: IntSize,
+  ): Boolean {
+    val naturalWidth = naturalSize.width
+    val naturalHeight = naturalSize.height
     val key = result.node.tailComponentKey
-    val targetSizes =
-        lsc.reflowTargetSizes
-            ?: MutableScatterMap<GlobalKey, IntSize>(2).also { lsc.reflowTargetSizes = it }
-    targetSizes[key] = naturalSize
     if (reflowView.targetSize(key) != naturalSize) {
       // currentSize is null only on the first-ever commit (no value seeded yet): nothing to pin
       // against, so let it lay out at its natural size.
@@ -401,6 +447,11 @@ internal object LithoYogaLayoutFunction {
     if (savesIntoCache) {
       saveLithoLayoutResultIntoCache(context, node, result, skipTransitionCapture)
     }
+    if (inContainer) {
+      context.renderContext?.let { renderContext ->
+        prepareReflowNodeInContainer(renderContext, node, result)
+      }
+    }
     // Walk children by index without type validation. This is safe because cloneCachedSubtree is
     // only reached from buildYogaTreeFromCache, which requires !maybeDirty and an identity cache
     // hit — guaranteeing the component tree structure is identical to the DiffNode tree.
@@ -502,6 +553,23 @@ internal object LithoYogaLayoutFunction {
 
     if (!skipTransitionCapture && node.styleTransitionData?.spec?.shouldLayout == true) {
       context.renderContext?.prepareReflowNode(node, result)
+    }
+  }
+
+  /**
+   * Prepares [result] as [saveLithoLayoutResultIntoCache] prepares a reflow node outside a
+   * `Layout`, if it's one in a `Layout`'s child's tree, below its root: that tree's builder pins it
+   * each time it lays the tree out, and captures it if it builds the tree. The root, whose box
+   * carries its own props ([LithoLayoutResult.childBoxProps]), is held at its animated size by the
+   * `Layout` instead.
+   */
+  private fun prepareReflowNodeInContainer(
+      lsc: LithoLayoutContext,
+      node: LithoNode,
+      result: LithoLayoutResult,
+  ) {
+    if (result.childBoxProps == null && node.styleTransitionData?.spec?.shouldLayout == true) {
+      lsc.prepareReflowNode(node, result)
     }
   }
 
@@ -758,6 +826,15 @@ internal object LithoYogaLayoutFunction {
       yogaNode.setNodeType(YogaNodeType.DEFAULT)
       yogaNode.setMinContentWidth(0f)
       yogaNode.setMinContentHeight(0f)
+      // Never cached, so never prepared as it's written to the cache: prepared here, as a reflow
+      // node in a Yoga tree, its size held through its Yoga node like any other.
+      if (currentNode.styleTransitionData?.spec?.shouldLayout == true) {
+        if (inContainer) {
+          prepareReflowNodeInContainer(renderContext, currentNode, layoutResult)
+        } else {
+          renderContext.prepareReflowNode(currentNode, layoutResult)
+        }
+      }
       return layoutResult
     }
 
@@ -768,6 +845,9 @@ internal object LithoYogaLayoutFunction {
           layoutResult,
           skipTransitionCapture = inContainer,
       )
+    }
+    if (inContainer) {
+      prepareReflowNodeInContainer(renderContext, currentNode, layoutResult)
     }
 
     for (i in 0 until currentNode.childCount) {

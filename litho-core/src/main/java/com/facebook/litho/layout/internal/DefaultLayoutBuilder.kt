@@ -33,6 +33,7 @@ import com.facebook.litho.LithoNode
 import com.facebook.litho.LithoYogaLayoutFunction
 import com.facebook.litho.NO_POSITIONS
 import com.facebook.litho.YogaLayoutOutput.Companion.yogaLayoutOutput
+import com.facebook.litho.animation.reflowStateId
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.layout.BoxConstraints
 import com.facebook.litho.layout.BoxLayoutProps
@@ -104,6 +105,11 @@ internal class DefaultLayoutBuilder(
   private val childBuilders: Array<LithoLayoutBuilder?> = arrayOfNulls(node.childCount)
   private val firstPlaceables: Array<Placeable?> = arrayOfNulls(node.childCount)
   private var morePlaceables: Array<MutableLongObjectMap<Placeable>?>? = null
+
+  // What each reflow child measured to in the box its own props resolve to, by the placeable that
+  // holds it, which may hold it at another size: its natural size, captured if it's built. Made the
+  // first time a reflow child is measured off an animation frame.
+  private var reflowNaturalSizes: MutableScatterMap<Placeable, IntSize>? = null
 
   // The latest run of its layout function: the content constraints it ran under, and what it
   // declared or what it threw.
@@ -365,17 +371,30 @@ internal class DefaultLayoutBuilder(
     // Untracked: the first box asked for makes the child's tree, which records its own reads, and
     // the child's measure records its own.
     var measuredBox: BoxConstraints? = null
+    var naturalSize: IntSize? = null
     val size =
         StateReadRecorder.untracked(preserveTreeContext = false) {
-          val boxConstraints = boxConstraintsUnder(index, constraints)
-          measuredBox = boxConstraints
-          trace({ "layout.measureChild:${child.headComponent.simpleName}" }) {
-            builder.measure(boxConstraints)
+          val reflowKey = reflowKeyOf(child)
+          val frameSize = reflowKey?.let(::reflowFrameSizeOf)
+          var boxConstraints = boxConstraintsUnder(index, constraints, heldSize = frameSize)
+          var measured =
+              trace({ "layout.measureChild:${child.headComponent.simpleName}" }) {
+                builder.measure(boxConstraints)
+              }
+          if (reflowKey != null && frameSize == null) {
+            naturalSize = measured
+            val heldSize = reflowSizeToHold(reflowKey, measured)
+            if (heldSize != null && heldSize != measured) {
+              boxConstraints = boxConstraintsUnder(index, constraints, heldSize)
+              measured = builder.measure(boxConstraints)
+            }
           }
+          measuredBox = boxConstraints
+          measured
         }
     val box = checkNotNull(measuredBox)
     val margins = box.margins
-    return Placeable(
+    val placeable = Placeable(
         measurables[index],
         constraints,
         IntSize(
@@ -384,6 +403,62 @@ internal class DefaultLayoutBuilder(
         ),
         box,
     )
+    naturalSize?.let { natural ->
+      val naturalSizes =
+          reflowNaturalSizes
+              ?: MutableScatterMap<Placeable, IntSize>(2).also { sizes ->
+                reflowNaturalSizes = sizes
+              }
+      naturalSizes[placeable] = natural
+    }
+    return placeable
+  }
+
+  /**
+   * [child]'s key if it declares `Style.transition { size(spec, reflow = true) }`: its size then
+   * animates through relayout, and this `Layout` lays it out at the size the animation is at in
+   * place of its own, as `LithoYogaLayoutFunction.prepareReflowNode` does for a node in a Yoga
+   * tree.
+   */
+  private fun reflowKeyOf(child: LithoNode): GlobalKey? =
+      if (child.styleTransitionData?.spec?.shouldLayout == true) child.tailComponentKey else null
+
+  /**
+   * The size reflow child [key]'s animation is at, if this pass is that animation's frame and it's
+   * still running: its child is laid out at that size, and isn't captured.
+   */
+  private fun reflowFrameSizeOf(key: GlobalKey): IntSize? {
+    val renderContext = context.renderContext ?: return null
+    if (!renderContext.isReflowAnimationFrameFor(reflowStateId(renderContext.reflowTreeId, key))) {
+      return null
+    }
+    return renderContext.reflowReadView.currentSizeIfRunning(key)
+  }
+
+  /**
+   * The size to hold reflow child [key] at off its animation's frames, which measured [natural], or
+   * null to leave it at [natural], as `LithoYogaLayoutFunction.pinAndCaptureReflowNode` pins a node
+   * in a Yoga tree: a new destination holds it at the size on screen, so the commit doesn't flash
+   * the destination; one it's still animating towards holds it at the size it's animated to; none
+   * on screen yet, or settled, leaves it.
+   */
+  private fun reflowSizeToHold(key: GlobalKey, natural: IntSize): IntSize? {
+    val reflowView = context.renderContext?.reflowReadView ?: return null
+    return if (reflowView.targetSize(key) != natural) reflowView.currentSize(key)
+    else reflowView.sizeToPin(key)
+  }
+
+  /**
+   * Adds to reflow child [index]'s [result] a read of its animation's value, so each of its frames
+   * lays this `Layout` out again, and captures the natural size [placeable] measured, which the
+   * mount animates it towards.
+   */
+  private fun captureReflowChild(index: Int, placeable: Placeable, result: LithoLayoutResult) {
+    val renderContext = context.renderContext ?: return
+    val key = reflowKeyOf(node.getChildAt(index)) ?: return
+    result.addStateRead(reflowStateId(renderContext.reflowTreeId, key))
+    val natural = reflowNaturalSizes?.get(placeable) ?: return
+    renderContext.captureReflowNaturalSize(key, natural)
   }
 
   /** Child [index]'s result, built by its builder within the box [placeable] measured it in. */
@@ -393,6 +468,7 @@ internal class DefaultLayoutBuilder(
     val constraints = placeable.constraints
     val result = StateReadRecorder.untracked(preserveTreeContext = false) { builder.build(box) }
     builder.unbuiltReads?.let(::addReads)
+    captureReflowChild(index, placeable, result)
     // A `Layout` child's own children were checked as it built them.
     if (builder !is DefaultLayoutBuilder) {
       CustomLayoutShadowValidation.checkReused(context, node.getChildAt(index), constraints, result)
@@ -451,14 +527,19 @@ internal class DefaultLayoutBuilder(
   internal fun <T : LayoutProps> layoutPropsOf(index: Int, type: Class<T>): T? =
       node.getChildAt(index).readLayoutProps(type)
 
-  /** The box child [index]'s own props resolve to within [constraints]. */
+  /**
+   * The box child [index]'s own props resolve to within [constraints]; with [heldSize], the size a
+   * reflow animation holds it at in place of its own, still within its own min and max.
+   */
   private fun boxConstraintsUnder(
       index: Int,
       constraints: SizeConstraints,
+      heldSize: IntSize? = null,
   ): BoxConstraints = resolveBoxConstraints(
       constraints,
       checkNotNull(childBuilders[index]).boxProps,
       node.getChildAt(index).layoutDirection.isRTL,
+      heldSize,
   )
 
   /** Its node's box props; the state they read is its own. */
