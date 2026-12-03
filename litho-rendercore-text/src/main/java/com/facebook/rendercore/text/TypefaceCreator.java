@@ -34,4 +34,13 @@ public interface TypefaceCreator {
   default Typeface getVariableFontFallbackTypeface(Context context) {
     return Typeface.DEFAULT;
   }
+
+  /**
+   * Typeface for text that sets no font family, at {@code weight} (1-1000). Return null, the
+   * default, to keep the theme's or the system font.
+   */
+  @Nullable
+  default Typeface createDefaultTypeface(Context context, int weight, boolean italic) {
+    return null;
+  }
 }
