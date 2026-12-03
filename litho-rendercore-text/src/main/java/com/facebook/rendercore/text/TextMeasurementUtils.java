@@ -91,6 +91,26 @@ public class TextMeasurementUtils {
     TextStyle textStyle;
     boolean isExplicitlyTruncated;
 
+    /** The style the text was laid out with. */
+    public TextStyle getTextStyle() {
+      return textStyle;
+    }
+
+    /** Whether the text was truncated with the style's custom ellipsis. */
+    public boolean isExplicitlyTruncated() {
+      return isExplicitlyTruncated;
+    }
+
+    /** The clickable spans of {@link #processedText}, or null if it is not spanned. */
+    public @Nullable ClickableSpan[] getClickableSpans() {
+      return clickableSpans;
+    }
+
+    /** The image spans of {@link #processedText}, or null if it is not spanned. */
+    public @Nullable ImageSpan[] getImageSpans() {
+      return imageSpans;
+    }
+
     /** A copy that reuses this measured layout for new full text and style. */
     TextLayout copyForReuse(CharSequence fullText, TextStyle textStyle) {
       final TextLayout copy = new TextLayout();
