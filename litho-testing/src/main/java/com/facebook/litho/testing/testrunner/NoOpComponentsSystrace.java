@@ -35,7 +35,7 @@ public class NoOpComponentsSystrace implements Systracer {
   public void beginAsyncSection(String name, int cookie) {}
 
   @Override
-  public ArgsBuilder beginSectionWithArgs(String name) {
+  public Systracer.ArgsBuilder beginSectionWithArgs(String name) {
     return RenderCoreSystrace.NO_OP_ARGS_BUILDER;
   }
 
