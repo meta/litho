@@ -59,6 +59,9 @@ class DrawAnimatedSquareCanvasKComponent : KComponent() {
 
     return Column {
       child(
+          // This Canvas API example builds drawing commands during layout. The rotation read
+          // below triggers layout and mount each frame. For drawing-only animations, read inside
+          // Style.drawBehind instead to redraw only the host.
           CanvasComponent(
               style = Style.widthPercent(100f).height(100.px).onClick(action = startAnimator),
           ) {
