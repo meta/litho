@@ -130,11 +130,6 @@ class LithoRenderer(
   @GuardedBy("layoutFutureLock")
   private val layoutTreeFutures = arrayListOf<LithoLayoutTreeFuture>()
 
-  // The resolve effects of the committed resolve result, and of the trees resolved while laying out
-  // the committed layout.
-  private val committedResolveEffects = CommittedEffects()
-  private val committedLayoutEffects = CommittedEffects()
-
   private val runnableLock = Any()
   @GuardedBy("runnableLock") private var currentLayoutRunnable: DoLayoutRunnable? = null
   @GuardedBy("runnableLock") private var currentResolveRunnable: DoResolveRunnable? = null
@@ -331,13 +326,6 @@ class LithoRenderer(
       if (isReleased) {
         effectiveRenderTreeProps = null
       }
-    }
-    committedResolveEffects.detachAll(release = false)
-    committedLayoutEffects.detachAll(release = false)
-    try {
-      committedResolveEffects.drain()
-    } finally {
-      committedLayoutEffects.drain()
     }
   }
 
@@ -918,7 +906,6 @@ class LithoRenderer(
             initialStateScope,
         ) { result ->
           commitResolveResult(result)
-          committedResolveEffects.drain()
         }
 
     return if (treeFutureResult.result != null) {
@@ -938,35 +925,19 @@ class LithoRenderer(
     }
   }
 
-  /**
-   * Commits the given resolve result if it is newer than the committed resolve result, and reports
-   * it to the committed resolve effects under the same lock, so they see results in commit order.
-   */
+  /** Commits the given resolve result if it is newer than the committed resolve result. */
   @Synchronized
   private fun commitResolveResult(resolveResult: ResolveResult) {
     if (isReleased) {
       return
     }
     val committedResolveResult = currentResolveResult
-    val outcome =
-        when {
-          committedResolveResult === resolveResult -> CommitOutcome.ALREADY_COMMITTED
-          resolveResult.version < firstResolveVersionForTreeProps ||
-              !matchesRequestedTreeProps(resolveResult) -> CommitOutcome.REJECTED
-          committedResolveResult == null ||
-              committedResolveResult.version < resolveResult.version -> CommitOutcome.COMMITTED
-          else -> CommitOutcome.REJECTED
-        }
-    committedResolveEffects.report(
-        resolveResult.outputs?.resolveEffects,
-        resolveResult.discardCallbacks,
-        resolveResult.outputs?.discardKeys,
-        outcome,
-        resolveResult.version,
-        resolveTreeFutures,
-        resolveFutureLock,
-    )
-    if (outcome == CommitOutcome.COMMITTED) {
+    if (
+        resolveResult.version >= firstResolveVersionForTreeProps &&
+            matchesRequestedTreeProps(resolveResult) &&
+            (committedResolveResult == null ||
+                committedResolveResult.version < resolveResult.version)
+    ) {
       currentResolveResult = resolveResult
       treeState?.commitResolveState(
           resolveResult.treeState,
@@ -1002,9 +973,7 @@ class LithoRenderer(
         ) { layoutState ->
           layoutState.toRenderTree()
 
-          val committed = commitLayoutState(layoutState)
-          committedLayoutEffects.drain()
-          if (committed) {
+          if (commitLayoutState(layoutState)) {
             scheduleRebind(layoutState)
           }
         }
@@ -1026,8 +995,7 @@ class LithoRenderer(
 
   /**
    * Commits the given layout state if it is newer than the committed layout state and if the
-   * constraints are still compatible, and reports it to the committed layout effects under the same
-   * lock.
+   * constraints are still compatible.
    */
   @Synchronized
   private fun commitLayoutState(layoutState: LayoutState): Boolean {
@@ -1035,25 +1003,12 @@ class LithoRenderer(
       return false
     }
     val currentVersion = currentLayoutState?.version ?: com.facebook.rendercore.RenderState.UNSET
-    val outcome =
-        when {
-          (layoutState.version > currentVersion) &&
-              (layoutState.version >= firstLayoutVersionForTreeProps) &&
-              (layoutState.sizeConstraints == sizeConstraints) &&
-              (layoutState.resolveResult == currentResolveResult) -> CommitOutcome.COMMITTED
-          currentLayoutState === layoutState -> CommitOutcome.ALREADY_COMMITTED
-          else -> CommitOutcome.REJECTED
-        }
-    committedLayoutEffects.report(
-        layoutState.resolveEffects,
-        layoutState.discardCallbacks,
-        layoutState.discardKeys,
-        outcome,
-        layoutState.version,
-        layoutTreeFutures,
-        layoutFutureLock,
-    )
-    if (outcome == CommitOutcome.COMMITTED) {
+    if (
+        (layoutState.version > currentVersion) &&
+            (layoutState.version >= firstLayoutVersionForTreeProps) &&
+            (layoutState.sizeConstraints == sizeConstraints) &&
+            (layoutState.resolveResult == currentResolveResult)
+    ) {
       currentLayoutState = layoutState
       treeState?.commitLayoutState(
           layoutState.treeState,

@@ -80,8 +80,6 @@ private constructor(
   private var ownedStateContainerField: KStateContainer? = null
   private var transitionDataField: MutableTransitionData? = null
   private var useEffectEntriesField: MutableList<Attachable>? = null
-  private var resolveEffectsField: MutableList<Attachable>? = null
-  private var discardKeyField: Any? = null
   private var visitedHookKeysField: MutableList<HookKey>? = null
   private var currentHookKeyField: HookKey? = null
   private var hookDepthField: Int = 0
@@ -98,8 +96,6 @@ private constructor(
             state.ownedStateContainer = ownedStateContainerField
             state.transitionData = transitionDataField
             state.useEffectEntries = useEffectEntriesField
-            state.resolveEffects = resolveEffectsField
-            state.discardKey = discardKeyField
             state.visitedHookKeys = visitedHookKeysField
             state.currentHookKey = currentHookKeyField
             state.hookDepth = hookDepthField
@@ -190,21 +186,6 @@ private constructor(
     set(value) {
       val state = hookState
       if (state != null) state.useEffectEntries = value else useEffectEntriesField = value
-    }
-
-  internal var resolveEffects: MutableList<Attachable>?
-    get() = hookState.let { if (it != null) it.resolveEffects else resolveEffectsField }
-    set(value) {
-      val state = hookState
-      if (state != null) state.resolveEffects = value else resolveEffectsField = value
-    }
-
-  // Identifies this render's [useOnDiscard] callbacks; recorded on its node.
-  internal var discardKey: Any?
-    get() = hookState.let { if (it != null) it.discardKey else discardKeyField }
-    set(value) {
-      val state = hookState
-      if (state != null) state.discardKey = value else discardKeyField = value
     }
 
   internal var visitedHookKeys: MutableList<HookKey>?
@@ -489,8 +470,6 @@ internal class HookState {
   var ownedStateContainer: KStateContainer? = null
   var transitionData: MutableTransitionData? = null
   var useEffectEntries: MutableList<Attachable>? = null
-  var resolveEffects: MutableList<Attachable>? = null
-  var discardKey: Any? = null
   // Hook keys visited this render, consumed by pruneToVisitedIfNeeded. Used only for membership, so
   // a list works and is cheaper than a set for the few hooks per component. The buffer is borrowed
   // from [VisitedHookKeysPool] and returned in [ComponentScope.withResolveContext].

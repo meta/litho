@@ -60,13 +60,7 @@ abstract class KComponent : Component() {
         scopedComponentInfo.runInRecorderScope(resolveContext) {
           val scope = ComponentScope(c)
           val result = scope.withResolveContext(resolveContext) { render() }
-          RenderResult(
-              result,
-              scope.transitionData,
-              scope.useEffectEntries,
-              scope.resolveEffects,
-              scope.discardKey,
-          )
+          RenderResult(result, scope.transitionData, scope.useEffectEntries)
         }
       }
     }
@@ -84,8 +78,6 @@ abstract class KComponent : Component() {
           renderResult.transitionData,
           renderResult.useEffectEntries,
           node,
-          renderResult.resolveEffects,
-          renderResult.discardKey,
       )
     }
 
