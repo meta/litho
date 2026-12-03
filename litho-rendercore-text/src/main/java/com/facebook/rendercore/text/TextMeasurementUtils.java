@@ -23,13 +23,19 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.text.BoringLayout;
 import android.text.Layout;
+import android.text.PrecomputedText;
 import android.text.Spannable;
 import android.text.Spanned;
+import android.text.TextDirectionHeuristic;
+import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.text.style.ImageSpan;
 import android.text.style.MetricAffectingSpan;
+import android.text.style.ReplacementSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.UnderlineSpan;
 import android.util.Pair;
 import android.util.SparseIntArray;
 import android.view.View;
@@ -686,6 +692,122 @@ public class TextMeasurementUtils {
     layoutBuilder.setAlignment(textAlignment);
 
     return layoutBuilder.build();
+  }
+
+  /**
+   * The width-independent part of laying {@code text} out with {@code textStyle} as {@link #layout}
+   * does: a {@link PrecomputedText} (glyph shaping and measurement) built with the text paint, text
+   * direction, break strategy and hyphenation frequency the layout uses. Passed to {@link #layout}
+   * instead of {@code text}, the layout's {@link android.text.StaticLayout} uses it while those
+   * still match, with the same line breaks, and measures from scratch otherwise. Can run off the UI
+   * thread and does not change {@code textStyle}. Null below API 28, for empty text, for text with
+   * replacement spans (e.g. inline components or images) or text decorations, and for styles that
+   * can truncate (max lines, single line, ellipsis, custom ellipsis).
+   */
+  @Nullable
+  public static CharSequence precompute(Context context, TextStyle textStyle, CharSequence text) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+        || TextUtils.isEmpty(text)
+        || text instanceof PrecomputedText) {
+      return null;
+    }
+    if (text instanceof Spanned && hasSpansNotPrecomputed((Spanned) text)) {
+      return null;
+    }
+    if (textStyle.maxLines != Integer.MAX_VALUE
+        || textStyle.isSingleLine
+        || textStyle.ellipsize != null
+        || textStyle.shouldTruncateTextUsingConstraints
+        || !TextUtils.isEmpty(textStyle.customEllipsisText)) {
+      // Where the ellipsis goes comes from summed advances, which can differ in the last float
+      // digit with precomputed measurement: truncating text keeps its pixels identical instead.
+      return null;
+    }
+    final TextDirectionHeuristic textDirection =
+        frameworkTextDirection(resolveTextDirection(context, textStyle));
+    if (textDirection == null) {
+      return null;
+    }
+    return PrecomputedText.create(
+        text,
+        new PrecomputedText.Params.Builder(measurePaint(context, textStyle))
+            .setTextDirection(textDirection)
+            .setBreakStrategy(textStyle.breakStrategy)
+            .setHyphenationFrequency(textStyle.hyphenationFrequency)
+            .build());
+  }
+
+  /**
+   * The width {@link #layout} lays {@code text} out at for an unspecified width spec, and at most
+   * for an at-most spec: the width TextLayoutBuilder computes from {@code text} itself, never from
+   * a {@link PrecomputedText} of it, whose summed advances can round up 1 px wider. Computed with
+   * the paint {@link #precompute} uses, so it can run off the UI thread with it.
+   */
+  public static int desiredWidth(Context context, TextStyle textStyle, CharSequence text) {
+    return (int) Math.ceil(Layout.getDesiredWidth(text, measurePaint(context, textStyle)));
+  }
+
+  /**
+   * Configured like TextLayoutBuilder's paint in createTextLayout: what PrecomputedText compares.
+   */
+  private static TextPaint measurePaint(Context context, TextStyle textStyle) {
+    final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    paint.density = context.getResources().getDisplayMetrics().density;
+    paint.setTextSize(textStyle.textSize);
+    paint.setLetterSpacing(textStyle.letterSpacing);
+    paint.setTypeface(
+        textStyle.typeface != null
+            ? textStyle.typeface
+            : Typeface.defaultFromStyle(textStyle.textStyle));
+    return paint;
+  }
+
+  /**
+   * Replacement spans are sized when laid out. Text decorations (strikethrough, underline) drawn
+   * from precomputed text land on different pixels than from plain text: they keep pixel parity by
+   * being laid out from scratch.
+   */
+  private static boolean hasSpansNotPrecomputed(Spanned text) {
+    final int length = text.length();
+    return text.getSpans(0, length, ReplacementSpan.class).length > 0
+        || text.getSpans(0, length, StrikethroughSpan.class).length > 0
+        || text.getSpans(0, length, UnderlineSpan.class).length > 0;
+  }
+
+  /** The text direction {@link #createTextLayout} lays {@code textStyle} out with, unrecorded. */
+  private static TextDirectionHeuristicCompat resolveTextDirection(
+      Context context, TextStyle textStyle) {
+    if (textStyle.textDirection != null) {
+      return textStyle.textDirection;
+    }
+    final Boolean resolvedLayoutDirectionRtl = textStyle.resolvedLayoutDirectionRtl;
+    final boolean isLayoutDirectionRTL =
+        resolvedLayoutDirectionRtl != null
+            ? resolvedLayoutDirectionRtl
+            : LayoutUtils.isLayoutDirectionRTL(context);
+    return isLayoutDirectionRTL
+        ? TextDirectionHeuristicsCompat.FIRSTSTRONG_RTL
+        : TextDirectionHeuristicsCompat.FIRSTSTRONG_LTR;
+  }
+
+  /** The platform direction StaticLayout gets for {@code compat}, null for one it would not get. */
+  @Nullable
+  private static TextDirectionHeuristic frameworkTextDirection(
+      TextDirectionHeuristicCompat compat) {
+    if (compat == TextDirectionHeuristicsCompat.FIRSTSTRONG_LTR) {
+      return TextDirectionHeuristics.FIRSTSTRONG_LTR;
+    } else if (compat == TextDirectionHeuristicsCompat.FIRSTSTRONG_RTL) {
+      return TextDirectionHeuristics.FIRSTSTRONG_RTL;
+    } else if (compat == TextDirectionHeuristicsCompat.LTR) {
+      return TextDirectionHeuristics.LTR;
+    } else if (compat == TextDirectionHeuristicsCompat.RTL) {
+      return TextDirectionHeuristics.RTL;
+    } else if (compat == TextDirectionHeuristicsCompat.ANYRTL_LTR) {
+      return TextDirectionHeuristics.ANYRTL_LTR;
+    } else if (compat == TextDirectionHeuristicsCompat.LOCALE) {
+      return TextDirectionHeuristics.LOCALE;
+    }
+    return null;
   }
 
   private static boolean hasManualSpacing(TextStyle textStyle) {
