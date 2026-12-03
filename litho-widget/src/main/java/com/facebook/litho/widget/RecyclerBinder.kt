@@ -376,7 +376,7 @@ class RecyclerBinder private constructor(builder: Builder) :
       object : ChoreographerCompat.FrameCallback() {
         @UiThread
         override fun doFrame(frameTimeNanos: Long) {
-          applyReadyBatches()
+          applyReadyBatchesWithRetry(0, fromFrameCallback = true)
         }
       }
 
@@ -433,6 +433,10 @@ class RecyclerBinder private constructor(builder: Builder) :
   private var isInitMounted = false // Set to true when the first mount() is called.
   private var hasReportedDataRenderedCallbacksDroppedBeforeMount = false
   private var changeSetSequence = 0L
+
+  // Whether the current applyReadyBatchesWithRetry call applied an insert in the visible range.
+  // Main thread only.
+  private var appliedVisibleAsyncInsert = false
 
   @CommitPolicy private var commitPolicy = CommitPolicy.IMMEDIATE
   private var hasFilledViewport = false
@@ -1055,7 +1059,7 @@ class RecyclerBinder private constructor(builder: Builder) :
   }
 
   @UiThread
-  private fun applyReadyBatchesWithRetry(retryCount: Int) {
+  private fun applyReadyBatchesWithRetry(retryCount: Int, fromFrameCallback: Boolean = false) {
     ThreadUtils.assertMainThread()
 
     ComponentsSystrace.trace({ "collections.applyReadyBatches" }) {
@@ -1092,13 +1096,16 @@ class RecyclerBinder private constructor(builder: Builder) :
             .postFrameCallback(
                 object : ChoreographerCompat.FrameCallback() {
                   override fun doFrame(frameTimeNanos: Long) {
-                    applyReadyBatchesWithRetry(retryCount + 1)
+                    applyReadyBatchesWithRetry(retryCount + 1, fromFrameCallback = true)
                   }
                 },
             )
         return
       }
 
+      val requestLayoutForVisibleInserts =
+          fromFrameCallback && recyclerBinderConfig.requestLayoutForVisibleFrameCallbackInserts
+      appliedVisibleAsyncInsert = false
       var appliedBatch = false
       loop@ while (true) {
         var batch: AsyncBatch? = null
@@ -1139,6 +1146,30 @@ class RecyclerBinder private constructor(builder: Builder) :
 
         maybeUpdateRangeOrRemeasureForMutation()
       }
+
+      if (requestLayoutForVisibleInserts && appliedVisibleAsyncInsert) {
+        requestLayoutForFrameCallbackInserts()
+      }
+    }
+  }
+
+  /**
+   * See [RecyclerBinderConfig.requestLayoutForVisibleFrameCallbackInserts]. An attached fixed-size
+   * RecyclerView handles inserts in a postOnAnimation pass instead of requesting a layout.
+   */
+  @UiThread
+  private fun requestLayoutForFrameCallbackInserts() {
+    val mountedView = mountedView ?: return
+    if (
+        !mountedView.isAttachedToWindow ||
+            mountedView.isComputingLayout ||
+            mountedView.isLayoutRequested ||
+            !mountedView.hasPendingAdapterUpdates()
+    ) {
+      return
+    }
+    ComponentsSystrace.trace({ "collections.requestLayoutForFrameCallbackInserts" }) {
+      mountedView.requestLayout()
     }
   }
 
@@ -1285,6 +1316,7 @@ class RecyclerBinder private constructor(builder: Builder) :
     internalAdapter.notifyItemInserted(operation.position)
     val shouldUpdate =
         viewportManager.insertAffectsVisibleRange(operation.position, 1, estimatedViewportCount)
+    appliedVisibleAsyncInsert = appliedVisibleAsyncInsert || shouldUpdate
     maybeScrollToTarget(operation.position, shouldUpdate)
     viewportManager.setShouldUpdate(shouldUpdate)
   }

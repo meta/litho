@@ -217,6 +217,15 @@ data class RecyclerBinderConfig(
      * [enableAsyncInsertLivenessFix]: without it, a change set can stay pending forever.
      */
     @JvmField val layoutBeforeInsertOnlyInViewport: Boolean = false,
+    /**
+     * Temporary rollout option. When true, after the binder's own Choreographer frame callback
+     * applies an insert that affects the visible range, the binder requests a layout of the mounted
+     * [androidx.recyclerview.widget.RecyclerView] if it still has pending adapter updates. A
+     * fixed-size RecyclerView then binds the inserted items in that frame's traversal instead of
+     * waiting for the next frame's update pass. Inserts below the viewport, such as later pages,
+     * keep today's path.
+     */
+    @JvmField val requestLayoutForVisibleFrameCallbackInserts: Boolean = false,
 ) {
 
   init {
@@ -289,6 +298,8 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   private var releasePendingInsertsOnDetach = configuration.releasePendingInsertsOnDetach
   private var commitPolicy = configuration.commitPolicy
   private var layoutBeforeInsertOnlyInViewport = configuration.layoutBeforeInsertOnlyInViewport
+  private var requestLayoutForVisibleFrameCallbackInserts =
+      configuration.requestLayoutForVisibleFrameCallbackInserts
 
   fun isCircular(isCircular: Boolean): RecyclerBinderConfigBuilder = also {
     this.isCircular = isCircular
@@ -398,6 +409,11 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
     this.layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport
   }
 
+  fun requestLayoutForVisibleFrameCallbackInserts(enabled: Boolean): RecyclerBinderConfigBuilder =
+      also {
+        this.requestLayoutForVisibleFrameCallbackInserts = enabled
+      }
+
   fun build(): RecyclerBinderConfig {
     return RecyclerBinderConfig(
         componentsConfiguration = componentsConfiguration,
@@ -426,6 +442,7 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
         releasePendingInsertsOnDetach = releasePendingInsertsOnDetach,
         commitPolicy = commitPolicy,
         layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport,
+        requestLayoutForVisibleFrameCallbackInserts = requestLayoutForVisibleFrameCallbackInserts,
     )
   }
 }

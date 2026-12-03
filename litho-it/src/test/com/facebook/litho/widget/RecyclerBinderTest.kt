@@ -16,6 +16,7 @@
 
 package com.facebook.litho.widget
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -51,6 +52,8 @@ import com.facebook.litho.SizeSpec.UNSPECIFIED
 import com.facebook.litho.SizeSpec.makeSizeSpec
 import com.facebook.litho.StyleCompat
 import com.facebook.litho.Wrapper
+import com.facebook.litho.choreographercompat.ChoreographerCompat
+import com.facebook.litho.choreographercompat.ChoreographerCompatImpl
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.specmodels.internal.ImmutableList
@@ -94,6 +97,7 @@ import org.mockito.Mockito.verify
 import org.mockito.invocation.InvocationOnMock
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.whenever
+import org.robolectric.Robolectric
 import org.robolectric.Shadows
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -1009,6 +1013,164 @@ class RecyclerBinderTest {
     ShadowLooper.idleMainLooper()
 
     assertThat(holders.filter { it.componentTree != null }).isEmpty()
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_requestsLayoutWhenFrameCallbackAppliesMatchingInsert() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      list.insertAsync(mountSpecRow())
+
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(1)
+      assertThat(list.recyclerView.isLayoutRequested).isTrue
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_requestsLayoutForAsyncRangeInsert() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      runOnBackgroundThreadSync {
+        list.binder.insertRangeAtAsync(0, listOf(mountSpecRow(), mountSpecRow(), mountSpecRow()))
+        list.binder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      }
+
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(3)
+      assertThat(list.recyclerView.isLayoutRequested).isTrue
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_ignoresInsertBelowViewport() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      list.fillViewport(FRAME_CALLBACK_FILL_ROWS)
+
+      list.insertAsync(mountSpecRow(), position = FRAME_CALLBACK_FILL_ROWS)
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(FRAME_CALLBACK_FILL_ROWS + 1)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_doesNothingWhenUnset() {
+    withFrameCallbackInsertsList(enabled = false) { list ->
+      list.insertAsync(mountSpecRow())
+
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(1)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_ignoresInsertAppliedOutsideFrameCallback() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      list.insertAsync(mountSpecRow())
+
+      list.binder.applyReadyBatches()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(1)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_ignoresUpdateAndRemoveBatches() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      list.insertAsync(mountSpecRow())
+      list.binder.applyReadyBatches()
+
+      runOnBackgroundThreadSync {
+        list.binder.updateItemAtAsync(0, mountSpecRow())
+        list.binder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      }
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+
+      runOnBackgroundThreadSync {
+        list.binder.removeItemAtAsync(0)
+        list.binder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      }
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(0)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_requestsLayoutOnceRetryAppliesInsert() {
+    withFrameCallbackInsertsList(enabled = true) { list ->
+      list.insertAsync(mountSpecRow())
+      list.recyclerView.setComputingLayout(true)
+
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(0)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+
+      list.recyclerView.setComputingLayout(false)
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(1)
+      assertThat(list.recyclerView.isLayoutRequested).isTrue
+    }
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_isKeptWhenConfigIsCopied() {
+    val config = RecyclerBinderConfig(requestLayoutForVisibleFrameCallbackInserts = true)
+
+    assertThat(
+        RecyclerBinderConfig.create(config).build().requestLayoutForVisibleFrameCallbackInserts,
+    )
+        .isTrue
+    assertThat(
+        RecyclerBinderConfig.create(config)
+            .requestLayoutForVisibleFrameCallbackInserts(false)
+            .build()
+            .requestLayoutForVisibleFrameCallbackInserts,
+    )
+        .isFalse
+    assertThat(RecyclerBinderConfig.create().build().requestLayoutForVisibleFrameCallbackInserts)
+        .isFalse
+  }
+
+  @Test
+  fun testRequestLayoutForFrameCallbackInserts_doesNotRequestLayoutForSubAdapter() {
+    withFrameCallbackInsertsList(enabled = true, isSubAdapter = true) { list ->
+      list.insertAsync(mountSpecRow())
+
+      list.frameCallbacks.runFrame()
+
+      assertThat(list.binder.getItemCount()).isEqualTo(1)
+      assertThat(list.recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
+  private fun mountSpecRow(): RenderInfo =
+      ComponentRenderInfo.create()
+          .component(SimpleMountSpecTester(StyleCompat.widthPx(100).heightPx(100).build()))
+          .build()
+
+  private fun withFrameCallbackInsertsList(
+      enabled: Boolean,
+      isSubAdapter: Boolean = false,
+      block: (FrameCallbackInsertsList) -> Unit,
+  ) {
+    val frameCallbacks = HeldFrameCallbacks()
+    ChoreographerCompatImpl.setInstance(frameCallbacks)
+    try {
+      block(FrameCallbackInsertsList(enabled, isSubAdapter, frameCallbacks))
+    } finally {
+      ChoreographerCompatImpl.setInstance(null)
+    }
   }
 
   private fun createDeferredReleaseBinder(): RecyclerBinder =
@@ -6297,6 +6459,108 @@ class RecyclerBinderTest {
     }
   }
 
+  /** Holds posted frame callbacks until [runFrame], so a test decides when a frame runs. */
+  private class HeldFrameCallbacks : ChoreographerCompat {
+    private val callbacks = ArrayList<ChoreographerCompat.FrameCallback>()
+
+    @Synchronized
+    override fun postFrameCallback(callbackWrapper: ChoreographerCompat.FrameCallback) {
+      callbacks.add(callbackWrapper)
+    }
+
+    @Synchronized
+    override fun postFrameCallbackDelayed(
+        callbackWrapper: ChoreographerCompat.FrameCallback,
+        delayMillis: Long,
+    ) {
+      callbacks.add(callbackWrapper)
+    }
+
+    @Synchronized
+    override fun removeFrameCallback(callbackWrapper: ChoreographerCompat.FrameCallback) {
+      callbacks.remove(callbackWrapper)
+    }
+
+    fun runFrame() {
+      val frame = synchronized(this) { ArrayList(callbacks).also { callbacks.clear() } }
+      frame.forEach { it.doFrame(0) }
+    }
+  }
+
+  /**
+   * A list mounted the way Recycler mounts one: fixed size, attached to a window and laid out. An
+   * attached fixed-size RecyclerView does not request a layout for adapter changes itself.
+   */
+  private class FrameCallbackInsertsList(
+      enabled: Boolean,
+      isSubAdapter: Boolean,
+      val frameCallbacks: HeldFrameCallbacks,
+  ) {
+    val recyclerView: ComputingLayoutRecyclerView
+    val binder: RecyclerBinder
+
+    init {
+      val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+      recyclerView =
+          ComputingLayoutRecyclerView(activity).apply {
+            itemAnimator = null
+            setHasFixedSize(true)
+          }
+      binder =
+          RecyclerBinder.Builder()
+              .layoutInfo(LinearLayoutInfo(activity, RecyclerView.VERTICAL, false))
+              .isSubAdapter(isSubAdapter)
+              .recyclerBinderConfig(
+                  RecyclerBinderConfig(requestLayoutForVisibleFrameCallbackInserts = enabled),
+              )
+              .build(ComponentContext(activity))
+      val listSpec = makeSizeSpec(FRAME_CALLBACK_LIST_SIZE, EXACTLY)
+      binder.measure(Size(), listSpec, listSpec, null)
+      if (isSubAdapter) {
+        recyclerView.layoutManager = LinearLayoutManager(activity)
+        recyclerView.adapter = binder.internalAdapter
+        binder.setSubAdapterModeRecyclerView(recyclerView)
+      } else {
+        binder.mount(recyclerView)
+      }
+      activity.setContentView(
+          recyclerView,
+          ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, FRAME_CALLBACK_LIST_SIZE),
+      )
+      ShadowLooper.idleMainLooper()
+      recyclerView.measure(listSpec, listSpec)
+      recyclerView.layout(0, 0, FRAME_CALLBACK_LIST_SIZE, FRAME_CALLBACK_LIST_SIZE)
+      assertThat(recyclerView.isAttachedToWindow).isTrue
+      assertThat(recyclerView.isLayoutRequested).isFalse
+      // Otherwise the traversal a layout request schedules runs at once and clears the request.
+      ShadowLooper.pauseMainLooper()
+    }
+
+    fun insertAsync(renderInfo: RenderInfo, position: Int = 0) {
+      runOnBackgroundThreadSync {
+        binder.insertItemAtAsync(position, renderInfo)
+        binder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      }
+    }
+
+    /** Inserts [count] rows outside a frame callback and lays them out, filling the viewport. */
+    fun fillViewport(count: Int) {
+      runOnBackgroundThreadSync {
+        for (i in 0 until count) {
+          binder.insertItemAtAsync(i, mountSpecRowInfo())
+        }
+        binder.notifyChangeSetCompleteAsync(true, NO_OP_CHANGE_SET_COMPLETE_CALLBACK)
+      }
+      binder.applyReadyBatches()
+      val listSpec = makeSizeSpec(FRAME_CALLBACK_LIST_SIZE, EXACTLY)
+      recyclerView.requestLayout()
+      recyclerView.measure(listSpec, listSpec)
+      recyclerView.layout(0, 0, FRAME_CALLBACK_LIST_SIZE, FRAME_CALLBACK_LIST_SIZE)
+      binder.viewportManager.onViewportChanged(ViewportInfo.State.DATA_CHANGES)
+      assertThat(recyclerView.isLayoutRequested).isFalse
+    }
+  }
+
   /*
    * ViewHolder that provides custom root view for testing.
    */
@@ -6332,6 +6596,14 @@ class RecyclerBinderTest {
 
     private const val RANGE_RATIO = 2.0f
     private const val RANGE_SIZE = 3
+    private const val FRAME_CALLBACK_LIST_SIZE = 500
+
+    private const val FRAME_CALLBACK_FILL_ROWS = 10
+
+    private fun mountSpecRowInfo(): RenderInfo =
+        ComponentRenderInfo.create()
+            .component(SimpleMountSpecTester(StyleCompat.widthPx(100).heightPx(100).build()))
+            .build()
 
     private val VIEW_CREATOR_1 =
         object : ViewCreator<View> {
