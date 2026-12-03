@@ -769,6 +769,21 @@ internal object LithoReducer {
       )
 
       diffNode.contentOutput = contentRenderUnit
+
+      // A node that mounts a view gets no host, so its own content is the transition target.
+      if (hostRenderUnit == null && ComponentsConfiguration.enableStyleTransitionOnMountedView) {
+        styleTransitionData?.let {
+          addStyleTransitionTarget(
+              reductionState,
+              createStyleTransitionTarget(
+                  node = node,
+                  data = it,
+                  reductionState = reductionState,
+                  hostLayoutPosition = reductionState.mountableOutputs.size - 1,
+              ),
+          )
+        }
+      }
     }
 
     stampDiffNodeMetadata(diffNode, result)

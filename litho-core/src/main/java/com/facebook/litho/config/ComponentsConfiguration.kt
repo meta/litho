@@ -742,6 +742,9 @@ internal constructor(
      */
     @JvmField var enableSubtreeCaching: Boolean = false
 
+    /** When enabled, `Style.transition` animates a component that mounts its own view. */
+    @JvmField var enableStyleTransitionOnMountedView: Boolean = false
+
     /**
      * Checks each `Layout` child whose layout holds a subtree copied whole from the last pass's
      * layout cache against a fresh layout, on sizes, and the positions of every descendant that is
