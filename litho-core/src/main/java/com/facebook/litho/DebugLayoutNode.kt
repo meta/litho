@@ -103,6 +103,10 @@ class DebugLayoutNode internal constructor(private val result: LithoLayoutResult
   val contentDescription: CharSequence?
     get() = node.nodeInfo?.contentDescription
 
+  /** Id of the render unit that mounts this node's host view, or null when it mounts none. */
+  val hostRenderUnitId: Long?
+    get() = result.hostRenderUnit?.id
+
   val layoutDirection: YogaDirection
     get() = styleNode.styleDirection
 
