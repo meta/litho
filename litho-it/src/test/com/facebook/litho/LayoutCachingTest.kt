@@ -367,12 +367,12 @@ class LayoutCachingTest {
     val mountSpec1 =
         MountSpecLifecycleTester.create(c)
             .lifecycleTracker(lifecycleTracker1)
-            .intrinsicSize(Size(70, 10))
+            .intrinsicSize(Size(75, 10))
             .build()
     val mountSpec2 =
         MountSpecLifecycleTester.create(c)
             .lifecycleTracker(lifecycleTracker2)
-            .intrinsicSize(Size(80, 10))
+            .intrinsicSize(Size(75, 10))
             .build()
     val mountSpec3 =
         MountSpecLifecycleTester.create(c)
@@ -464,11 +464,11 @@ class LayoutCachingTest {
     val component_updater = testLithoView.findViewWithTag("StateUpdater")
 
     Assertions.assertThat(component_child1.width)
-        .describedAs("Child1 should be measured with specified width")
-        .isEqualTo(70)
+        .describedAs("Child1 should take half of the content-sized row")
+        .isEqualTo(75)
     Assertions.assertThat(component_child2.width)
-        .describedAs("Child2 should be measured with specified width")
-        .isEqualTo(80)
+        .describedAs("Child2 should take half of the content-sized row")
+        .isEqualTo(75)
     Assertions.assertThat(component_child3.width)
         .describedAs("Child3 should respect the value being set")
         .isEqualTo(25)
