@@ -303,6 +303,18 @@ class AnimatedContainerReflowTest {
     }
   }
 
+  @Test
+  fun reversingUnderALayout_keepsTheContentInPlace() {
+    reverseBetweenAnchors { container, after -> StackedLayout(listOf(container, after)) }
+  }
+
+  @Test
+  fun reversingNestedUnderALayout_keepsTheContentInPlace() {
+    reverseBetweenAnchors { container, after ->
+      StackedLayout(listOf(Column { child(container) }, after))
+    }
+  }
+
   /**
    * Reverses a bottom-anchored shrink halfway into a top-anchored expand, then toggles it out and
    * expands it again, with the container and a sibling after it laid out in what [wrap] makes of
@@ -375,6 +387,39 @@ class AnimatedContainerReflowTest {
     animationRule.advanceBy(500.ms)
     assertThat(testView.view(CONTAINER).height).isBetween(40, 60)
     assertThat(testView.view(CONTENT).height).isEqualTo(100)
+  }
+
+  @Test
+  fun aYogaTreeMeasuredInTwoBoxes_releasesItsContentBetweenThem() {
+    fun tree(visible: Boolean): Component {
+      val childTree = Column {
+        child(
+            AnimatedVisibility(
+                visible = visible,
+                enter = expandVertically(linear()),
+                style = Style.viewTag(CONTAINER),
+            ) {
+              Column(style = Style.viewTag(CONTENT)) {
+                child(
+                    Layout(emptyList()) { _, constraints ->
+                      layout(constraints.maxWidth, if (constraints.maxWidth > 200) 20 else 80) {}
+                    },
+                )
+              }
+            },
+        )
+      }
+      return Layout(listOf(childTree)) { children, _ ->
+        children[0].measure(SizeConstraints(maxWidth = 300))
+        val final = children[0].measure(SizeConstraints(maxWidth = 150))
+        layout(final.width, final.height) { final.placeRelative(0, 0) }
+      }
+    }
+    val testView = lithoTestRule.render { tree(visible = false) }
+    testView.setRoot(tree(visible = true))
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.view(CONTENT).height).isEqualTo(80)
+    assertThat(testView.view(CONTAINER).height).isBetween(30, 50)
   }
 
   @Test
@@ -550,6 +595,83 @@ class AnimatedContainerReflowTest {
   }
 
   @Test
+  fun nestedReflowUnderALayout_keepsFullContentSize_andFinishesOnSchedule() {
+    for (useVisibility in listOf(false, true)) {
+      fun tree(expanded: Boolean): Component = StackedLayout(
+          listOf(
+              Column(
+                  style =
+                      Style.width(100.px)
+                          .viewTag(CONTAINER)
+                          .containerSize(
+                              ContainerSizeSpec(
+                                  transform = FixedSizeTransform(linear(), clip = false),
+                                  token = expanded,
+                              ),
+                          ),
+              ) {
+                child(
+                    Column {
+                      child(
+                          if (useVisibility) {
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(linear()),
+                                exit = shrinkVertically(linear()),
+                            ) {
+                              Row(style = Style.width(100.px).height(50.px))
+                            }
+                          } else {
+                            Row(
+                                style =
+                                    Style.width(100.px)
+                                        .height(if (expanded) 50.px else 0.px)
+                                        .transition { size(linear(), reflow = true) },
+                            )
+                          },
+                      )
+                      child(Row(style = Style.width(100.px).height(50.px).viewTag(CONTENT)))
+                    },
+                )
+              },
+              Row(style = Style.width(100.px).height(10.px).viewTag(AFTER)),
+          ),
+      )
+      val testView = lithoTestRule.render(widthPx = 100) { tree(expanded = false) }
+      lithoTestRule.idleAndLayout()
+      assertThat(testView.view(CONTAINER).height).isEqualTo(50)
+
+      testView.setRoot(tree(expanded = true))
+      lithoTestRule.idleAndLayout()
+      assertThat(testView.view(CONTAINER).height).isEqualTo(50)
+
+      animationRule.advanceBy(500.ms)
+      assertThat(testView.view(CONTAINER).height).isBetween(74, 76)
+      assertThat(testView.view(CONTENT).height).isEqualTo(50)
+      assertThat(testView.view(AFTER).top).isEqualTo(testView.view(CONTAINER).height)
+
+      animationRule.advanceBy(600.ms)
+      assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+      assertThat(testView.view(CONTENT).height).isEqualTo(50)
+
+      if (!useVisibility) {
+        testView.setRoot(tree(expanded = false))
+        lithoTestRule.idleAndLayout()
+        assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+
+        animationRule.advanceBy(500.ms)
+        assertThat(testView.view(CONTAINER).height).isBetween(74, 76)
+        assertThat(testView.view(AFTER).top).isEqualTo(testView.view(CONTAINER).height)
+
+        animationRule.advanceBy(600.ms)
+        assertThat(testView.view(CONTAINER).height).isEqualTo(50)
+        assertThat(testView.view(CONTENT).height).isEqualTo(50)
+      }
+      testView.release()
+    }
+  }
+
+  @Test
   fun containerSize_animatesTheNodesSize_whileItsContentKeepsItsOwn() {
     val spec = ContainerSizeSpec(transform = FixedSizeTransform(linear(), clip = true))
     fun tree(width: Int) = Row {
@@ -590,6 +712,7 @@ class AnimatedContainerReflowTest {
     }
   }
 
+  /** A `Layout` that stacks its children top to bottom. */
   private fun StackedLayout(children: List<Component>): Component =
       Layout(children) { measurables, constraints ->
         val childConstraints = constraints.copy(minHeight = 0, maxHeight = SizeConstraints.Infinity)

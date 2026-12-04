@@ -27,6 +27,8 @@ import com.facebook.litho.LithoLayoutContext
 import com.facebook.litho.LithoLayoutResult
 import com.facebook.litho.LithoNode
 import com.facebook.litho.LithoYogaLayoutFunction
+import com.facebook.litho.ReflowCapture
+import com.facebook.litho.ReflowContainerLayout
 import com.facebook.litho.Resolver
 import com.facebook.litho.YogaLayoutOutput.Companion.getYogaNode
 import com.facebook.litho.layout.BoxConstraints
@@ -62,9 +64,10 @@ internal class YogaTreeBuilder(
   // laid out, as a Yoga root's are once, and captured if it's built. Null if it has none.
   private var reflowResults: List<LithoLayoutResult>? = null
 
-  // What each of [reflowResults] laid out at, by index, in the latest layout of its tree, before
+  // What each of [reflowResults] captures, by index, from the latest layout of its tree, before
   // it was pinned: captured if the tree is built in that layout's box.
-  private var reflowNaturalSizes: Array<IntSize?>? = null
+  private var reflowCaptures: Array<ReflowCapture?>? = null
+  private var naturalRootCapture: ReflowCapture? = null
   private var laidOutBox: BoxConstraints? = null
   private var isDone = false
 
@@ -174,11 +177,19 @@ internal class YogaTreeBuilder(
   }
 
   private fun BoxConstraints.shapesAlike(other: BoxConstraints): Boolean =
-      padding == other.padding && border == other.border && borderBox == other.borderBox
+      padding == other.padding &&
+          border == other.border &&
+          borderBox == other.borderBox &&
+          containerHold == other.containerHold
+
+  /** The root's capture in the latest box, before its descendants are pinned. */
+  internal fun laidOutCapture(size: IntSize): ReflowCapture =
+      naturalRootCapture ?: ReflowContainerLayout.captureOf(checkNotNull(tree), size)
 
   /**
    * Lays [tree] out within [box], in place: its border box within [BoxConstraints.borderBox], with
-   * the padding and border its node doesn't carry.
+   * the padding and border its node doesn't carry. A reflow container root's destination is held as
+   * [BoxConstraints.containerHold] says, or released to its natural size.
    */
   private fun layOutTree(tree: LithoLayoutResult, box: BoxConstraints) {
     // TODO: content that throws reports it as it's measured, as in any Yoga tree; hold it on its
@@ -187,18 +198,27 @@ internal class YogaTreeBuilder(
       val reflowNodes = reflowResults
       // Each starts from its own size: one pinned for an earlier box is pinned again for this one.
       reflowNodes?.let(LithoYogaLayoutFunction::restoreDeclaredSizes)
+      if (ReflowContainerLayout.hasDestination(tree)) holdRootDestination(tree, box)
       tree.getYogaNode().layOutWithin(box)
+      naturalRootCapture =
+          if (
+              node.styleTransitionData?.spec?.shouldLayout == true &&
+                  box.containerHold == null &&
+                  context.renderContext?.reflow?.frameSize(node.tailComponentKey) == null
+          ) {
+            ReflowContainerLayout.captureOf(tree, IntSize(tree.width, tree.height))
+          } else {
+            null
+          }
       if (reflowNodes != null) {
-        val naturalSizes =
-            reflowNaturalSizes
-                ?: arrayOfNulls<IntSize>(reflowNodes.size).also { sizes ->
-                  reflowNaturalSizes = sizes
-                }
+        val captures =
+            reflowCaptures
+                ?: arrayOfNulls<ReflowCapture>(reflowNodes.size).also { reflowCaptures = it }
         if (
             LithoYogaLayoutFunction.pinReflowNodes(
                 checkNotNull(context.renderContext),
                 reflowNodes,
-                naturalSizes,
+                captures,
             )
         ) {
           tree.getYogaNode().layOutWithin(box)
@@ -207,22 +227,36 @@ internal class YogaTreeBuilder(
     }
   }
 
+  private fun holdRootDestination(tree: LithoLayoutResult, box: BoxConstraints) {
+    val destination = tree.getChildAt(0)
+    val hold = box.containerHold
+    if (hold == null) {
+      ReflowContainerLayout.releaseDestination(destination)
+      return
+    }
+    val held = IntSize(box.borderBox.maxWidth, box.borderBox.maxHeight)
+    val key = tree.node.tailComponentKey
+    val spec = checkNotNull(tree.node.styleTransitionData?.spec?.container)
+    val reflowView = checkNotNull(context.renderContext).reflow.readView
+    ReflowContainerLayout.holdDestination(
+        destination,
+        hold.content,
+        ReflowContainerLayout.placementFor(reflowView, key, spec, hold.target),
+        held,
+    )
+  }
+
   /**
-   * Captures the natural size each reflow node below its tree's root laid out at in the box it's
-   * built in: only a built tree reaches the final tree, so only its nodes are animated towards
-   * their sizes.
+   * Captures the target of each reflow node below its tree's root, from the box it's built in: only
+   * a built tree reaches the final tree, so only its nodes are animated towards their sizes.
    */
   private fun captureReflowNodes() {
     val reflowNodes = reflowResults ?: return
-    val naturalSizes = reflowNaturalSizes ?: return
+    val captures = reflowCaptures ?: return
     val renderContext = checkNotNull(context.renderContext)
     for (i in reflowNodes.indices) {
-      val naturalSize = naturalSizes[i] ?: continue
-      LithoYogaLayoutFunction.captureReflowTarget(
-          renderContext,
-          reflowNodes[i].node.tailComponentKey,
-          naturalSize,
-      )
+      val capture = captures[i] ?: continue
+      LithoYogaLayoutFunction.captureReflowNode(renderContext, reflowNodes[i], capture)
     }
   }
 

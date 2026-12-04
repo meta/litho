@@ -267,24 +267,24 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
-   * Pins each of [reflowResults] as [pinAndCaptureReflowNodes] does, without capturing it: its
-   * natural size goes into [naturalSizes], by index, for its tree's builder to capture if it builds
-   * that tree. Whether any was pinned: the tree is then laid out again.
+   * Pins each of [reflowResults] as [pinAndCaptureReflowNodes] does, without capturing it: what it
+   * captures goes into [captures], by index, for its tree's builder to capture with
+   * [captureReflowNode] if it builds that tree. Whether any was pinned: the tree is then laid out
+   * again.
    */
   internal fun pinReflowNodes(
       lsc: LithoLayoutContext,
       reflowResults: List<LithoLayoutResult>,
-      naturalSizes: Array<IntSize?>,
+      captures: Array<ReflowCapture?>,
   ): Boolean {
     var pinned = false
     val reflowView = lsc.reflow.readView
     for (i in reflowResults.indices) {
       val result = reflowResults[i]
       val naturalSize = IntSize(result.width, result.height)
-      naturalSizes[i] = naturalSize
-      if (pinReflowNode(result, reflowView, naturalSize, ReflowCapture(naturalSize, null))) {
-        pinned = true
-      }
+      val capture = ReflowContainerLayout.captureOf(result, naturalSize)
+      captures[i] = capture
+      if (pinReflowNode(result, reflowView, naturalSize, capture)) pinned = true
     }
     return pinned
   }
@@ -310,19 +310,17 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
-   * Records [target] as reflow node [key]'s target for the mount, settled if the store already has
-   * it.
-   */
-  internal fun captureReflowTarget(lsc: LithoLayoutContext, key: GlobalKey, target: IntSize) {
-    val settled = lsc.reflow.readView.targetSize(key) == target
-    lsc.reflow.capturing().add(key, ReflowCapture(target, null), settled)
-  }
-
-  /**
-   * Undoes the pin on each of [reflowResults], before their tree is laid out again in a new box.
+   * Undoes the pin on each of [reflowResults], and on a reflow container's destination, before
+   * their tree is laid out again in a new box.
    */
   internal fun restoreDeclaredSizes(reflowResults: List<LithoLayoutResult>) {
-    for (i in reflowResults.indices) reflowResults[i].restoreDeclaredSize()
+    for (i in reflowResults.indices) {
+      val result = reflowResults[i]
+      result.restoreDeclaredSize()
+      if (ReflowContainerLayout.hasDestination(result)) {
+        ReflowContainerLayout.releaseDestination(result.getChildAt(0))
+      }
+    }
   }
 
   /**
@@ -393,7 +391,7 @@ internal object LithoYogaLayoutFunction {
    * here yet still commit as the newest layout, so this is only a hint; the mount reconciles the
    * target against the live store.
    */
-  private fun reflowSizeToHold(
+  internal fun reflowSizeToHold(
       reflowView: ReflowReadView,
       key: GlobalKey,
       naturalSize: IntSize,
@@ -681,10 +679,11 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
-   * Prepares reflow container [result]'s destination once its children are built. On the
-   * container's animation frame, the destination is held as last captured, so the content isn't
-   * squeezed into the interpolated size; otherwise any hold an earlier pass applied to a reused
-   * destination is undone, so the pass measures its natural size.
+   * Prepares reflow container [result]'s children once they're built. On the container's animation
+   * frame, its destination is held as last captured, so the content isn't squeezed into the
+   * interpolated size; otherwise any hold an earlier pass applied to a reused destination is
+   * undone, so the pass measures its natural size. A `Layout`'s child's root has its destination
+   * held by the `Layout` instead, in each box it lays the tree out in.
    */
   private fun LithoLayoutContext.prepareContainerContent(
       node: LithoNode,
@@ -695,26 +694,28 @@ internal object LithoYogaLayoutFunction {
     val key = node.tailComponentKey
     val reflowView = reflow.readView
     val content = reflowView.containerContent(key)
-    val destination = result.getChildAt(0)
-    val frameSize = reflow.frameSize(key)
-    if (
-        frameSize != null &&
-            content != null &&
-            content.destinationKey == destination.node.headComponentKey
-    ) {
-      ReflowContainerLayout.holdDestination(
-          destination,
-          content,
-          ReflowContainerLayout.placementFor(
-              reflowView,
-              key,
-              container,
-              reflowView.targetSize(key) ?: frameSize,
-          ),
-          frameSize,
-      )
-    } else {
-      ReflowContainerLayout.releaseDestination(destination)
+    if (result.childBoxProps == null) {
+      val destination = result.getChildAt(0)
+      val frameSize = reflow.frameSize(key)
+      if (
+          frameSize != null &&
+              content != null &&
+              content.destinationKey == destination.node.headComponentKey
+      ) {
+        ReflowContainerLayout.holdDestination(
+            destination,
+            content,
+            ReflowContainerLayout.placementFor(
+                reflowView,
+                key,
+                container,
+                reflowView.targetSize(key) ?: frameSize,
+            ),
+            frameSize,
+        )
+      } else {
+        ReflowContainerLayout.releaseDestination(destination)
+      }
     }
   }
 

@@ -17,6 +17,7 @@
 package com.facebook.litho.layout
 
 import com.facebook.litho.SizeSpec
+import com.facebook.litho.animation.ContainerContent
 import com.facebook.rendercore.FastMath
 import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.SizeConstraints
@@ -49,6 +50,8 @@ internal data class BoxConstraints(
     val border: IntEdges,
     /** The constraints for the border box. An exact axis has `min == max`. */
     val borderBox: SizeConstraints,
+    /** For a reflow container laid out as a Yoga tree's root, held at another size than its own. */
+    val containerHold: ContainerHold? = null,
 ) {
   /** The padding and border across: what its content box is narrower than its border box by. */
   val edgesAcross: Int
@@ -58,6 +61,12 @@ internal data class BoxConstraints(
   val edgesDown: Int
     get() = padding.vertical + border.vertical
 }
+
+/**
+ * How a reflow container held in a box is laid out (see `Style.containerSize`): its destination
+ * held as its children laid out in [content], and placed for a container headed for [target].
+ */
+internal data class ContainerHold(val content: ContainerContent, val target: IntSize)
 
 /**
  * Applies a container child's own box props within [constraints], the room its container measures
