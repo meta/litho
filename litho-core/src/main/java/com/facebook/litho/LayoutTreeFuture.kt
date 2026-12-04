@@ -235,8 +235,7 @@ class LayoutTreeFuture(
         // and is ignored. Both main and background layouts read the published generation directly
         // (live leaves, no rebuild).
         val reflowView = c.lithoTree?.reflowProvider?.reflowView ?: ReflowGeneration.EMPTY
-        lsc.reflowReadView = reflowView
-        if (
+        val isAnimationFrame =
             !reflowView.isEmpty &&
                 currentLayoutState != null &&
                 resolveResult.node === currentLayoutState.resolveResult.node &&
@@ -246,9 +245,8 @@ class LayoutTreeFuture(
                     stateReads = currentLayoutState.stateReads,
                     shouldSkip = StateId::isReflowStateId,
                 )
-        ) {
-          lsc.reflowFrameUpdates = resolveResult.updatedStates
-        }
+        lsc.reflow =
+            ReflowPass(reflowView, if (isAnimationFrame) resolveResult.updatedStates else null)
 
         val prevContext = c.calculationStateContext
         val stateProvider = c.stateProvider ?: error("State provider is null in layout")

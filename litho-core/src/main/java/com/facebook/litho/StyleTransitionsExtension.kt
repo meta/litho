@@ -78,7 +78,7 @@ internal object StyleTransitionsExtension :
    * nodes enter or leave, one batched [ReflowProvider.rebuildKeySet] (mint missing seeded, drop
    * departed) that lazily mints the store on first use — the preflight skips this when the key set
    * is unchanged, so a steady-state scroll allocates nothing; (2) a per-node leaf reconcile of each
-   * captured natural size in [LayoutState.reflowTargetSizes] against the provider's LIVE target,
+   * captured natural size in [LayoutState.reflowCaptures] against the provider's LIVE target,
    * retargeting only on a genuine difference (the authoritative main-thread decision; a background
    * walk may have observed a stale target). A commit where every reflow node was driving its own
    * animation frame carries no captures, so step (2) finds nothing to reconcile.
@@ -115,7 +115,7 @@ internal object StyleTransitionsExtension :
     }
 
     // Reconcile each captured natural against the live target — a leaf update, no rebuild.
-    val naturalTargetSizes = input.reflowTargetSizes ?: return
+    val naturalTargetSizes = input.reflowCaptures?.targetSizes ?: return
     forEachReflowTarget(input) { key, target ->
       val natural = naturalTargetSizes[key] ?: return@forEachReflowTarget
       if (natural != provider.targetSizeOf(key)) {

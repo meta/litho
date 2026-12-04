@@ -429,10 +429,10 @@ internal class DefaultLayoutBuilder(
    */
   private fun reflowFrameSizeOf(key: GlobalKey): IntSize? {
     val renderContext = context.renderContext ?: return null
-    if (!renderContext.isReflowAnimationFrameFor(reflowStateId(renderContext.reflowTreeId, key))) {
+    if (!renderContext.reflow.isAnimationFrameFor(reflowStateId(renderContext.reflowTreeId, key))) {
       return null
     }
-    return renderContext.reflowReadView.currentSizeIfRunning(key)
+    return renderContext.reflow.readView.currentSizeIfRunning(key)
   }
 
   /**
@@ -443,7 +443,7 @@ internal class DefaultLayoutBuilder(
    * on screen yet, or settled, leaves it.
    */
   private fun reflowSizeToHold(key: GlobalKey, natural: IntSize): IntSize? {
-    val reflowView = context.renderContext?.reflowReadView ?: return null
+    val reflowView = context.renderContext?.reflow?.readView ?: return null
     return if (reflowView.targetSize(key) != natural) reflowView.currentSize(key)
     else reflowView.sizeToPin(key)
   }
@@ -458,7 +458,7 @@ internal class DefaultLayoutBuilder(
     val key = reflowKeyOf(node.getChildAt(index)) ?: return
     result.addStateRead(reflowStateId(renderContext.reflowTreeId, key))
     val natural = reflowNaturalSizes?.get(placeable) ?: return
-    renderContext.captureReflowNaturalSize(key, natural)
+    renderContext.reflow.capturing().add(key, natural)
   }
 
   /** Child [index]'s result, built by its builder within the box [placeable] measured it in. */

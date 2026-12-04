@@ -18,14 +18,9 @@ package com.facebook.litho
 
 import android.graphics.Point
 import android.util.Pair
-import androidx.collection.MutableScatterMap
 import androidx.collection.MutableScatterSet
-import com.facebook.litho.animation.ReflowGeneration
-import com.facebook.litho.animation.ReflowReadView
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.state.DirtyScopeIndex
-import com.facebook.litho.state.StateId
-import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.LayoutCache
 
 /**
@@ -61,41 +56,15 @@ constructor(
 
   var rootOffset: Point = Point(0, 0)
 
-  /**
-   * The state updates that triggered this layout, or null when the pass has something to re-measure
-   * and so cannot be an animation frame for any node. Read through [isReflowAnimationFrameFor].
-   */
-  internal var reflowFrameUpdates: Set<StateId>? = null
+  // Made on first read: a layout that sets its own pass before anything reads it makes no other.
+  private var _reflow: ReflowPass? = null
 
-  /**
-   * Whether this pass is an animation frame for the reflow node owning [stateId]. Per node, not per
-   * pass — a node whose natural size moved because a different value ticked must still capture it.
-   */
-  internal fun isReflowAnimationFrameFor(stateId: StateId): Boolean =
-      reflowFrameUpdates?.contains(stateId) == true
-
-  /**
-   * Natural sizes captured for every reflow node this commit (changed and unchanged), keyed by
-   * [LithoNode.transitionGlobalKey]; the commit itself is pinned to the previous/in-flight size.
-   * [StyleTransitionsExtension] reconciles each against the live store target at mount, so a
-   * background walk that read a stale target cannot make the wrong retarget decision. Null when the
-   * tree declares no reflow node, or when every reflow node was driving its own animation frame.
-   */
-  var reflowTargetSizes: MutableScatterMap<GlobalKey, IntSize>? = null
-
-  /** Records [naturalSize] as reflow node [key]'s natural size this pass in [reflowTargetSizes]. */
-  internal fun captureReflowNaturalSize(key: GlobalKey, naturalSize: IntSize) {
-    val targetSizes =
-        reflowTargetSizes
-            ?: MutableScatterMap<GlobalKey, IntSize>(2).also { sizes -> reflowTargetSizes = sizes }
-    targetSizes[key] = naturalSize
-  }
-
-  /**
-   * The tree's reflow read view, captured once at the start of this pass. All reflow reads during
-   * the layout walk go through this stable reference, never the store directly.
-   */
-  internal var reflowReadView: ReflowReadView = ReflowGeneration.EMPTY
+  /** This pass's reflow state: what it reads and what it captures for the mount. */
+  internal var reflow: ReflowPass
+    get() = _reflow ?: ReflowPass().also { _reflow = it }
+    set(value) {
+      _reflow = value
+    }
 
   /**
    * The roots of the subtrees this pass copied whole from the last pass's layout cache, kept only
@@ -112,33 +81,8 @@ constructor(
     }
   }
 
-  /**
-   * The reflow-declaring layout results collected during the current Yoga root's build walk, so the
-   * post-layout capture iterates only these instead of recursing the whole result tree.
-   *
-   * Scoped to one `LithoYogaLayoutFunction.calculateLayout` invocation, not to this context: a
-   * deferred node re-enters that function on this same context, and each pass must only pin and
-   * capture the nodes its own walk collected.
-   */
-  internal var reflowResults: MutableList<LithoLayoutResult>? = null
-
-  internal fun inheritReflowInputsFrom(parent: LithoLayoutContext) {
-    reflowReadView = parent.reflowReadView
-    reflowFrameUpdates = parent.reflowFrameUpdates
-  }
-
-  internal fun mergeReflowTargetSizesFrom(child: LithoLayoutContext) {
-    val childTargetSizes = child.reflowTargetSizes ?: return
-    val targetSizes = reflowTargetSizes
-    if (targetSizes == null) {
-      reflowTargetSizes = childTargetSizes
-      return
-    }
-    childTargetSizes.forEach { key, size -> targetSizes[key] = size }
-  }
-
   internal fun hasReflowFrameUpdateIn(scope: GlobalKey): Boolean =
-      reflowFrameUpdates != null && scopesToUpdate.containsOrHasDescendant(scope)
+      _reflow?.frameUpdates != null && scopesToUpdate.containsOrHasDescendant(scope)
 
   /**
    * The tree id reflow [com.facebook.litho.state.StateId]s are built from: the tree's own id, which
@@ -197,11 +141,8 @@ constructor(
     _future = null
     _currentDiffTree = null
     _rootContext = null
-    reflowTargetSizes = null
-    reflowReadView = ReflowGeneration.EMPTY
-    reflowResults = null
+    _reflow?.release()
     wholeSubtreeCopies = null
-    reflowFrameUpdates = null
     isReleased = true
   }
 }

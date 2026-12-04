@@ -23,7 +23,6 @@ import androidx.collection.LongSet
 import androidx.collection.MutableIntList
 import androidx.collection.MutableLongObjectMap
 import androidx.collection.MutableScatterMap
-import androidx.collection.ScatterMap
 import androidx.collection.ScatterSet
 import com.facebook.litho.EndToEndTestingExtension.EndToEndTestingExtensionInput
 import com.facebook.litho.Transition.RootBoundsTransition
@@ -32,7 +31,6 @@ import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.state.StateId
 import com.facebook.litho.transition.TransitionData
-import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.LayoutCacheData
 import com.facebook.rendercore.LayoutResult
 import com.facebook.rendercore.MountState
@@ -71,11 +69,10 @@ internal constructor(
     val layoutCacheData: LayoutCacheData?,
     private val reductionState: ReductionStateLite,
     /**
-     * Natural sizes for every collected reflow node this commit (changed and unchanged), keyed by
-     * [LithoNode.transitionGlobalKey]; [StyleTransitionsExtension] reconciles each against the live
-     * store target at mount. Null on every layout with no collected reflow node.
+     * What this commit captured for the mount to reconcile its reflow animations with
+     * ([StyleTransitionsExtension]); null on every layout with no collected reflow node.
      */
-    internal val reflowTargetSizes: ScatterMap<GlobalKey, IntSize>? = null,
+    internal val reflowCaptures: ReflowCaptures? = null,
 ) :
     IncrementalMountExtensionInput,
     VisibilityExtensionInput,

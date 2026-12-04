@@ -123,7 +123,7 @@ internal object CustomLayoutShadowValidation {
     // An animation frame forces interpolated sizes onto reflow nodes, which the cold layout, with
     // no reflow inputs, would not reproduce.
     if (
-        pass.reflowFrameUpdates != null ||
+        pass.reflow.frameUpdates != null ||
             LithoYogaLayoutFunction.deferredContentOf(used) ==
                 LithoYogaLayoutFunction.DeferredContent.MEASURED
     ) {

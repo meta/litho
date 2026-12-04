@@ -93,7 +93,7 @@ internal object LithoReducer {
         lsc.isAccessibilityEnabled,
         layoutCache.toCacheData(),
         reductionState.toLite(),
-        lsc.reflowTargetSizes,
+        lsc.reflow.captures,
     )
   }
 

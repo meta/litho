@@ -368,7 +368,9 @@ class StyleReflowInterruptionTest {
     val testView = lithoTestRule.render { TwoReflowNodesComponent() }
     shadowOf(getMainLooper()).idle()
     testView.measure().layout()
-    val captured = { checkNotNull(testView.committedLayoutState).reflowTargetSizes?.size ?: 0 }
+    val captured = {
+      checkNotNull(testView.committedLayoutState).reflowCaptures?.targetSizes?.size ?: 0
+    }
 
     checkNotNull(expanded).updateSync { true }
     checkNotNull(secondExpanded).updateSync { true }
@@ -389,7 +391,9 @@ class StyleReflowInterruptionTest {
     val testView = lithoTestRule.render { FlickerComponent() }
     shadowOf(getMainLooper()).idle()
     testView.measure().layout()
-    val captured = { checkNotNull(testView.committedLayoutState).reflowTargetSizes?.size ?: 0 }
+    val captured = {
+      checkNotNull(testView.committedLayoutState).reflowCaptures?.targetSizes?.size ?: 0
+    }
 
     checkNotNull(expanded).updateSync { true }
     shadowOf(getMainLooper()).idle()
@@ -409,7 +413,9 @@ class StyleReflowInterruptionTest {
     val testView = lithoTestRule.render { TwoReflowNodesComponent() }
     shadowOf(getMainLooper()).idle()
     testView.measure().layout()
-    val captured = { checkNotNull(testView.committedLayoutState).reflowTargetSizes?.size ?: 0 }
+    val captured = {
+      checkNotNull(testView.committedLayoutState).reflowCaptures?.targetSizes?.size ?: 0
+    }
 
     checkNotNull(expanded).updateSync { true }
     shadowOf(getMainLooper()).idle()
@@ -603,7 +609,7 @@ class StyleReflowInterruptionTest {
     assertThat(grow().height).isGreaterThan(100).isLessThan(250)
     assertThat(innerSibling().top).isEqualTo(grow().height)
     assertThat(outerSibling().top).isEqualTo(grow().height + 100)
-    assertThat(checkNotNull(testView.committedLayoutState).reflowTargetSizes).isNull()
+    assertThat(checkNotNull(testView.committedLayoutState).reflowCaptures).isNull()
 
     animationRule.advanceBy(200.ms)
     testView.measure().layout()
@@ -697,7 +703,7 @@ class StyleReflowInterruptionTest {
     assertThat(grow().height).isGreaterThan(100).isLessThan(250)
     assertThat(innerSibling().top).isEqualTo(grow().height)
     assertThat(outerSibling().top).isEqualTo(350)
-    assertThat(checkNotNull(testView.committedLayoutState).reflowTargetSizes).isNull()
+    assertThat(checkNotNull(testView.committedLayoutState).reflowCaptures).isNull()
 
     animationRule.advanceBy(200.ms)
     testView.measure().layout()

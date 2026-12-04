@@ -679,7 +679,7 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
 
         CalculationContext.recordEventHandlers(nestedRsc, prevContext);
         CalculationContext.recordEventHandlers(nestedLsc, prevContext);
-        LayoutUtils.mergeReflowTargetSizes(enclosingLsc, nestedLsc);
+        LayoutUtils.mergeReflowCaptures(enclosingLsc, nestedLsc);
 
         resultToReturn = result;
 

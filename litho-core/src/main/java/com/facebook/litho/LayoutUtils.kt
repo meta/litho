@@ -51,16 +51,16 @@ internal object LayoutUtils {
       enclosingLayoutContext: LithoLayoutContext?,
   ) {
     if (enclosingLayoutContext != null) {
-      layoutContext.inheritReflowInputsFrom(enclosingLayoutContext)
+      layoutContext.reflow = enclosingLayoutContext.reflow.nested()
     }
   }
 
   @JvmStatic
-  fun mergeReflowTargetSizes(
+  fun mergeReflowCaptures(
       enclosingLayoutContext: LithoLayoutContext?,
       layoutContext: LithoLayoutContext,
   ) {
-    enclosingLayoutContext?.mergeReflowTargetSizesFrom(layoutContext)
+    enclosingLayoutContext?.reflow?.mergeCapturesFrom(layoutContext.reflow)
   }
 
   @JvmStatic
@@ -458,7 +458,7 @@ internal object LayoutUtils {
           layoutStateFuture = null,
           scopesToUpdate = lithoLayoutContext.scopesToUpdate,
       )
-      nestedLsc.inheritReflowInputsFrom(lithoLayoutContext)
+      nestedLsc.reflow = lithoLayoutContext.reflow.nested()
 
       // Set the DiffNode for the deferred node's result to consume during measurement.
       nestedLsc.setDiffNodeForDeferredNode(holderResult.diffNode)
@@ -474,7 +474,7 @@ internal object LayoutUtils {
 
       CalculationContext.recordEventHandlers(nestedRsc, prevContext)
       CalculationContext.recordEventHandlers(nestedLsc, prevContext)
-      lithoLayoutContext.mergeReflowTargetSizesFrom(nestedLsc)
+      lithoLayoutContext.reflow.mergeCapturesFrom(nestedLsc.reflow)
 
       result
     } finally {

@@ -143,16 +143,12 @@ internal class YogaTreeBuilder(
     }
     // Collected for this tree alone: a pass laying out the tree that holds its `Layout` may be
     // collecting its own.
-    val renderContext = checkNotNull(context.renderContext)
-    val enclosingReflowResults = renderContext.reflowResults
-    renderContext.reflowResults = null
-    val tree =
-        try {
-          LithoYogaLayoutFunction.newTree(context, node, previousDiffNode)
-        } finally {
-          reflowResults = renderContext.reflowResults
-          renderContext.reflowResults = enclosingReflowResults
-        }
+    val reflow = checkNotNull(context.renderContext).reflow
+    val tree = reflow.walking {
+      LithoYogaLayoutFunction.newTree(context, node, previousDiffNode).also {
+        reflowResults = reflow.results
+      }
+    }
     deferredContent = LithoYogaLayoutFunction.deferredContentOf(tree)
     this.tree = tree
     return tree
@@ -222,7 +218,7 @@ internal class YogaTreeBuilder(
     val renderContext = checkNotNull(context.renderContext)
     for (i in reflowNodes.indices) {
       val naturalSize = naturalSizes[i] ?: continue
-      renderContext.captureReflowNaturalSize(reflowNodes[i].node.tailComponentKey, naturalSize)
+      renderContext.reflow.capturing().add(reflowNodes[i].node.tailComponentKey, naturalSize)
     }
   }
 
