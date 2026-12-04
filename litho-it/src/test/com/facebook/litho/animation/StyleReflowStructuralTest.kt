@@ -100,6 +100,40 @@ class StyleReflowStructuralTest {
     assertThat(growHeight()).isEqualTo(100)
   }
 
+  @Test
+  fun reflowNodeAtTheRoot_growsFrameByFrame() {
+    val testView = lithoTestRule.render { RootComponent() }
+    shadowOf(getMainLooper()).idle()
+    testView.measure().layout()
+    fun rootHeight(): Int = testView.lithoView.height
+    assertThat(rootHeight()).isEqualTo(100)
+
+    checkNotNull(expanded).updateSync { true }
+    shadowOf(getMainLooper()).idle()
+    testView.measure().layout()
+    assertThat(rootHeight()).isEqualTo(100)
+
+    animationRule.advanceBy(72.ms)
+    testView.measure().layout()
+    assertThat(rootHeight()).isGreaterThan(100).isLessThan(250)
+
+    animationRule.advanceBy(200.ms)
+    testView.measure().layout()
+    assertThat(rootHeight()).isEqualTo(250)
+  }
+
+  private inner class RootComponent : KComponent() {
+    override fun ComponentScope.render(): Component {
+      val exp = useState { false }.also { expanded = it }
+      return Row(
+          style =
+              Style.width(100.px).height(if (exp.value) 250.px else 100.px).transition {
+                bounds(tween(duration = 144.ms, easing = Easing.Linear), reflow = true)
+              },
+      )
+    }
+  }
+
   private inner class RoundTripComponent : KComponent() {
     override fun ComponentScope.render(): Component {
       val exp = useState { false }.also { expanded = it }

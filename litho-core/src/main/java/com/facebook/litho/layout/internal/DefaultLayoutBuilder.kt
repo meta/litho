@@ -375,7 +375,7 @@ internal class DefaultLayoutBuilder(
     val size =
         StateReadRecorder.untracked(preserveTreeContext = false) {
           val reflowKey = reflowKeyOf(child)
-          val frameSize = reflowKey?.let(::reflowFrameSizeOf)
+          val frameSize = reflowKey?.let { key -> context.renderContext?.reflow?.frameSize(key) }
           var boxConstraints = boxConstraintsUnder(index, constraints, heldSize = frameSize)
           var measured =
               trace({ "layout.measureChild:${child.headComponent.simpleName}" }) {
@@ -422,18 +422,6 @@ internal class DefaultLayoutBuilder(
    */
   private fun reflowKeyOf(child: LithoNode): GlobalKey? =
       if (child.styleTransitionData?.spec?.shouldLayout == true) child.tailComponentKey else null
-
-  /**
-   * The size reflow child [key]'s animation is at, if this pass is that animation's frame and it's
-   * still running: its child is laid out at that size, and isn't captured.
-   */
-  private fun reflowFrameSizeOf(key: GlobalKey): IntSize? {
-    val renderContext = context.renderContext ?: return null
-    if (!renderContext.reflow.isAnimationFrameFor(reflowStateId(renderContext.reflowTreeId, key))) {
-      return null
-    }
-    return renderContext.reflow.readView.currentSizeIfRunning(key)
-  }
 
   /**
    * The size to hold reflow child [key] at off its animation's frames, which measured [natural], or

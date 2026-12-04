@@ -202,6 +202,10 @@ internal object LithoYogaLayoutFunction {
     }
 
     applyRootSizeConstraints(layoutResult, sizeConstraints)
+    // Applying the constraints resets the root to its declared size, undoing a reflow frame's.
+    if (lithoNode.styleTransitionData?.spec?.shouldLayout == true) {
+      context.renderContext?.applyReflowFrame(lithoNode, layoutResult)
+    }
 
     val width: Float =
         if (SizeSpec.getMode(widthSpec) == SizeSpec.UNSPECIFIED) {
@@ -584,20 +588,9 @@ internal object LithoYogaLayoutFunction {
     // LayoutState.stateReads is rebuilt from each result's state reads each pass.
     result.addStateRead(stateId)
 
-    if (reflow.isAnimationFrameFor(stateId)) {
-      // This node's own value drove the pass: apply the interpolated size so siblings and nested
-      // content reflow with it, and skip the capture. The read view holds a live reference to the
-      // AnimatedValue, so this is the current frame's value. It is null when the animation ended
-      // while this layout was in flight, which leaves nothing to apply on top of whatever size the
-      // node arrived with — so fall through and capture instead.
-      val size = reflow.readView.currentSizeIfRunning(key)
-      if (size != null) {
-        val yogaNode = result.getYogaNode()
-        yogaNode.setWidth(size.width.toFloat())
-        yogaNode.setHeight(size.height.toFloat())
-        return
-      }
-    }
+    // This node's own value drove the pass: apply the interpolated size so siblings and nested
+    // content reflow with it, and skip the capture.
+    if (applyReflowFrame(node, result)) return
 
     // The node may have been served from the layout cache — directly, or cloned as part of an
     // ancestor's subtree — still carrying a size an earlier pass forced onto it, from an animation
@@ -607,6 +600,23 @@ internal object LithoYogaLayoutFunction {
     // Enqueue for pin-and-capture once the tree has laid out. Every reflow node that did not drive
     // this pass is collected, changed or not, so the mount reconcile sees the natural size for all.
     reflow.collect(result)
+  }
+
+  /**
+   * Lays reflow node [result] out at its animation's interpolated size, if this pass is that
+   * animation's frame ([ReflowPass.frameSize]). Whether it did. There is none when the animation
+   * ended before this pass read it, which leaves nothing to apply on top of whatever size the node
+   * arrived with, and the node is laid out as on any other pass.
+   */
+  private fun LithoLayoutContext.applyReflowFrame(
+      node: LithoNode,
+      result: LithoLayoutResult,
+  ): Boolean {
+    val size = reflow.frameSize(node.tailComponentKey) ?: return false
+    val yogaNode = result.getYogaNode()
+    yogaNode.setWidth(size.width.toFloat())
+    yogaNode.setHeight(size.height.toFloat())
+    return true
   }
 
   /**

@@ -20,6 +20,7 @@ import androidx.collection.MutableScatterMap
 import androidx.collection.ScatterMap
 import com.facebook.litho.animation.ReflowGeneration
 import com.facebook.litho.animation.ReflowReadView
+import com.facebook.litho.animation.isReflowStateId
 import com.facebook.litho.state.StateId
 import com.facebook.rendercore.IntSize
 
@@ -27,10 +28,18 @@ import com.facebook.rendercore.IntSize
  * The reflow state of one layout pass: what it reads, the tree's [readView] and the [frameUpdates]
  * that make it an animation frame, and what it captures for the mount ([captures]).
  */
-internal class ReflowPass(
-    readView: ReflowReadView = ReflowGeneration.EMPTY,
-    frameUpdates: Set<StateId>? = null,
+internal class ReflowPass
+private constructor(
+    readView: ReflowReadView,
+    frameUpdates: Set<StateId>?,
+    frameSizes: ScatterMap<GlobalKey, IntSize>?,
 ) {
+
+  /** A pass reading [readView], an animation frame for the reflow nodes in [frameUpdates]. */
+  constructor(
+      readView: ReflowReadView = ReflowGeneration.EMPTY,
+      frameUpdates: Set<StateId>? = null,
+  ) : this(readView, frameUpdates, frameSizesOf(readView, frameUpdates))
 
   /**
    * The tree's reflow read view as the pass started. Every reflow read in the pass goes through it,
@@ -41,10 +50,14 @@ internal class ReflowPass(
 
   /**
    * The state updates that triggered this pass, or null when it has something to re-measure and so
-   * can't be an animation frame for any node. Read through [isAnimationFrameFor].
+   * can't be an animation frame for any node.
    */
   var frameUpdates: Set<StateId>? = frameUpdates
     private set
+
+  // The interpolated size of each reflow node this pass is the animation frame of, read once as the
+  // pass starts: values tick on the main thread while it runs, and every read in it must agree.
+  private var frameSizes: ScatterMap<GlobalKey, IntSize>? = frameSizes
 
   /** What this pass captured for the mount; null until it captures anything ([capturing]). */
   val captures: ReflowCaptures?
@@ -67,10 +80,10 @@ internal class ReflowPass(
   @PublishedApi internal var walkResults: MutableList<LithoLayoutResult>? = null
 
   /**
-   * Whether this pass is an animation frame for the reflow node owning [stateId]. Per node, not per
-   * pass: a node whose natural size moved because a different value ticked must still capture it.
+   * Reflow node [key]'s interpolated size if this pass is its animation's frame, or null: when it
+   * isn't, or the animation ended before the pass started.
    */
-  fun isAnimationFrameFor(stateId: StateId): Boolean = frameUpdates?.contains(stateId) == true
+  fun frameSize(key: GlobalKey): IntSize? = frameSizes?.get(key)
 
   /** Adds reflow node [result] to the current walk's [results]. */
   fun collect(result: LithoLayoutResult) {
@@ -96,7 +109,7 @@ internal class ReflowPass(
       mutableCaptures ?: MutableReflowCaptures().also { mutableCaptures = it }
 
   /** A pass for a layout nested in this one: the same inputs, captures of its own. */
-  fun nested(): ReflowPass = ReflowPass(readView, frameUpdates)
+  fun nested(): ReflowPass = ReflowPass(readView, frameUpdates, frameSizes)
 
   /**
    * Adds what [nested], a pass made by [nested], captured to this pass's captures. With none of its
@@ -113,6 +126,7 @@ internal class ReflowPass(
   fun release() {
     readView = ReflowGeneration.EMPTY
     frameUpdates = null
+    frameSizes = null
     mutableCaptures = null
     walkResults = null
   }
@@ -145,4 +159,24 @@ internal class MutableReflowCaptures : ReflowCaptures {
   fun mergeFrom(other: MutableReflowCaptures) {
     other.targets.forEach { key, target -> targets[key] = target }
   }
+}
+
+/**
+ * The interpolated size of each running reflow value [frameUpdates] ticked, read from [readView].
+ */
+private fun frameSizesOf(
+    readView: ReflowReadView,
+    frameUpdates: Set<StateId>?,
+): ScatterMap<GlobalKey, IntSize>? {
+  frameUpdates ?: return null
+  var sizes: MutableScatterMap<GlobalKey, IntSize>? = null
+  for (stateId in frameUpdates) {
+    if (!stateId.isReflowStateId()) continue
+    val key = stateId.globalKey
+    val size = readView.currentSizeIfRunning(key) ?: continue
+    val frameSizes =
+        sizes ?: MutableScatterMap<GlobalKey, IntSize>(frameUpdates.size).also { sizes = it }
+    frameSizes[key] = size
+  }
+  return sizes
 }
