@@ -125,6 +125,23 @@ internal object StyleTransitionsExtension :
     }
   }
 
+  /** Whether the layout still has a captured target that needs a mount to take effect. */
+  fun hasUnsettledReflow(input: LayoutState): Boolean {
+    val captures = input.reflowCaptures ?: return false
+    if (captures.hasUnsettledSize) return true
+
+    // Another mount may have changed the store after this layout read it.
+    val view = input.resolveResult.context.lithoTree?.reflowProvider?.reflowView ?: return false
+    forEachReflowTarget(input) { key, _ ->
+      val captured = captures.targetSizes[key] ?: return@forEachReflowTarget
+      // A key missing at capture already marked the layout unsettled. A key removed since then
+      // has no live animation to reconcile.
+      val liveTarget = view.targetSize(key) ?: return@forEachReflowTarget
+      if (liveTarget != captured) return true
+    }
+    return false
+  }
+
   /**
    * Iterates the valid reflow targets (declared `shouldLayout`, keyed, with an animatable item).
    */

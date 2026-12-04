@@ -18,6 +18,7 @@ package com.facebook.litho.animation
 
 import android.graphics.Color
 import android.os.Looper.getMainLooper
+import android.view.View.MeasureSpec
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
@@ -35,6 +36,7 @@ import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.useState
 import com.facebook.litho.view.backgroundColor
 import com.facebook.litho.view.viewTag
+import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.ms
 import com.facebook.rendercore.px
 import org.assertj.core.api.Assertions.assertThat
@@ -122,12 +124,61 @@ class StyleReflowStructuralTest {
     assertThat(rootHeight()).isEqualTo(250)
   }
 
-  private inner class RootComponent : KComponent() {
+  @Test
+  fun reflowNodeInAViewShowingNothing_growsFrameByFrame() {
+    val testView = lithoTestRule.render { Column { child(RootComponent(collapsedHeight = 0)) } }
+    shadowOf(getMainLooper()).idle()
+    testView.measure().layout()
+    fun rootHeight(): Int = testView.lithoView.height
+    assertThat(rootHeight()).isEqualTo(0)
+
+    checkNotNull(expanded).updateSync { true }
+    shadowOf(getMainLooper()).idle()
+    testView.measure().layout()
+    animationRule.advanceBy(72.ms)
+    testView.measure().layout()
+    assertThat(rootHeight()).isGreaterThan(0).isLessThan(250)
+
+    animationRule.advanceBy(200.ms)
+    testView.measure().layout()
+    assertThat(rootHeight()).isEqualTo(250)
+  }
+
+  @Test
+  fun emptyMountRechecksTargetChangedAfterLayout() {
+    val testView = lithoTestRule.render { Column { child(RootComponent(collapsedHeight = 0)) } }
+    lithoTestRule.idleAndLayout()
+    val tree = testView.componentTree
+    val firstLayout = checkNotNull(tree.mainThreadLayoutState)
+    val width = MeasureSpec.makeMeasureSpec(320, MeasureSpec.EXACTLY)
+    val height = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+    tree.setSizeSpec(width, height)
+    lithoTestRule.idle()
+    testView.setSizeSpecs(width, height)
+    val layout = checkNotNull(tree.mainThreadLayoutState)
+    assertThat(layout).isNotSameAs(firstLayout)
+    val captures = checkNotNull(layout.reflowCaptures)
+    assertThat(captures.hasUnsettledSize).isFalse()
+    val key = buildList { captures.targetSizes.forEach { key, _ -> add(key) } }.single()
+    val target = checkNotNull(captures.targetSizes[key])
+    val provider = checkNotNull(layout.resolveResult.context.lithoTree).reflowProvider
+
+    // Simulate an intervening mount retargeting the node after layout recorded it as settled.
+    provider.retarget(key, IntSize(target.width, 100), target, tween(1_000.ms))
+    val host = testView.lithoView
+    assertThat(host.height).isZero()
+    host.setMountStateDirty()
+    host.mountComponentIfNeeded()
+
+    assertThat(provider.targetSizeOf(key)).isEqualTo(target)
+  }
+
+  private inner class RootComponent(private val collapsedHeight: Int = 100) : KComponent() {
     override fun ComponentScope.render(): Component {
       val exp = useState { false }.also { expanded = it }
       return Row(
           style =
-              Style.width(100.px).height(if (exp.value) 250.px else 100.px).transition {
+              Style.width(100.px).height(if (exp.value) 250.px else collapsedHeight.px).transition {
                 bounds(tween(duration = 144.ms, easing = Easing.Linear), reflow = true)
               },
       )

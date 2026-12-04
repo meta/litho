@@ -1181,7 +1181,8 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
         areBoundsVisible ||
             (unmountsOnDetach && (rect != null && rect.isEmpty)) ||
             hasComponentsExcludedFromIncrementalMount(currentLayoutState) ||
-            shouldMountForRootBoundsAnimation(visibleRectToUse)
+            shouldMountForRootBoundsAnimation(visibleRectToUse) ||
+            reflowWaitingOnAnEmptyMount(visibleRectToUse)
     ) {
       mountComponent(visibleRectToUse, true, reason)
     }
@@ -1256,6 +1257,16 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       ComponentsConfiguration.enableStyleTransitionRootSizeHold &&
           lithoHostListenerCoordinator?.styleTransitionWillAnimateRootSize(layoutState, property) ==
               true
+
+  /**
+   * Whether to mount though nothing is visible, because a reflow animation in a layout not yet
+   * mounted waits on that mount to retarget towards a new size. The animated size may be what
+   * leaves nothing visible.
+   */
+  private fun reflowWaitingOnAnEmptyMount(currentVisibleArea: Rect): Boolean =
+      currentVisibleArea.isEmpty &&
+          (isMountStateDirty || mountStateNeedsRemount()) &&
+          currentLayoutState?.let { StyleTransitionsExtension.hasUnsettledReflow(it) } == true
 
   @VisibleForTesting
   fun processVisibilityOutputs(

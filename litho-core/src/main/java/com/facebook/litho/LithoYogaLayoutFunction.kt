@@ -283,6 +283,15 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
+   * Records [target] as reflow node [key]'s target for the mount, settled if the store already has
+   * it.
+   */
+  internal fun captureReflowTarget(lsc: LithoLayoutContext, key: GlobalKey, target: IntSize) {
+    val settled = lsc.reflow.readView.targetSize(key) == target
+    lsc.reflow.capturing().add(key, target, settled)
+  }
+
+  /**
    * Undoes the pin on each of [reflowResults], before their tree is laid out again in a new box.
    */
   internal fun restoreDeclaredSizes(reflowResults: List<LithoLayoutResult>) {
@@ -314,7 +323,7 @@ internal object LithoYogaLayoutFunction {
       lsc: LithoLayoutContext,
   ): Boolean {
     val naturalSize = IntSize(result.width, result.height)
-    lsc.reflow.capturing().add(result.node.tailComponentKey, naturalSize)
+    captureReflowTarget(lsc, result.node.tailComponentKey, naturalSize)
     return pinReflowNode(result, reflowView, naturalSize)
   }
 

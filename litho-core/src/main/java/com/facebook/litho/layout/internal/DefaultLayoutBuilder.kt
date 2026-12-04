@@ -446,7 +446,7 @@ internal class DefaultLayoutBuilder(
     val key = reflowKeyOf(node.getChildAt(index)) ?: return
     result.addStateRead(reflowStateId(renderContext.reflowTreeId, key))
     val natural = reflowNaturalSizes?.get(placeable) ?: return
-    renderContext.reflow.capturing().add(key, natural)
+    LithoYogaLayoutFunction.captureReflowTarget(renderContext, key, natural)
   }
 
   /** Child [index]'s result, built by its builder within the box [placeable] measured it in. */

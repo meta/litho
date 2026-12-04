@@ -141,6 +141,13 @@ internal interface ReflowCaptures {
    * one can't make the wrong decision.
    */
   val targetSizes: ScatterMap<GlobalKey, IntSize>
+
+  /**
+   * Whether a captured size isn't settled where the pass put it: a target the store doesn't have
+   * yet. Only a mount moves it on, and the size may be what leaves nothing visible, so the layout
+   * is mounted even then.
+   */
+  val hasUnsettledSize: Boolean
 }
 
 /** The [ReflowCaptures] a layout pass adds to as it captures. */
@@ -150,14 +157,19 @@ internal class MutableReflowCaptures : ReflowCaptures {
   override val targetSizes: ScatterMap<GlobalKey, IntSize>
     get() = targets
 
-  /** Records [target] as reflow node [key]'s target. */
-  fun add(key: GlobalKey, target: IntSize) {
+  override var hasUnsettledSize: Boolean = false
+    private set
+
+  /** Records [target] as reflow node [key]'s target, [settled] if the store already has it. */
+  fun add(key: GlobalKey, target: IntSize, settled: Boolean) {
     targets[key] = target
+    if (!settled) hasUnsettledSize = true
   }
 
   /** Adds what [other] captured to these captures, over any capture of the same key. */
   fun mergeFrom(other: MutableReflowCaptures) {
     other.targets.forEach { key, target -> targets[key] = target }
+    if (other.hasUnsettledSize) hasUnsettledSize = true
   }
 }
 

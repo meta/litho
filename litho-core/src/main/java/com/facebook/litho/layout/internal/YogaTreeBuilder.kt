@@ -218,7 +218,11 @@ internal class YogaTreeBuilder(
     val renderContext = checkNotNull(context.renderContext)
     for (i in reflowNodes.indices) {
       val naturalSize = naturalSizes[i] ?: continue
-      renderContext.reflow.capturing().add(reflowNodes[i].node.tailComponentKey, naturalSize)
+      LithoYogaLayoutFunction.captureReflowTarget(
+          renderContext,
+          reflowNodes[i].node.tailComponentKey,
+          naturalSize,
+      )
     }
   }
 
