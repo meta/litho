@@ -43,6 +43,12 @@ open class YogaLayoutProps(val node: YogaNode) : LayoutProps {
   @JvmField var minHeightFromStyle: YogaValue = YogaValue.UNDEFINED
   @JvmField var maxHeightFromStyle: YogaValue = YogaValue.UNDEFINED
 
+  /** Whether the node declares its position type or a position. */
+  @JvmField var positionsItself: Boolean = false
+
+  /** The align-self the node declares, [YogaAlign.AUTO] if none. */
+  @JvmField var declaredAlignSelf: YogaAlign = YogaAlign.AUTO
+
   private var _stateReads: MutableScatterSet<StateId>? = null
   val stateReads: ScatterSet<StateId>?
     get() = _stateReads
@@ -130,6 +136,7 @@ open class YogaLayoutProps(val node: YogaNode) : LayoutProps {
   }
 
   override fun alignSelf(alignSelf: YogaAlign) {
+    declaredAlignSelf = alignSelf
     node.alignSelf = alignSelf
   }
 
@@ -158,14 +165,17 @@ open class YogaLayoutProps(val node: YogaNode) : LayoutProps {
   }
 
   override fun positionType(positionType: YogaPositionType) {
+    positionsItself = true
     node.positionType = positionType
   }
 
   override fun positionPx(edge: YogaEdge, position: Int) {
+    positionsItself = true
     node.setPosition(edge, position.toFloat())
   }
 
   override fun positionPercent(edge: YogaEdge, percent: Float) {
+    positionsItself = true
     node.setPositionPercent(edge, percent)
   }
 

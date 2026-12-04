@@ -42,6 +42,7 @@ import com.facebook.litho.view.onClick
 import com.facebook.litho.widget.SimpleMountSpecTester
 import com.facebook.rendercore.SizeConstraints
 import com.facebook.rendercore.px
+import com.facebook.yoga.YogaAlign
 import com.facebook.yoga.YogaMeasureOutput
 import com.facebook.yoga.YogaNode
 import com.facebook.yoga.YogaUnit
@@ -233,6 +234,7 @@ class LayoutResultCopyIsolationTest {
         in RENDER_UNITS -> setValue(source, name, donorUnits.next())
         in STYLE_VALUES -> setValue(source, name, YogaValue(52f, YogaUnit.POINT))
         in BOOLEANS -> setValue(source, name, true)
+        "declaredAlignSelf" -> setValue(source, name, YogaAlign.CENTER)
         "widthSpec" -> setValue(source, name, SizeSpec.makeSizeSpec(123, SizeSpec.EXACTLY))
         "heightSpec" -> setValue(source, name, SizeSpec.makeSizeSpec(45, SizeSpec.AT_MOST))
         "lastMeasuredSize" -> setValue(source, name, YogaMeasureOutput.make(12, 34))
@@ -429,6 +431,7 @@ class LayoutResultCopyIsolationTest {
         "maxHeightFromStyle",
     )
     val BOOLEANS = setOf(
+        "positionsItself",
         "isCachedLayout",
         "isDiffedLayout",
         "wasMeasured",
@@ -458,6 +461,8 @@ class LayoutResultCopyIsolationTest {
         "maxWidthFromStyle" to ByValue,
         "minHeightFromStyle" to ByValue,
         "maxHeightFromStyle" to ByValue,
+        "positionsItself" to ByValue,
+        "declaredAlignSelf" to ByValue,
         // The record of the pass, on the result, copied by copyCachedFrom.
         "widthSpec" to ByValue,
         "heightSpec" to ByValue,

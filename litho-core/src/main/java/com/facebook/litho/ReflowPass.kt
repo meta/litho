@@ -18,6 +18,7 @@ package com.facebook.litho
 
 import androidx.collection.MutableScatterMap
 import androidx.collection.ScatterMap
+import com.facebook.litho.animation.ContainerContent
 import com.facebook.litho.animation.ReflowGeneration
 import com.facebook.litho.animation.ReflowReadView
 import com.facebook.litho.animation.isReflowStateId
@@ -135,24 +136,28 @@ private constructor(
 /** What a layout pass captured for the mount to reconcile its reflow animations with. */
 internal interface ReflowCaptures {
   /**
-   * The natural size of every reflow node the pass collected, changed or not, keyed by
-   * [LithoNode.transitionGlobalKey]. The pass held each at its previous or in-flight size; the
-   * mount reconciles each against the live store's target, so a background pass that read a stale
-   * one can't make the wrong decision.
+   * The target of every reflow node the pass collected, changed or not, keyed by
+   * [LithoNode.transitionGlobalKey]. The pass held each at its current size; the mount reconciles
+   * each against the live store's target, so a background pass that read a stale one can't make the
+   * wrong decision.
    */
   val targetSizes: ScatterMap<GlobalKey, IntSize>
 
   /**
    * Whether a captured size isn't settled where the pass put it: a target the store doesn't have
-   * yet. Only a mount moves it on, and the size may be what leaves nothing visible, so the layout
-   * is mounted even then.
+   * yet, or a container whose size isn't at rest under its token. Only a mount moves it on, and the
+   * size may be what leaves nothing visible, so the layout is mounted even then.
    */
   val hasUnsettledSize: Boolean
+
+  /** What reflow container [key]'s children laid out at, if the pass captured it. */
+  fun contentOf(key: GlobalKey): ContainerContent?
 }
 
 /** The [ReflowCaptures] a layout pass adds to as it captures. */
 internal class MutableReflowCaptures : ReflowCaptures {
   private val targets = MutableScatterMap<GlobalKey, IntSize>(2)
+  private var contents: MutableScatterMap<GlobalKey, ContainerContent>? = null
 
   override val targetSizes: ScatterMap<GlobalKey, IntSize>
     get() = targets
@@ -160,16 +165,25 @@ internal class MutableReflowCaptures : ReflowCaptures {
   override var hasUnsettledSize: Boolean = false
     private set
 
-  /** Records [target] as reflow node [key]'s target, [settled] if the store already has it. */
-  fun add(key: GlobalKey, target: IntSize, settled: Boolean) {
-    targets[key] = target
+  override fun contentOf(key: GlobalKey): ContainerContent? = contents?.get(key)
+
+  /** Records reflow node [key]'s [capture], [settled] if its size is already at rest there. */
+  fun add(key: GlobalKey, capture: ReflowCapture, settled: Boolean) {
+    targets[key] = capture.target
+    capture.content?.let { content -> putContent(key, content) }
     if (!settled) hasUnsettledSize = true
   }
 
   /** Adds what [other] captured to these captures, over any capture of the same key. */
   fun mergeFrom(other: MutableReflowCaptures) {
     other.targets.forEach { key, target -> targets[key] = target }
+    other.contents?.forEach { key, content -> putContent(key, content) }
     if (other.hasUnsettledSize) hasUnsettledSize = true
+  }
+
+  private fun putContent(key: GlobalKey, content: ContainerContent) {
+    (contents ?: MutableScatterMap<GlobalKey, ContainerContent>(2).also { contents = it })[key] =
+        content
   }
 }
 

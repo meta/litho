@@ -34,6 +34,10 @@ Animated containers animate content they render themselves. They are a good fit 
 
 Visual effects (`fadeIn`, `fadeOut`, `scaleIn`, `scaleOut`, and slides) are the default building blocks. They are ideal when the content should animate visually while the surrounding layout stays steady. Layout can still change at transition boundaries: `AnimatedVisibility` keeps exiting content laid out until its exit settles, then collapses it; `AnimatedContent` sizes itself to the target content.
 
+Size effects change layout as they run. Expand and shrink animate the container's layout size, so its parent and siblings reflow every frame. The content inside keeps its full size throughout: it's placed against the effect's anchor and cropped to the container unless the effect sets `clip = false`. Content that sets its own position or position type stays where the container puts it instead of following the anchor. Adding or removing a size effect doesn't reset the content's state.
+
+A size effect runs as its layout mounts. While a view is off screen and not mounted, its size doesn't move and its completion waits; the effect plays once the view mounts again.
+
 ## Enter and exit transitions
 
 Enter and exit effects are values you compose, not view mutations. The building blocks are factory functions returning an `EnterTransition` or `ExitTransition`:
@@ -45,7 +49,7 @@ Enter and exit effects are values you compose, not view mutations. The building 
 | Slide | `slideInVertically()`, `slideInHorizontally()` | `slideOutVertically()`, `slideOutHorizontally()` |
 | Expand / shrink | `expandVertically()`, `expandHorizontally()`, `expandIn()` | `shrinkVertically()`, `shrinkHorizontally()`, `shrinkOut()` |
 
-Each factory takes an `AnimationSpec` (defaulting to `spring()`); pass `tween(...)` or `snap()` for different timing. Combine effects with `+` — they run together:
+Each factory takes an `AnimationSpec` (defaulting to `spring()`); pass `tween(...)` or `snap()` for different timing. Expand and shrink animate a size, so their spec is a `FiniteAnimationSpec<IntSize>`: one spec moves both axes, and a `keyframes` spec can move them at different times. They also take the size they animate from or to, as a function of the content's full size (`initialHeight = { it / 2 }`), and an anchor, a `TransformOrigin` whose fractions place the content across the room it lacks: `0` keeps it against the start or top, `1` against the end or bottom, and anything between at that fraction. Reversing mid-animation into an effect with another anchor keeps the content where it is, then moves it to the new anchor as the size finishes. Combine effects with `+` — they run together:
 
 ```kotlin
 enter = fadeIn() + slideInVertically()
@@ -59,7 +63,9 @@ Drive `AnimatedVisibility` with a `visible` boolean. When `visible` flips to `tr
 ```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/AnimatedVisibilityDemoComponent.kt start=visibility_example_start end=visibility_example_end
 ```
 
-The initial content (visible on first render) appears without an enter animation, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount.
+The initial content (visible on first render) appears without an enter animation, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount, and a size effect grows back from the size on screen. While the content is shown, a change in its size is followed at once; only entering and exiting animate it.
+
+The `style` applies to the container, so its background and padding fade, scale and slide with the content.
 
 ## AnimatedContent
 
@@ -78,8 +84,8 @@ Both containers accept an optional `onSettled` callback. It receives the latest 
 
 | Container target | Completion waits for |
 | --- | --- |
-| `AnimatedVisibility(true)` | All enter effects |
-| `AnimatedVisibility(false)` | All exit effects and a request to remove retained content |
+| `AnimatedVisibility(true)` | All enter effects, including its size |
+| `AnimatedVisibility(false)` | All exit effects, including its size, and a request to remove retained content |
 | `AnimatedContent(targetState)` | The prepared target's enter effects, all retained outgoing exits, and requests to remove completed exits |
 
 ```kotlin

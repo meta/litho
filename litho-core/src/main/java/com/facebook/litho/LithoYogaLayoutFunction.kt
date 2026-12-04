@@ -26,6 +26,8 @@ import com.facebook.litho.ComponentsSystrace.traceWithArgs
 import com.facebook.litho.YogaLayoutOutput.Companion.getYogaNode
 import com.facebook.litho.YogaLayoutOutput.Companion.layoutDirection
 import com.facebook.litho.YogaLayoutOutput.Companion.yogaLayoutOutput
+import com.facebook.litho.animation.ContainerContent
+import com.facebook.litho.animation.ContainerSizeSpec
 import com.facebook.litho.animation.ReflowReadView
 import com.facebook.litho.animation.reflowStateId
 import com.facebook.litho.config.ComponentsConfiguration
@@ -50,6 +52,7 @@ import com.facebook.rendercore.toHeightSpec
 import com.facebook.rendercore.toWidthSpec
 import com.facebook.rendercore.utils.MeasureSpecUtils
 import com.facebook.rendercore.utils.hasEquivalentFields
+import com.facebook.yoga.YogaAlign
 import com.facebook.yoga.YogaConstants
 import com.facebook.yoga.YogaDirection
 import com.facebook.yoga.YogaDisplay
@@ -65,6 +68,8 @@ import com.facebook.yoga.YogaValue
 
 /** Layout function for LithoNodes that lay out their children via Flexbox. */
 internal object LithoYogaLayoutFunction {
+
+  private val NO_INSETS = IntSize(0, 0)
 
   private val AUTO: YogaValue = checkNotNull(YogaValue.parse("auto"))
 
@@ -277,9 +282,31 @@ internal object LithoYogaLayoutFunction {
       val result = reflowResults[i]
       val naturalSize = IntSize(result.width, result.height)
       naturalSizes[i] = naturalSize
-      if (pinReflowNode(result, reflowView, naturalSize)) pinned = true
+      if (pinReflowNode(result, reflowView, naturalSize, ReflowCapture(naturalSize, null))) {
+        pinned = true
+      }
     }
     return pinned
+  }
+
+  /**
+   * Records reflow node [result]'s [capture] for the mount: the target to animate it towards, and
+   * for a reflow container, what its children laid out at ([ContainerContent]). It's settled if the
+   * store already has that target and, for a container, its size is at rest under its token.
+   * [capture] was made before [result] was held: it may since have been laid out held.
+   */
+  internal fun captureReflowNode(
+      lsc: LithoLayoutContext,
+      result: LithoLayoutResult,
+      capture: ReflowCapture,
+  ) {
+    val key = result.node.tailComponentKey
+    val reflowView = lsc.reflow.readView
+    val container = result.node.styleTransitionData?.spec?.container
+    val settled =
+        reflowView.targetSize(key) == capture.target &&
+            (container == null || reflowView.isAtRestFor(key, container.token))
+    lsc.reflow.capturing().add(key, capture, settled)
   }
 
   /**
@@ -288,7 +315,7 @@ internal object LithoYogaLayoutFunction {
    */
   internal fun captureReflowTarget(lsc: LithoLayoutContext, key: GlobalKey, target: IntSize) {
     val settled = lsc.reflow.readView.targetSize(key) == target
-    lsc.reflow.capturing().add(key, target, settled)
+    lsc.reflow.capturing().add(key, ReflowCapture(target, null), settled)
   }
 
   /**
@@ -299,23 +326,13 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
-   * Pins a single reflow node so a real commit never flashes the destination, and records its
-   * natural size in [ReflowCaptures.targetSizes] for mount-time retarget reconciliation. Returns
-   * true if its Yoga node was pinned (so the caller re-runs the layout):
-   * - new destination (natural != current target): pin each changed axis to the node's current
-   *   on-screen size;
-   * - still animating toward an unchanged destination (unrelated relayout, or before the first
-   *   frame): pin to the current interpolated value so it does not jump to the target and back;
-   * - settled (not animating, natural == target): leave it at its natural size.
+   * Pins a single reflow node at the size [reflowSizeToHold] gives it, so a real commit never
+   * flashes its destination, and records its target in [ReflowCaptures.targetSizes] for mount-time
+   * retarget reconciliation. Returns true if anything was pinned (so the caller re-runs the
+   * layout).
    *
-   * The natural size is recorded for EVERY collected node (not only changed ones), reusing the same
-   * [ReflowCaptures.targetSizes] map, so the main-thread mount can reconcile the retarget decision
-   * against the live store: a background walk may observe a stale target here yet still commit as
-   * the newest layout, so the walk-time read is only a pinning hint, not the decision.
-   *
-   * The "current on-screen size" comes from the reflow read view, keyed by `tailComponentKey`, so
-   * it is stable across a sibling insert/remove — unlike `DiffNode.lastMeasured*`, which is aligned
-   * by tree position and would hand this node its former neighbor's size after a structural change.
+   * The target is recorded for EVERY collected node (not only changed ones), so the main-thread
+   * mount can reconcile the retarget decision against the live store.
    */
   private fun pinAndCaptureReflowNode(
       result: LithoLayoutResult,
@@ -323,44 +340,78 @@ internal object LithoYogaLayoutFunction {
       lsc: LithoLayoutContext,
   ): Boolean {
     val naturalSize = IntSize(result.width, result.height)
-    captureReflowTarget(lsc, result.node.tailComponentKey, naturalSize)
-    return pinReflowNode(result, reflowView, naturalSize)
+    val capture = ReflowContainerLayout.captureOf(result, naturalSize)
+    captureReflowNode(lsc, result, capture)
+    return pinReflowNode(result, reflowView, naturalSize, capture)
   }
 
   /**
-   * Pins reflow node [result], which laid out at [naturalSize], as [pinAndCaptureReflowNode]
-   * describes. Whether its Yoga node was pinned.
+   * Pins reflow node [result], which laid out at [naturalSize] and captured [capture], at the size
+   * [reflowSizeToHold] gives it, on each axis that differs from [naturalSize]. A held reflow
+   * container's destination is held as the container laid out at rest
+   * ([ReflowContainerLayout.holdDestination]). Whether anything was pinned.
    */
   private fun pinReflowNode(
       result: LithoLayoutResult,
       reflowView: ReflowReadView,
       naturalSize: IntSize,
+      capture: ReflowCapture,
   ): Boolean {
-    val naturalWidth = naturalSize.width
-    val naturalHeight = naturalSize.height
+    val content = capture.content
+    val container = if (content != null) result.node.styleTransitionData?.spec?.container else null
     val key = result.node.tailComponentKey
-    if (reflowView.targetSize(key) != naturalSize) {
-      // currentSize is null only on the first-ever commit (no value seeded yet): nothing to pin
-      // against, so let it lay out at its natural size.
-      val currentSize = reflowView.currentSize(key) ?: return false
-      val yogaNode = result.getYogaNode()
-      var pinned = false
-      if (currentSize.width != naturalWidth) {
-        yogaNode.setWidth(currentSize.width.toFloat())
-        pinned = true
-      }
-      if (currentSize.height != naturalHeight) {
-        yogaNode.setHeight(currentSize.height.toFloat())
-        pinned = true
-      }
-      return pinned
-    } else {
-      val sizeToPin = reflowView.sizeToPin(key) ?: return false
-      val yogaNode = result.getYogaNode()
-      yogaNode.setWidth(sizeToPin.width.toFloat())
-      yogaNode.setHeight(sizeToPin.height.toFloat())
-      return true
+    val heldSize =
+        reflowSizeToHold(reflowView, key, naturalSize, capture.target, container, content?.insets)
+    if (heldSize == naturalSize) return false
+    val yogaNode = result.getYogaNode()
+    if (heldSize.width != naturalSize.width) yogaNode.setWidth(heldSize.width.toFloat())
+    if (heldSize.height != naturalSize.height) yogaNode.setHeight(heldSize.height.toFloat())
+    if (container != null && content != null) {
+      ReflowContainerLayout.holdDestination(
+          result.getChildAt(0),
+          content,
+          ReflowContainerLayout.placementFor(reflowView, key, container, capture.target),
+          heldSize,
+      )
     }
+    return true
+  }
+
+  /**
+   * The size to hold reflow node [key], which laid out at [naturalSize], at off its animation's
+   * frames, so a commit never flashes a size the animation hasn't reached:
+   * - with no animation yet, its entrance size ([ContainerSizeSpec.initialOf]) or its target;
+   * - with a new target, the size on screen, which the animation starts from — unless a reflow
+   *   container at rest follows the change at once ([ContainerSizeSpec.animatesContentChanges]);
+   * - still animating towards an unchanged target, the size it has animated to;
+   * - settled, its target.
+   *
+   * A reflow [container]'s padding and border are [insets]. The size on screen comes from the
+   * reflow read view, keyed by `tailComponentKey`, so it is stable across a sibling insert/remove —
+   * unlike `DiffNode.lastMeasured*`, which is aligned by tree position and would hand this node its
+   * former neighbor's size after a structural change. A background walk may read a stale target
+   * here yet still commit as the newest layout, so this is only a hint; the mount reconciles the
+   * target against the live store.
+   */
+  private fun reflowSizeToHold(
+      reflowView: ReflowReadView,
+      key: GlobalKey,
+      naturalSize: IntSize,
+      targetSize: IntSize = naturalSize,
+      container: ContainerSizeSpec? = null,
+      insets: IntSize? = null,
+  ): IntSize {
+    val currentSize =
+        reflowView.currentSize(key)
+            ?: return container?.initialOf(naturalSize, insets ?: NO_INSETS) ?: targetSize
+    if (reflowView.targetSize(key) != targetSize) {
+      val followsAtRest =
+          container != null &&
+              !container.animatesContentChanges &&
+              reflowView.isAtRestFor(key, container.token)
+      return if (followsAtRest) targetSize else currentSize
+    }
+    return reflowView.sizeToPin(key) ?: targetSize
   }
 
   private fun isYogaTreeCopyable(item: LayoutCache.CacheItem?): Boolean {
@@ -476,6 +527,7 @@ internal object LithoYogaLayoutFunction {
       )
       result.addChild(child)
     }
+    context.renderContext?.prepareContainerContent(node, result)
     return result
   }
 
@@ -607,7 +659,7 @@ internal object LithoYogaLayoutFunction {
     result.restoreDeclaredSize()
 
     // Enqueue for pin-and-capture once the tree has laid out. Every reflow node that did not drive
-    // this pass is collected, changed or not, so the mount reconcile sees the natural size for all.
+    // this pass is collected, changed or not, so the mount reconcile sees the target for all.
     reflow.collect(result)
   }
 
@@ -629,40 +681,42 @@ internal object LithoYogaLayoutFunction {
   }
 
   /**
-   * Rewrites the declared width and height onto this result's Yoga node, undoing a size an earlier
-   * pass forced onto a node this one is reusing.
-   *
-   * Point and percent are rewritten unconditionally — Yoga's setters already no-op, dirty
-   * propagation included, when the value is unchanged, so reading the current value back to compare
-   * would only cost a JNI round trip and a [YogaValue] allocation per axis. An undeclared dimension
-   * has to check first: it can only be handed back as auto, and Yoga compares unit as well as
-   * value, so rewriting an already-undefined dimension would dirty the node and propagate on every
-   * pass.
+   * Prepares reflow container [result]'s destination once its children are built. On the
+   * container's animation frame, the destination is held as last captured, so the content isn't
+   * squeezed into the interpolated size; otherwise any hold an earlier pass applied to a reused
+   * destination is undone, so the pass measures its natural size.
    */
-  private fun LithoLayoutResult.restoreDeclaredSize() {
-    val yogaNode = getYogaNode()
-    val declaredWidth = yogaLayoutOutput.widthFromStyle
-    when (declaredWidth.unit) {
-      YogaUnit.POINT -> yogaNode.setWidth(declaredWidth.value)
-      YogaUnit.PERCENT -> yogaNode.setWidthPercent(declaredWidth.value)
-      else -> if (!yogaNode.width.isUndeclared()) yogaNode.setWidthAuto()
-    }
-    val declaredHeight = yogaLayoutOutput.heightFromStyle
-    when (declaredHeight.unit) {
-      YogaUnit.POINT -> yogaNode.setHeight(declaredHeight.value)
-      YogaUnit.PERCENT -> yogaNode.setHeightPercent(declaredHeight.value)
-      else -> if (!yogaNode.height.isUndeclared()) yogaNode.setHeightAuto()
+  private fun LithoLayoutContext.prepareContainerContent(
+      node: LithoNode,
+      result: LithoLayoutResult,
+  ) {
+    val container = node.styleTransitionData?.spec?.container ?: return
+    if (result.childCount == 0) return
+    val key = node.tailComponentKey
+    val reflowView = reflow.readView
+    val content = reflowView.containerContent(key)
+    val destination = result.getChildAt(0)
+    val frameSize = reflow.frameSize(key)
+    if (
+        frameSize != null &&
+            content != null &&
+            content.destinationKey == destination.node.headComponentKey
+    ) {
+      ReflowContainerLayout.holdDestination(
+          destination,
+          content,
+          ReflowContainerLayout.placementFor(
+              reflowView,
+              key,
+              container,
+              reflowView.targetSize(key) ?: frameSize,
+          ),
+          frameSize,
+      )
+    } else {
+      ReflowContainerLayout.releaseDestination(destination)
     }
   }
-
-  /**
-   * Whether this Yoga dimension carries no size of its own. Yoga defaults a dimension to undefined
-   * and `widthAuto()`/`heightAuto()` records no style metadata, so an undeclared dimension reads as
-   * either; the two are interchangeable in layout, where every dimension check pairs `isAuto()`
-   * with `isUndefined()`.
-   */
-  private fun YogaValue.isUndeclared(): Boolean =
-      unit == YogaUnit.AUTO || unit == YogaUnit.UNDEFINED
 
   /**
    * Builds the YogaNode tree from this tree of LithoNodes while building the LayoutResult tree and
@@ -812,6 +866,8 @@ internal object LithoYogaLayoutFunction {
                       maxWidthFromStyle = writer.maxWidthFromStyle,
                       minHeightFromStyle = writer.minHeightFromStyle,
                       maxHeightFromStyle = writer.maxHeightFromStyle,
+                      positionsItself = writer.positionsItself,
+                      declaredAlignSelf = writer.declaredAlignSelf,
                   ),
           )
       layoutResult.layoutData = layoutData
@@ -878,6 +934,7 @@ internal object LithoYogaLayoutFunction {
         layoutResult.subtreeHasCustomLayout = true
       }
     }
+    renderContext.prepareContainerContent(currentNode, layoutResult)
 
     return layoutResult
   }
@@ -2044,6 +2101,10 @@ internal data class YogaLayoutOutput(
     val maxWidthFromStyle: YogaValue,
     val minHeightFromStyle: YogaValue,
     val maxHeightFromStyle: YogaValue,
+    /** Whether its node declares its position type or a position. */
+    val positionsItself: Boolean = false,
+    /** The align-self its node declares, [YogaAlign.AUTO] if none. */
+    val declaredAlignSelf: YogaAlign = YogaAlign.AUTO,
 ) : LithoMeasureOutput() {
 
   override fun childX(index: Int): Int = yogaNode.getChildAt(index).layoutX.toInt()

@@ -48,8 +48,15 @@ internal interface ReflowProvider {
   /** The live destination [key] is settled at or heading toward, or `null`. */
   @MainThread fun targetSizeOf(key: GlobalKey): IntSize?
 
-  /** Batched structural update; mints the heavy state on first use. See [ReflowAnimationStore]. */
-  @MainThread fun rebuildKeySet(liveSeeds: ScatterMap<GlobalKey, IntSize>)
+  /**
+   * Batched structural update for a layout that captured [captured]; mints the heavy state on first
+   * use. See [ReflowAnimationStore.rebuildKeySet].
+   */
+  @MainThread
+  fun rebuildKeySet(
+      liveSeeds: ScatterMap<GlobalKey, IntSize>,
+      captured: ScatterMap<GlobalKey, IntSize>?,
+  )
 
   /** Retargets [key]; a no-op if no node is minted. See [ReflowAnimationStore.retarget]. */
   @MainThread
@@ -58,6 +65,19 @@ internal interface ReflowProvider {
       target: IntSize,
       committedSize: IntSize,
       spec: AnimationSpec<IntSize>,
+  )
+
+  /**
+   * Reconciles reflow container [key] with a mounted layout; a no-op if no node is minted. See
+   * [ReflowAnimationStore.reconcileContainer].
+   */
+  @MainThread
+  fun reconcileContainer(
+      key: GlobalKey,
+      target: IntSize?,
+      content: ContainerContent?,
+      committedSize: IntSize,
+      spec: ContainerSizeSpec,
   )
 
   /** Stops and clears everything, releasing the backstop so a later rebuild re-arms. Idempotent. */

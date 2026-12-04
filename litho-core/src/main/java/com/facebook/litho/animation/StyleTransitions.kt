@@ -91,28 +91,34 @@ constructor(
      * relayout rather than animated visually.
      */
     internal val reflowMode: Boolean = false,
+    /** Set by [containerSize]: the host is a reflow container, sized by this spec. */
+    internal val container: ContainerSizeSpec? = null,
 ) {
 
   /**
    * True when a size change drives a real per-frame Yoga relayout (siblings/nested content reflow
-   * to the interpolated size) rather than a visual-only mount animation: the host is in reflow mode
-   * and still animates its width or height.
+   * to the interpolated size) rather than a visual-only mount animation: the host is a reflow
+   * container, or is in reflow mode and still animates its width or height.
    */
   internal val shouldLayout: Boolean
-    get() = reflowMode && (changes[WIDTH] != null || changes[HEIGHT] != null)
+    get() = container != null || (reflowMode && (changes[WIDTH] != null || changes[HEIGHT] != null))
 
   internal operator fun plus(other: StyleTransitionSpec): StyleTransitionSpec = StyleTransitionSpec(
       changes = changes + other.changes,
       reflowMode = reflowMode || other.reflowMode,
+      container = other.container ?: container,
   )
 
   override fun equals(other: Any?): Boolean {
     if (this === other) return true
     if (other !is StyleTransitionSpec) return false
-    return changes == other.changes && reflowMode == other.reflowMode
+    return changes == other.changes &&
+        reflowMode == other.reflowMode &&
+        container == other.container
   }
 
-  override fun hashCode(): Int = 31 * changes.hashCode() + reflowMode.hashCode()
+  override fun hashCode(): Int =
+      31 * (31 * changes.hashCode() + reflowMode.hashCode()) + container.hashCode()
 
   companion object {
     internal val Empty = StyleTransitionSpec(emptyMap())
@@ -220,9 +226,9 @@ class StyleTransitionScope internal constructor() {
    *
    * When [reflow] is true, a size change drives a real per-frame Yoga relayout — siblings and
    * nested content reflow to the interpolated size each frame — which is what content-driven size
-   * changes (text expand/collapse, wrap-content) need and the state-based `useAnimatedSize` cannot
-   * express (it requires an explicit target size). When [reflow] is false this is identical to
-   * setting the [bounds] property: a visual-only mount animation after layout is already final.
+   * changes (text expand/collapse, wrap-content) need, without an explicit target size. When
+   * [reflow] is false this is identical to setting the [bounds] property: a visual-only mount
+   * animation after layout is already final.
    *
    * [reflow] requires state read tracking, enforced at declaration. Width and height animate
    * independently, each from its committed size to its layout-computed natural size; a spec that

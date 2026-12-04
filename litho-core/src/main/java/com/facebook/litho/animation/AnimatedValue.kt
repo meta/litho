@@ -301,6 +301,12 @@ internal constructor(
     runOriginNanos = UNSET_RUN_ORIGIN
   }
 
+  /** Tells this value's readers to read it again, though it hasn't changed. */
+  @MainThread
+  internal fun invalidateReaders() {
+    invalidate(dirty = true)
+  }
+
   /**
    * Signals readers of this value.
    *

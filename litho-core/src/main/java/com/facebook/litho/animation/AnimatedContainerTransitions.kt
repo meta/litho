@@ -17,6 +17,7 @@
 package com.facebook.litho.animation
 
 import com.facebook.litho.annotations.ExperimentalLithoApi
+import com.facebook.rendercore.IntSize
 import kotlin.time.Duration
 
 /**
@@ -96,9 +97,10 @@ internal data class SlideData(
 @ExperimentalLithoApi
 internal data class ChangeSizeData(
     val anchor: TransformOrigin,
-    val animateWidth: Boolean,
-    val animateHeight: Boolean,
-    val spec: FiniteAnimationSpec<Float>,
+    /** Maps the content's full size to the size an enter starts from, or an exit ends at. */
+    val size: (fullSize: IntSize) -> IntSize,
+    val spec: FiniteAnimationSpec<IntSize>,
+    val clip: Boolean,
 )
 
 /**
@@ -517,214 +519,203 @@ private fun containerSlide(
   }
 }
 
-// ── Expand/Shrink (clip-based) ──
+// ── Expand/Shrink ──
+//
+// Each animates the layout size of the animated container, so its parent and siblings reflow every
+// frame, while its content keeps its full size, placed against the anchor and cropped by the
+// container when `clip` is set. The spec animates the container's size, both axes at once.
 
 /**
- * Expands content vertically by animating a clip rect from zero height to full height.
+ * Expands the content vertically: the container's height grows from [initialHeight] of the
+ * content's full height to all of it, reflowing its siblings, while the content keeps its full
+ * size.
  *
  * @param spec The animation spec for the expansion. Defaults to [spring].
- * @param expandFrom The anchor point that stays fixed during expansion.
+ * @param expandFrom Where the content stays as the container grows: on each axis, at its fraction
+ *   of the room the content lacks, from the start or top edge. 0 keeps it against the start or top,
+ *   1 against the end or bottom.
+ * @param clip Whether the container crops the content to its animated size.
+ * @param initialHeight The height the content area starts from, given the content's full height.
  */
 @ExperimentalLithoApi
 fun expandVertically(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     expandFrom: TransformOrigin = TransformOrigin.TopCenter,
+    clip: Boolean = true,
+    initialHeight: (fullHeight: Int) -> Int = { 0 },
 ): EnterTransition = EnterTransition(
     TransitionData(
         changeSize =
             ChangeSizeData(
                 anchor = expandFrom,
-                animateWidth = false,
-                animateHeight = true,
+                size = { full -> IntSize(full.width, initialHeight(full.height)) },
                 spec = spec,
+                clip = clip,
             ),
     ),
 )
 
-/**
- * Expands content vertically over [duration] — a shortcut for `expandVertically(tween(duration),
- * expandFrom)`.
- *
- * @param duration How long the expansion runs.
- * @param expandFrom The anchor point that stays fixed during expansion.
- */
+/** [expandVertically] over [duration]. */
 @ExperimentalLithoApi
 fun expandVertically(
     duration: Duration,
     expandFrom: TransformOrigin = TransformOrigin.TopCenter,
-): EnterTransition = expandVertically(spec = tween(duration), expandFrom = expandFrom)
+    clip: Boolean = true,
+    initialHeight: (fullHeight: Int) -> Int = { 0 },
+): EnterTransition = expandVertically(tween(duration), expandFrom, clip, initialHeight)
 
 /**
- * Shrinks content vertically by animating a clip rect from full height to zero height.
+ * Shrinks the content vertically: the container's height shrinks from the content's full height to
+ * [targetHeight] of it, reflowing its siblings, while the content keeps its full size. The content
+ * is removed once the shrink settles.
  *
  * @param spec The animation spec for the shrink. Defaults to [spring].
- * @param shrinkTowards The anchor point that stays fixed during shrink.
+ * @param shrinkTowards Where the content stays as the container shrinks, as `expandFrom` places it
+ *   in [expandVertically].
+ * @param clip Whether the container crops the content to its animated size.
+ * @param targetHeight The height the content area shrinks to, given the content's full height.
  */
 @ExperimentalLithoApi
 fun shrinkVertically(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     shrinkTowards: TransformOrigin = TransformOrigin.TopCenter,
+    clip: Boolean = true,
+    targetHeight: (fullHeight: Int) -> Int = { 0 },
 ): ExitTransition = ExitTransition(
     TransitionData(
         changeSize =
             ChangeSizeData(
                 anchor = shrinkTowards,
-                animateWidth = false,
-                animateHeight = true,
+                size = { full -> IntSize(full.width, targetHeight(full.height)) },
                 spec = spec,
+                clip = clip,
             ),
     ),
 )
 
-/**
- * Shrinks content vertically over [duration] — a shortcut for `shrinkVertically(tween(duration),
- * shrinkTowards)`.
- *
- * @param duration How long the shrink runs.
- * @param shrinkTowards The anchor point that stays fixed during shrink.
- */
+/** [shrinkVertically] over [duration]. */
 @ExperimentalLithoApi
 fun shrinkVertically(
     duration: Duration,
     shrinkTowards: TransformOrigin = TransformOrigin.TopCenter,
-): ExitTransition = shrinkVertically(spec = tween(duration), shrinkTowards = shrinkTowards)
+    clip: Boolean = true,
+    targetHeight: (fullHeight: Int) -> Int = { 0 },
+): ExitTransition = shrinkVertically(tween(duration), shrinkTowards, clip, targetHeight)
 
 /**
- * Expands content horizontally by animating a clip rect from zero width to full width.
+ * Expands the content horizontally, as [expandVertically] does vertically.
  *
- * @param spec The animation spec for the expansion. Defaults to [spring].
- * @param expandFrom The anchor point that stays fixed during expansion.
+ * @param initialWidth The width the content area starts from, given the content's full width.
  */
 @ExperimentalLithoApi
 fun expandHorizontally(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     expandFrom: TransformOrigin = TransformOrigin.CenterStart,
+    clip: Boolean = true,
+    initialWidth: (fullWidth: Int) -> Int = { 0 },
 ): EnterTransition = EnterTransition(
     TransitionData(
         changeSize =
             ChangeSizeData(
                 anchor = expandFrom,
-                animateWidth = true,
-                animateHeight = false,
+                size = { full -> IntSize(initialWidth(full.width), full.height) },
                 spec = spec,
+                clip = clip,
             ),
     ),
 )
 
-/**
- * Expands content horizontally over [duration] — a shortcut for
- * `expandHorizontally(tween(duration), expandFrom)`.
- *
- * @param duration How long the expansion runs.
- * @param expandFrom The anchor point that stays fixed during expansion.
- */
+/** [expandHorizontally] over [duration]. */
 @ExperimentalLithoApi
 fun expandHorizontally(
     duration: Duration,
     expandFrom: TransformOrigin = TransformOrigin.CenterStart,
-): EnterTransition = expandHorizontally(spec = tween(duration), expandFrom = expandFrom)
+    clip: Boolean = true,
+    initialWidth: (fullWidth: Int) -> Int = { 0 },
+): EnterTransition = expandHorizontally(tween(duration), expandFrom, clip, initialWidth)
 
 /**
- * Shrinks content horizontally by animating a clip rect from full width to zero width.
+ * Shrinks the content horizontally, as [shrinkVertically] does vertically.
  *
- * @param spec The animation spec for the shrink. Defaults to [spring].
- * @param shrinkTowards The anchor point that stays fixed during shrink.
+ * @param targetWidth The width the content area shrinks to, given the content's full width.
  */
 @ExperimentalLithoApi
 fun shrinkHorizontally(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     shrinkTowards: TransformOrigin = TransformOrigin.CenterStart,
+    clip: Boolean = true,
+    targetWidth: (fullWidth: Int) -> Int = { 0 },
 ): ExitTransition = ExitTransition(
     TransitionData(
         changeSize =
             ChangeSizeData(
                 anchor = shrinkTowards,
-                animateWidth = true,
-                animateHeight = false,
+                size = { full -> IntSize(targetWidth(full.width), full.height) },
                 spec = spec,
+                clip = clip,
             ),
     ),
 )
 
-/**
- * Shrinks content horizontally over [duration] — a shortcut for
- * `shrinkHorizontally(tween(duration), shrinkTowards)`.
- *
- * @param duration How long the shrink runs.
- * @param shrinkTowards The anchor point that stays fixed during shrink.
- */
+/** [shrinkHorizontally] over [duration]. */
 @ExperimentalLithoApi
 fun shrinkHorizontally(
     duration: Duration,
     shrinkTowards: TransformOrigin = TransformOrigin.CenterStart,
-): ExitTransition = shrinkHorizontally(spec = tween(duration), shrinkTowards = shrinkTowards)
+    clip: Boolean = true,
+    targetWidth: (fullWidth: Int) -> Int = { 0 },
+): ExitTransition = shrinkHorizontally(tween(duration), shrinkTowards, clip, targetWidth)
 
 /**
- * Expands content in both directions by animating a clip rect from zero size to full size.
+ * Expands the content in both directions, as [expandVertically] does vertically.
  *
- * @param spec The animation spec for the expansion. Defaults to [spring].
- * @param expandFrom The anchor point that stays fixed during expansion.
+ * @param initialSize The size the content area starts from, given the content's full size.
  */
 @ExperimentalLithoApi
 fun expandIn(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     expandFrom: TransformOrigin = TransformOrigin.TopStart,
+    clip: Boolean = true,
+    initialSize: (fullSize: IntSize) -> IntSize = { IntSize(0, 0) },
 ): EnterTransition = EnterTransition(
     TransitionData(
         changeSize =
-            ChangeSizeData(
-                anchor = expandFrom,
-                animateWidth = true,
-                animateHeight = true,
-                spec = spec,
-            ),
+            ChangeSizeData(anchor = expandFrom, size = initialSize, spec = spec, clip = clip),
     ),
 )
 
-/**
- * Expands content in both directions over [duration] — a shortcut for `expandIn(tween(duration),
- * expandFrom)`.
- *
- * @param duration How long the expansion runs.
- * @param expandFrom The anchor point that stays fixed during expansion.
- */
+/** [expandIn] over [duration]. */
 @ExperimentalLithoApi
 fun expandIn(
     duration: Duration,
     expandFrom: TransformOrigin = TransformOrigin.TopStart,
-): EnterTransition = expandIn(spec = tween(duration), expandFrom = expandFrom)
+    clip: Boolean = true,
+    initialSize: (fullSize: IntSize) -> IntSize = { IntSize(0, 0) },
+): EnterTransition = expandIn(tween(duration), expandFrom, clip, initialSize)
 
 /**
- * Shrinks content out in both directions by animating a clip rect from full size to zero size.
+ * Shrinks the content in both directions, as [shrinkVertically] does vertically.
  *
- * @param spec The animation spec for the shrink. Defaults to [spring].
- * @param shrinkTowards The anchor point that stays fixed during shrink.
+ * @param targetSize The size the content area shrinks to, given the content's full size.
  */
 @ExperimentalLithoApi
 fun shrinkOut(
-    spec: FiniteAnimationSpec<Float> = spring(),
+    spec: FiniteAnimationSpec<IntSize> = spring(),
     shrinkTowards: TransformOrigin = TransformOrigin.TopStart,
+    clip: Boolean = true,
+    targetSize: (fullSize: IntSize) -> IntSize = { IntSize(0, 0) },
 ): ExitTransition = ExitTransition(
     TransitionData(
         changeSize =
-            ChangeSizeData(
-                anchor = shrinkTowards,
-                animateWidth = true,
-                animateHeight = true,
-                spec = spec,
-            ),
+            ChangeSizeData(anchor = shrinkTowards, size = targetSize, spec = spec, clip = clip),
     ),
 )
 
-/**
- * Shrinks content out in both directions over [duration] — a shortcut for
- * `shrinkOut(tween(duration), shrinkTowards)`.
- *
- * @param duration How long the shrink runs.
- * @param shrinkTowards The anchor point that stays fixed during shrink.
- */
+/** [shrinkOut] over [duration]. */
 @ExperimentalLithoApi
 fun shrinkOut(
     duration: Duration,
     shrinkTowards: TransformOrigin = TransformOrigin.TopStart,
-): ExitTransition = shrinkOut(spec = tween(duration), shrinkTowards = shrinkTowards)
+    clip: Boolean = true,
+    targetSize: (fullSize: IntSize) -> IntSize = { IntSize(0, 0) },
+): ExitTransition = shrinkOut(tween(duration), shrinkTowards, clip, targetSize)

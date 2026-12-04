@@ -16,7 +16,6 @@
 
 package com.facebook.litho.animation
 
-import android.graphics.Rect
 import android.view.View
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
@@ -31,6 +30,7 @@ import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.onCleanup
 import com.facebook.litho.useEffect
 import com.facebook.litho.useState
+import com.facebook.rendercore.IntSize
 import com.facebook.yoga.YogaAlign
 import kotlin.math.abs
 
@@ -81,6 +81,7 @@ class AnimatedVisibility(
   override fun ComponentScope.render(): Component? {
     val keepMounted = useState { visible }
     val settlement = useVisibilitySettlement(visible)
+    val sizeSettlement = useContainerSizeSettlement(entered = visible)
 
     // Map the Boolean `visible` prop to the three-state lifecycle:
     // - BeforeEnter: never been visible (keepMounted false, visible false)
@@ -101,6 +102,23 @@ class AnimatedVisibility(
     val hasExitAnimation =
         with(exit.data) { fade != null || scale != null || slide != null || changeSize != null }
 
+    val child = if (visible || keepMounted.value) content() else null
+
+    // Content shown since creation, or re-shown mid-exit, doesn't expand from the enter
+    // transition's initial size; content entering does, until its first size mounts. Only content
+    // laid out in a container has a size to wait on.
+    val size =
+        if (child == null) null
+        else
+            enterExitSizeSpec(
+                target = targetState,
+                enterData = enter.data,
+                exitData = exit.data,
+                entering = visible && sizeSettlement.isEntering,
+                observer = sizeSettlement,
+                playback = playback,
+            )
+
     useEffect(Unit) { onCleanup { settlement.unmount() } }
 
     // Public generations follow visible; the internal AfterExit -> BeforeEnter reset is silent.
@@ -113,22 +131,25 @@ class AnimatedVisibility(
             transition.state.targetState == targetState &&
                 (targetState == EnterExitState.BeforeEnter ||
                     (!visible && !hasExitAnimation) ||
-                    !transition.state.hasAnimator)
+                    !transition.state.hasAnimator) &&
+                (size == null || sizeSettlement.isSettledFor(targetState))
         ) {
-          if (!visible) keepMounted.update(false)
+          if (!visible) {
+            keepMounted.update(false)
+            sizeSettlement.reenter()
+          }
           settlement.complete()
         }
       }
       transition.state.onStateSettled = reportSettled
+      sizeSettlement.onChanged = reportSettled
       reportSettled()
-      onCleanup { transition.state.onStateSettled = null }
+      onCleanup {
+        transition.state.onStateSettled = null
+        sizeSettlement.onChanged = null
+      }
     }
 
-    if (!visible && !keepMounted.value) {
-      return null
-    }
-
-    val child = content()
     if (child == null) {
       return null
     }
@@ -139,6 +160,7 @@ class AnimatedVisibility(
         exit.data,
         Style.alignSelf(YogaAlign.FLEX_START) + style,
         child,
+        size,
     )
   }
 }
@@ -149,6 +171,50 @@ private fun ComponentScope.useVisibilitySettlement(
 ): AnimationSettlement<Boolean> = getUpdatedState { AnimationSettlement(visible) }
 
 /**
+ * The size of an animated container's enter/exit content, or null when neither [enterData] nor
+ * [exitData] changes size. Headed for [target]: an exit animates to the exit's target size; an
+ * enter to the content's full size, from the enter's initial size while [entering]. A content size
+ * change while the size is at rest is followed at once.
+ */
+@ExperimentalLithoApi
+internal fun enterExitSizeSpec(
+    target: EnterExitState,
+    enterData: TransitionData,
+    exitData: TransitionData,
+    entering: Boolean,
+    observer: ContainerSizeObserver,
+    playback: AnimationPlayback?,
+): ContainerSizeSpec? {
+  val enterSize = enterData.changeSize
+  val exitSize = exitData.changeSize
+  if (enterSize == null && exitSize == null) return null
+  val exiting = target == EnterExitState.AfterExit
+  val spec = (if (exiting) exitSize?.spec else enterSize?.spec) ?: defaultSizeSpec
+  val active = activeChangeSize(exiting, enterData, exitData)
+  return ContainerSizeSpec(
+      transform = FixedSizeTransform(spec, active.clip),
+      targetContentSize = if (exiting) exitSize?.size else null,
+      initialContentSize = if (entering) enterSize?.size else null,
+      animatesContentChanges = false,
+      token = target,
+      observer = observer,
+      playback = playback,
+      contentAnchor = active.anchor,
+  )
+}
+
+/** The size effect in play: the exit's while [exiting], else the enter's, or the other if unset. */
+@ExperimentalLithoApi
+private fun activeChangeSize(
+    exiting: Boolean,
+    enterData: TransitionData,
+    exitData: TransitionData,
+): ChangeSizeData = checkNotNull(
+    if (exiting) exitData.changeSize ?: enterData.changeSize
+    else enterData.changeSize ?: exitData.changeSize,
+)
+
+/**
  * The per-effect animated progress values for an enter/exit transition (null when not declared).
  */
 @ExperimentalLithoApi
@@ -156,7 +222,6 @@ internal class EnterExitProgresses(
     val fade: Value<Float>?,
     val scale: Value<Float>?,
     val slide: Value<Float>?,
-    val changeSize: Value<Float>?,
 )
 
 /**
@@ -173,19 +238,17 @@ internal fun buildEnterExitProgresses(
     enterData: TransitionData,
     exitData: TransitionData,
 ): EnterExitProgresses {
-  // Claim all four slots every render, in a fixed order, so the group's count/order is invariant.
+  // Claim all three slots every render, in a fixed order, so the group's count/order is invariant.
   // Each effect is exposed for binding only when actually declared; an absent effect keeps its
-  // resting slot but is returned as null, so no binder runs for it.
+  // resting slot but is returned as null, so no binder runs for it. Size isn't a slot: it animates
+  // through layout ([enterExitSizeSpec]).
   val fade = createFadeAnimation(transition, enterData.fade, exitData.fade)
   val scale = createScaleAnimation(transition, enterData.scale, exitData.scale)
   val slide = createSlideAnimation(transition, enterData.slide, exitData.slide)
-  val changeSize = createChangeSizeAnimation(transition, enterData.changeSize, exitData.changeSize)
   return EnterExitProgresses(
       fade = if (enterData.fade != null || exitData.fade != null) fade else null,
       scale = if (enterData.scale != null || exitData.scale != null) scale else null,
       slide = if (enterData.slide != null || exitData.slide != null) slide else null,
-      changeSize =
-          if (enterData.changeSize != null || exitData.changeSize != null) changeSize else null,
   )
 }
 
@@ -193,6 +256,11 @@ internal fun buildEnterExitProgresses(
  * Wraps [child] in a [Row] with the [progresses] applied as bind-phase view-property binders.
  * Shared by [AnimatedVisibility] and `AnimatedContent`'s slots. Call after content has been
  * resolved.
+ *
+ * With a [size], the [Row] is also a reflow container ([containerSize]) whose layout size animates,
+ * with [child] as its destination: [child] keeps its full size while the [Row]'s size moves, placed
+ * against the size effect's anchor ([ContainerSizeSpec.contentAnchor]) and cropped when it clips.
+ * The structure is the same either way, so adding or dropping a size effect keeps [child]'s state.
  */
 @ExperimentalLithoApi
 internal fun applyEnterExitContent(
@@ -202,6 +270,7 @@ internal fun applyEnterExitContent(
     exitData: TransitionData,
     baseStyle: Style,
     child: Component,
+    size: ContainerSizeSpec?,
 ): Component {
   var style = baseStyle
   progresses.fade?.let { style = style.alpha(it) }
@@ -220,17 +289,15 @@ internal fun applyEnterExitContent(
     style = style.scaleWithOriginBinder(scale, origin)
   }
   progresses.slide?.let { style = style.slideBinder(it, enterData.slide, exitData.slide) }
-  progresses.changeSize?.let {
-    style = style.clipChangeSizeBinder(it, enterData.changeSize, exitData.changeSize)
-  }
+  size?.let { style = style.containerSize(it) }
   return Row(style = style) { child(child) }
 }
 
 // ── Per-effect animation builders ──
 //
 // Each maps an EnterExitState to a target value. Fade and scale map each state to a direct value.
-// Slide and changeSize use signed encoding (BeforeEnter = -1, Visible = 0, AfterExit = 1) so the
-// bind-time binders can tell enter from exit and pick the right offset/anchor.
+// Slide uses signed encoding (BeforeEnter = -1, Visible = 0, AfterExit = 1) so the
+// bind-time binder can tell enter from exit and pick the right offset.
 
 @ExperimentalLithoApi
 private fun createFadeAnimation(
@@ -315,37 +382,11 @@ private fun createSlideAnimation(
           }
     }
 
-@ExperimentalLithoApi
-private fun createChangeSizeAnimation(
-    transition: AnimationGroup<EnterExitState>,
-    enterChangeSize: ChangeSizeData?,
-    exitChangeSize: ChangeSizeData?,
-): Value<Float> =
-    transition.animateFloat(
-        label = "changeSize",
-        transitionSpec = {
-          when {
-            EnterExitState.BeforeEnter.isTransitioningTo(EnterExitState.Visible) ->
-                enterChangeSize?.spec ?: defaultSpec
-            EnterExitState.AfterExit.isTransitioningTo(EnterExitState.Visible) ->
-                enterChangeSize?.spec ?: defaultSpec
-            EnterExitState.Visible.isTransitioningTo(EnterExitState.AfterExit) ->
-                exitChangeSize?.spec ?: defaultSpec
-            else -> defaultSpec
-          }.withDefaultVisibilityThreshold(0.001f)
-        },
-    ) { state ->
-      if (enterChangeSize == null && exitChangeSize == null) 0f
-      else
-          when (state) {
-            EnterExitState.BeforeEnter -> -1f
-            EnterExitState.Visible -> 0f
-            EnterExitState.AfterExit -> 1f
-          }
-    }
-
 /** Lazily-initialized default spec (a snap) for effect slots that don't specify their own. */
 @ExperimentalLithoApi private val defaultSpec: FiniteAnimationSpec<Float> by lazy { snap() }
+
+/** As [defaultSpec], for a size. */
+@ExperimentalLithoApi private val defaultSizeSpec: FiniteAnimationSpec<IntSize> by lazy { snap() }
 
 // ── Bind-time binders (mount-content view-property writes) ──
 
@@ -394,29 +435,5 @@ private fun Style.slideBinder(
         val offsetY = sourceY?.offsetY?.invoke(heightBasis) ?: 0
         this.translationX = offsetX * fraction
         this.translationY = offsetY * fraction
-      }
-    }
-
-/**
- * Applies a clip-based size animation from signed progress. Negative (entering) uses the enter
- * configuration; positive (exiting) the exit configuration. Visible fraction is `1 - abs(p)`.
- */
-@ExperimentalLithoApi
-private fun Style.clipChangeSizeBinder(
-    progress: Value<Float>,
-    enterData: ChangeSizeData?,
-    exitData: ChangeSizeData?,
-): Style =
-    onBindViewWithValue(name = { "changeSize" }, value = progress, defaultValue = 0f) { p: Float ->
-      val fraction = 1f - abs(p)
-      if (fraction >= 1f) {
-        this.clipBounds = null
-      } else {
-        val data = if (p <= 0f) (enterData ?: exitData!!) else (exitData ?: enterData!!)
-        val clipW = if (data.animateWidth) (this.width * fraction).toInt() else this.width
-        val clipH = if (data.animateHeight) (this.height * fraction).toInt() else this.height
-        val left = ((this.width - clipW) * data.anchor.pivotFractionX).toInt()
-        val top = ((this.height - clipH) * data.anchor.pivotFractionY).toInt()
-        this.clipBounds = Rect(left, top, left + clipW, top + clipH)
       }
     }

@@ -469,6 +469,7 @@ internal constructor(
         isAccessibilityEnabled,
         layoutCacheData,
         reductionState,
+        reflowCaptures,
     )
         .also {
           // Reuse the cached RenderTree since all inputs to toRenderTree() are identical

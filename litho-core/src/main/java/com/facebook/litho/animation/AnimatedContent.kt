@@ -54,12 +54,17 @@ internal constructor(
 )
 
 /**
- * Produces the [AnimationSpec] for an [AnimatedContent] container size animation between two
- * content sizes. (Reserved for the opt-in, layout-affecting size-morph path.)
+ * Produces the animation of an [AnimatedContent] container's size between two content sizes, and
+ * whether the container crops its content to that size. (Reserved for the opt-in, layout-affecting
+ * size-morph path.)
  */
 @ExperimentalLithoApi
-fun interface SizeTransform {
-  fun createAnimationSpec(initialSize: IntSize, targetSize: IntSize): AnimationSpec<Float>
+interface SizeTransform {
+  /** Whether the container crops the content to its animated size. */
+  val clip: Boolean
+
+  /** The animation of the container's size from [initialSize] to [targetSize]. */
+  fun createAnimationSpec(initialSize: IntSize, targetSize: IntSize): FiniteAnimationSpec<IntSize>
 }
 
 /**
@@ -241,13 +246,16 @@ internal class AnimatedContentSlotIdentity(val key: String) {
 
   private var hasExitAnimation = false
   private var hasBeenTarget = false
+  private var size: ContainerSizeSettlement? = null
 
   @get:MainThread
   @Suppress("OPT_IN_USAGE")
   val hasEntered: Boolean
     get() {
       @Suppress("OPT_IN_USAGE") val animation = animation ?: return false
-      return animation.targetState == EnterExitState.Visible && !animation.hasAnimator
+      return animation.targetState == EnterExitState.Visible &&
+          !animation.hasAnimator &&
+          size?.isSettledFor(EnterExitState.Visible) != false
     }
 
   /**
@@ -261,7 +269,9 @@ internal class AnimatedContentSlotIdentity(val key: String) {
     get() {
       @Suppress("OPT_IN_USAGE") val animation = animation ?: return false
       return animation.targetState == EnterExitState.AfterExit &&
-          (!hasBeenTarget || !hasExitAnimation || !animation.hasAnimator)
+          (!hasBeenTarget ||
+              ((!hasExitAnimation || !animation.hasAnimator) &&
+                  size?.isSettledFor(EnterExitState.AfterExit) != false))
     }
 
   @MainThread
@@ -269,9 +279,11 @@ internal class AnimatedContentSlotIdentity(val key: String) {
   fun bind(
       animation: AnimationGroupState<EnterExitState>,
       hasExitAnimation: Boolean,
+      size: ContainerSizeSettlement?,
   ) {
     this.animation = animation
     this.hasExitAnimation = hasExitAnimation
+    this.size = size
     hasBeenTarget = hasBeenTarget || animation.targetState != EnterExitState.AfterExit
   }
 
@@ -279,6 +291,7 @@ internal class AnimatedContentSlotIdentity(val key: String) {
   @Suppress("OPT_IN_USAGE")
   fun clear() {
     animation = null
+    size = null
   }
 }
 
@@ -470,6 +483,20 @@ internal class AnimatedContentSlot<T>(
     val transition = useAnimationGroup(driveState, label = label, playback = playback)
     // Allocate effect slots unconditionally (before the content-null guard) for stable slot count.
     val progresses = buildEnterExitProgresses(transition, enter.data, exit.data)
+    val sizeSettlement = useContainerSizeSettlement(entered = started.value)
+    val child = content(this, state)
+    // Only content laid out in a container has a size to wait on.
+    val size =
+        if (child == null) null
+        else
+            enterExitSizeSpec(
+                target = if (isTarget) EnterExitState.Visible else EnterExitState.AfterExit,
+                enterData = enter.data,
+                exitData = exit.data,
+                entering = isTarget && sizeSettlement.isEntering,
+                observer = sizeSettlement,
+                playback = playback,
+            )
 
     useEffect(Unit) {
       onCleanup { identity.clear() }
@@ -477,18 +504,22 @@ internal class AnimatedContentSlot<T>(
 
     // The group is fresh each render, refreshing both the runtime binding and completion capture.
     useEffect(transition) {
-      identity.bind(transition.state, hasExitAnimation)
+      identity.bind(transition.state, hasExitAnimation, sizeSettlement.takeIf { size != null })
       if (isTarget) {
         // A slot may first commit as outgoing and become the target before removal applies.
         if (!started.value) started.update(true)
       }
       transition.state.onStateSettled = onSlotSettled
+      sizeSettlement.onChanged = onSlotSettled
       if (identity.hasExited) onSlotSettled()
-      onCleanup { transition.state.onStateSettled = null }
+      onCleanup {
+        transition.state.onStateSettled = null
+        sizeSettlement.onChanged = null
+      }
     }
 
-    val child = content(this, state) ?: return null
-    return applyEnterExitContent(progresses, transition, enter.data, exit.data, Style, child)
+    child ?: return null
+    return applyEnterExitContent(progresses, transition, enter.data, exit.data, Style, child, size)
   }
 }
 

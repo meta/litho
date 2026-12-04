@@ -40,6 +40,18 @@ internal interface ReflowReadView {
 
   /** The interpolated size for [key] on an active animation frame. */
   fun currentSizeIfRunning(key: GlobalKey): IntSize?
+
+  /** What reflow container [key]'s children laid out at when it was last captured. */
+  fun containerContent(key: GlobalKey): ContainerContent?
+
+  /** Where reflow container [key] places its anchored destination, as last mounted. */
+  fun contentPlacement(key: GlobalKey): ContentPlacement?
+
+  /**
+   * Whether reflow container [key]'s size is at rest under [token]: its last mounted layout carried
+   * [token], and nothing is animating it.
+   */
+  fun isAtRestFor(key: GlobalKey, token: Any?): Boolean
 }
 
 /**
@@ -70,6 +82,9 @@ internal class ReflowGeneration(private val entries: ScatterMap<GlobalKey, Entry
     // Seeded at mint, updated by retarget.
     @Volatile var targetSize: IntSize = targetSize
 
+    // Created the first time the entry reconciles as a reflow container with a captured target.
+    @Volatile var container: ContainerState? = null
+
     val currentSize: IntSize
       get() = value.currentValueRaw
 
@@ -93,6 +108,15 @@ internal class ReflowGeneration(private val entries: ScatterMap<GlobalKey, Entry
   override fun currentSizeIfRunning(key: GlobalKey): IntSize? =
       entries?.get(key)?.let { if (it.isRunning) it.currentSize else null }
 
+  override fun containerContent(key: GlobalKey): ContainerContent? =
+      entries?.get(key)?.container?.content
+
+  override fun contentPlacement(key: GlobalKey): ContentPlacement? =
+      entries?.get(key)?.container?.placement
+
+  override fun isAtRestFor(key: GlobalKey, token: Any?): Boolean =
+      entries?.get(key)?.isAtRestFor(token) ?: false
+
   // --- Store (main-thread) API for building the next generation ---
 
   internal fun entry(key: GlobalKey): Entry? = entries?.get(key)
@@ -107,4 +131,23 @@ internal class ReflowGeneration(private val entries: ScatterMap<GlobalKey, Entry
   companion object {
     internal val EMPTY: ReflowGeneration = ReflowGeneration(null)
   }
+}
+
+/**
+ * A reflow container's state on its [ReflowGeneration.Entry]: what its children laid out at, where
+ * it places its destination, the token its last mounted layout carried, and its observer.
+ */
+internal class ContainerState(token: Any?) {
+  @Volatile var token: Any? = token
+  @Volatile var content: ContainerContent? = null
+  @Volatile var placement: ContentPlacement? = null
+
+  // Main-thread only.
+  var observer: ContainerSizeObserver? = null
+}
+
+/** Whether this container's last mounted layout carried [token], and nothing is animating it. */
+internal fun ReflowGeneration.Entry.isAtRestFor(token: Any?): Boolean {
+  val container = container ?: return false
+  return !hasAnimator && container.token == token
 }

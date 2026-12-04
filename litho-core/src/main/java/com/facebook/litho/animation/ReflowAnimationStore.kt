@@ -71,18 +71,26 @@ internal class ReflowAnimationStore(private val lithoTree: LithoTree) : ReflowPr
    * missing ones seeded at their committed size, stop departed ones. Targets are reconciled
    * separately via [retarget]. Call only on an actual key-set change — a same-set call needlessly
    * rebuilds (the extension preflights).
+   *
+   * A key minted without a target in [captured] was mounted from an animation frame's layout, after
+   * its tree let go of its animations: its readers are told to lay it out again, so a layout
+   * captures where it's headed.
    */
   @MainThread
-  override fun rebuildKeySet(liveSeeds: ScatterMap<GlobalKey, IntSize>) {
+  override fun rebuildKeySet(
+      liveSeeds: ScatterMap<GlobalKey, IntSize>,
+      captured: ScatterMap<GlobalKey, IntSize>?,
+  ) {
     val next = MutableScatterMap<GlobalKey, ReflowGeneration.Entry>(liveSeeds.size)
     liveSeeds.forEach { key, seed ->
-      next[key] = current.entry(key) ?: mint(key, seed)
+      next[key] =
+          current.entry(key)
+              ?: mint(key, seed).also { entry ->
+                if (captured?.contains(key) != true) entry.value.invalidateReaders()
+              }
     }
     current.forEachEntry { key, entry ->
-      if (key !in liveSeeds) {
-        entry.value.stop()
-        entry.driver.stop()
-      }
+      if (key !in liveSeeds) release(entry)
     }
     if (next.isNotEmpty()) ensureBackstop()
     current = if (next.isEmpty()) ReflowGeneration.EMPTY else ReflowGeneration(next)
@@ -112,6 +120,68 @@ internal class ReflowAnimationStore(private val lithoTree: LithoTree) : ReflowPr
     // observing
     // the new target is guaranteed to also observe the animator update above.
     entry.targetSize = target
+  }
+
+  /**
+   * Reconciles reflow container [key] with a mounted layout that captured [target] and [content],
+   * or neither when it was this container's animation frame: records the content, carries the
+   * destination's placement on ([ContentPlacement.next]), retargets the size when the target moved,
+   * and reports the mounted size to the spec's observer.
+   *
+   * A target the [ContainerSizeSpec.token] doesn't explain, reached while the size is at rest, is
+   * followed at once unless the spec [ContainerSizeSpec.animatesContentChanges]. The layout already
+   * laid the container out there, so nothing moves; if it read the store before the last token
+   * mounted and held the container instead, the snap's one frame lays it out again.
+   *
+   * A container that has never reconciled with a captured target doesn't know where it's headed, so
+   * it reports nothing until one is captured ([rebuildKeySet]).
+   */
+  @MainThread
+  override fun reconcileContainer(
+      key: GlobalKey,
+      target: IntSize?,
+      content: ContainerContent?,
+      committedSize: IntSize,
+      spec: ContainerSizeSpec,
+  ) {
+    val entry = current.entry(key) ?: return
+    val value = entry.value
+    val container =
+        entry.container
+            ?: run {
+              target ?: return
+              ContainerState(NO_TOKEN).also { container ->
+                entry.container = container
+                value.onComplete = { container.observer?.onSizeSettled() }
+              }
+            }
+    if (content != null) container.content = content
+    val observer = spec.observer
+    if (container.observer !== observer) {
+      container.observer?.onSizeReleased()
+      container.observer = observer
+    }
+    entry.driver.bind(spec.playback)
+    container.placement =
+        ContentPlacement.next(
+            container.placement,
+            spec.contentAnchor,
+            target ?: entry.targetSize,
+            value.currentValueRaw,
+            value.hasAnimator,
+        )
+    if (target != null && target != entry.targetSize) {
+      val follows = !spec.animatesContentChanges && entry.isAtRestFor(spec.token)
+      val initial = if (value.hasAnimator) value.currentValueRaw else committedSize
+      retarget(
+          key,
+          target,
+          committedSize,
+          if (follows) snap() else spec.transform.createAnimationSpec(initial, target),
+      )
+    }
+    container.token = spec.token
+    observer?.onSizeMounted(spec.token, entry.hasAnimator)
   }
 
   /**
@@ -145,11 +215,18 @@ internal class ReflowAnimationStore(private val lithoTree: LithoTree) : ReflowPr
   }
 
   private fun stopAndClear() {
-    current.forEachEntry { _, entry ->
-      entry.value.stop()
-      entry.driver.stop()
-    }
+    current.forEachEntry { _, entry -> release(entry) }
     current = ReflowGeneration.EMPTY
+  }
+
+  private fun release(entry: ReflowGeneration.Entry) {
+    entry.value.stop()
+    entry.driver.unmount()
+    val container = entry.container ?: return
+    container.observer?.let { observer ->
+      container.observer = null
+      observer.onSizeReleased()
+    }
   }
 
   private fun mint(key: GlobalKey, seed: IntSize): ReflowGeneration.Entry =
@@ -180,6 +257,9 @@ internal fun reflowStateId(treeId: Int, key: GlobalKey): StateId =
 
 /** Whether this is a reflow node's animated-size id, as minted by [reflowStateId]. */
 internal fun StateId.isReflowStateId(): Boolean = hookGlobalKey.hookKey == REFLOW_HOOK_KEY
+
+/** A container's token before it first reconciles; equal to no real token. */
+private val NO_TOKEN = Any()
 
 private const val REFLOW_HOOK_KEY = "style-transition-reflow-size"
 private const val REFLOW_LABEL = "reflow"

@@ -16,6 +16,7 @@
 
 package com.facebook.litho.animation
 
+import android.view.View.MeasureSpec
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
@@ -45,7 +46,8 @@ class AnimatedVisibilityTest {
 
   @Rule @JvmField val lithoTestRule = LithoTestRule()
 
-  @Rule @JvmField val animationRule = LithoAnimationTestRule { lithoTestRule.idle() }
+  // Size effects resize the root, which the view traversal lays out and mounts.
+  @Rule @JvmField val animationRule = LithoAnimationTestRule { lithoTestRule.idleAndLayout() }
 
   private val linearFade = tween<Float>(duration = 1_000.ms, easing = Easing.Linear)
 
@@ -131,7 +133,7 @@ class AnimatedVisibilityTest {
   }
 
   @Test
-  fun `spring slide and size keep the final progress before publishing their endpoints`() {
+  fun `spring slide and size both settle before reporting and removing`() {
     val settled = mutableListOf<Boolean>()
     fun container(visible: Boolean) = AnimatedVisibility(
         visible = visible,
@@ -144,26 +146,164 @@ class AnimatedVisibilityTest {
     }
     val testView = lithoTestRule.render { container(false) }
     testView.setRoot(container(true))
-    animationRule.advanceBy(650.ms)
+    animationRule.advanceBy(100.ms)
     val wrapper = checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG))
-    assertThat(wrapper.translationX).isGreaterThan(0.5f).isLessThan(2f)
-    assertThat(checkNotNull(wrapper.clipBounds).width()).isLessThan(wrapper.width)
+    assertThat(wrapper.translationX).isGreaterThan(0f)
+    // The root's width is exact, so only its height can follow the size.
+    assertThat(wrapper.height).isGreaterThan(0).isLessThan(50)
     assertThat(settled).isEmpty()
-    animationRule.advanceBy(50.ms)
+    animationRule.advanceBy(2_000.ms)
     assertThat(wrapper.translationX).isZero()
-    assertThat(wrapper.clipBounds).isNull()
+    assertThat(wrapper.height).isEqualTo(50)
     assertThat(settled).containsExactly(true)
 
     testView.setRoot(container(false))
-    animationRule.advanceBy(650.ms)
+    animationRule.advanceBy(100.ms)
     assertThat(testView.findComponent(Marker::class)).isNotNull()
     assertThat(settled).containsExactly(true)
-    animationRule.advanceBy(50.ms)
+    animationRule.advanceBy(2_000.ms)
     assertThat(testView.findComponent(Marker::class)).isNull()
     assertThat(settled).containsExactly(true, false)
   }
 
+  @Test
+  fun `a root container expands from nothing`() {
+    fun container(visible: Boolean) = AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(1_000.ms, easing = Easing.Linear)),
+        style = Style.viewTag(WRAPPER_TAG),
+    ) {
+      Marker()
+    }
+    val testView = lithoTestRule.render { container(false) }
+    testView.setRoot(container(true))
+    lithoTestRule.idleAndLayout()
+    // Nothing is visible yet, but the entrance still mounts, which starts the animation.
+    assertThat(testView.lithoView.height).isEqualTo(0)
+
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.lithoView.height).isBetween(20, 30)
+    animationRule.advanceBy(1_000.ms)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG)).height).isEqualTo(50)
+  }
+
+  @Test
+  fun `completed size entrance does not replay on detached remeasurement`() {
+    val settled = mutableListOf<Boolean>()
+    fun container(visible: Boolean) = Column {
+      child(
+          AnimatedVisibility(
+              visible = visible,
+              enter = expandVertically(tween(1_000.ms, easing = Easing.Linear)),
+              exit = shrinkVertically(200.ms),
+              onSettled = { settled.add(it) },
+          ) {
+            Marker()
+          },
+      )
+      child(Row(style = Style.width(50.px).height(10.px).viewTag("sibling")))
+    }
+
+    val testView = lithoTestRule.render(widthPx = 300) { container(false) }
+    fun siblingTop() = checkNotNull(testView.findViewWithTagOrNull("sibling")).top
+    testView.setRoot(container(true))
+    animationRule.advanceBy(1_500.ms)
+    assertThat(siblingTop()).isEqualTo(50)
+
+    val host = testView.lithoView
+    val tree = testView.componentTree
+    val width = MeasureSpec.makeMeasureSpec(320, MeasureSpec.EXACTLY)
+    val height = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+    host.componentTree = null
+    tree.setSizeSpec(width, height)
+    lithoTestRule.idle()
+    testView.setSizeSpecs(width, height)
+    host.componentTree = tree
+    lithoTestRule.idleAndLayout()
+    assertThat(siblingTop()).isEqualTo(50)
+    animationRule.advanceBy(100.ms)
+    assertThat(siblingTop()).isEqualTo(50)
+    assertThat(settled).containsExactly(true)
+
+    testView.setRoot(container(false))
+    animationRule.advanceBy(1_000.ms)
+    assertThat(siblingTop()).isZero()
+    testView.setRoot(container(true))
+    animationRule.advanceBy(500.ms)
+    assertThat(siblingTop()).isGreaterThan(0).isLessThan(50)
+    animationRule.advanceBy(1_000.ms)
+    assertThat(settled).containsExactly(true, false, true)
+  }
+
+  @Test
+  fun `an empty mount reconciles an intervening container token change at the same size`() {
+    val testView = renderWithSettledZeroHeightCapture()
+    val layout = checkNotNull(testView.componentTree.mainThreadLayoutState)
+    val captures = checkNotNull(layout.reflowCaptures)
+    val key = buildList { captures.targetSizes.forEach { key, _ -> add(key) } }.single()
+    val size = checkNotNull(captures.targetSizes[key])
+    val spec = checkNotNull(layout.styleTransitionTargets.single().data.spec.container)
+    val provider = checkNotNull(layout.resolveResult.context.lithoTree).reflowProvider
+
+    // Stand in for another layout mounting a different token after this capture.
+    provider.reconcileContainer(
+        key,
+        size,
+        captures.contentOf(key),
+        size,
+        spec.copy(token = EnterExitState.AfterExit),
+    )
+
+    val host = testView.lithoView
+    host.setMountStateDirty()
+    host.mountComponentIfNeeded()
+
+    assertThat(provider.reflowView.isAtRestFor(key, spec.token)).isTrue()
+  }
+
+  @Test
+  fun `an empty remount does not recreate a released reflow store`() {
+    val testView = renderWithSettledZeroHeightCapture()
+    val tree = testView.componentTree
+    val layout = checkNotNull(tree.mainThreadLayoutState)
+    val provider = checkNotNull(layout.resolveResult.context.lithoTree).reflowProvider
+    assertThat(provider.reflowView.isEmpty).isFalse()
+
+    val host = testView.lithoView
+    host.setComponentTree(null, true)
+    assertThat(provider.reflowView.isEmpty).isTrue()
+    host.componentTree = tree
+
+    host.mountComponentIfNeeded()
+    assertThat(provider.reflowView.isEmpty).isTrue()
+  }
+
   // --- Helpers ---
+
+  private fun renderWithSettledZeroHeightCapture() =
+      lithoTestRule
+          .render(widthPx = 300) {
+            Column {
+              child(
+                  AnimatedVisibility(visible = true, enter = expandVertically()) {
+                    Row(style = Style.width(50.px).height(0.px))
+                  },
+              )
+            }
+          }
+          .also { testView ->
+            lithoTestRule.idleAndLayout()
+            val tree = testView.componentTree
+            val width = MeasureSpec.makeMeasureSpec(320, MeasureSpec.EXACTLY)
+            val height = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            tree.setSizeSpec(width, height)
+            lithoTestRule.idle()
+            testView.setSizeSpecs(width, height)
+            val layout = checkNotNull(tree.mainThreadLayoutState)
+            assertThat(checkNotNull(layout.reflowCaptures).hasUnsettledSize).isFalse()
+            assertThat(testView.lithoView.height).isZero()
+          }
 
   private fun wrapped(visible: Boolean, exit: ExitTransition = fadeOut(linearFade)): Component =
       Column {

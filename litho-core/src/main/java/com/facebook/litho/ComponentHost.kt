@@ -97,6 +97,16 @@ open class ComponentHost(
   private var childDrawingOrder = IntArray(0)
   private var isChildDrawingOrderDirty = false
   private var inLayout = false
+
+  private var ownBoundsClip: Rect? = null
+
+  /** Clips both flattened drawables and child views to this host's current layout bounds. */
+  internal var clipsToOwnBounds: Boolean = false
+    set(value) {
+      field = value
+      if (value) updateOwnBoundsClip(width, height) else clipBounds = null
+    }
+
   /**
    * When a ViewGroup gets a child with duplicateParentState=true added to it, it forever sets a
    * flag (FLAG_NOTIFY_CHILDREN_ON_DRAWABLE_STATE_CHANGE) which makes the View crash if it ever has
@@ -954,7 +964,14 @@ open class ComponentHost(
     inLayout = false
   }
 
+  private fun updateOwnBoundsClip(width: Int, height: Int) {
+    val bounds = ownBoundsClip ?: Rect().also { ownBoundsClip = it }
+    bounds.set(0, 0, width, height)
+    clipBounds = bounds
+  }
+
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    if (clipsToOwnBounds) updateOwnBoundsClip(w, h)
     if (pivotXPercent != UNSET && pivotYPercent != UNSET) {
       updatePivots()
     }

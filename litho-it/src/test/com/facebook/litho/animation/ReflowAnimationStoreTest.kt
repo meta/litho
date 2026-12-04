@@ -110,7 +110,7 @@ class ReflowAnimationStoreTest {
     val first = checkNotNull(reflowStore.peek(key))
     // A rebuild that keeps the key reuses its existing entry by identity (seed ignored for
     // survivors).
-    reflowStore.rebuildKeySet(mutableScatterMapOf(key to IntSize(2, 2)))
+    reflowStore.rebuildKeySet(mutableScatterMapOf(key to IntSize(2, 2)), captured = null)
     val second = checkNotNull(reflowStore.peek(key))
     assertThat(first).isSameAs(second)
   }
@@ -133,6 +133,7 @@ class ReflowAnimationStoreTest {
 
     reflowStore.rebuildKeySet(
         mutableScatterMapOf(),
+        captured = null,
     ) // no live keys → the running value is stopped + dropped
     assertThat(reflowStore.peek(key)).isNull()
   }
@@ -144,7 +145,7 @@ class ReflowAnimationStoreTest {
     val reflowStore = checkNotNull(store)
     val key = checkNotNull(capturedKey)
 
-    reflowStore.rebuildKeySet(mutableScatterMapOf(key to IntSize(100, 100)))
+    reflowStore.rebuildKeySet(mutableScatterMapOf(key to IntSize(100, 100)), captured = null)
     assertThat(reflowStore.peek(key)).isNotNull
   }
 
@@ -192,8 +193,10 @@ class ReflowAnimationStoreTest {
       val key = context.globalKey
       capturedKey = key
       val reflowStore = store ?: ReflowAnimationStore(lithoTree).also { store = it }
-      if (key !in reflowStore)
-          reflowStore.rebuildKeySet(mutableScatterMapOf(key to IntSize(100, 100)))
+      if (key !in reflowStore) {
+        val seeds = mutableScatterMapOf(key to IntSize(100, 100))
+        reflowStore.rebuildKeySet(seeds, captured = seeds)
+      }
       val size = checkNotNull(reflowStore.peek(key))
       return Column(style = Style.width(100.px)) {
         child(Row(style = Style.size(size).backgroundColor(Color.RED).viewTag(GROW_TAG)))

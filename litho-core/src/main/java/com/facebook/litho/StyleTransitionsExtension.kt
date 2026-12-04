@@ -78,10 +78,11 @@ internal object StyleTransitionsExtension :
    * nodes enter or leave, one batched [ReflowProvider.rebuildKeySet] (mint missing seeded, drop
    * departed) that lazily mints the store on first use — the preflight skips this when the key set
    * is unchanged, so a steady-state scroll allocates nothing; (2) a per-node leaf reconcile of each
-   * captured natural size in [LayoutState.reflowCaptures] against the provider's LIVE target,
-   * retargeting only on a genuine difference (the authoritative main-thread decision; a background
-   * walk may have observed a stale target). A commit where every reflow node was driving its own
-   * animation frame carries no captures, so step (2) finds nothing to reconcile.
+   * captured target in [LayoutState.reflowCaptures] against the provider's LIVE target, retargeting
+   * only on a genuine difference (the authoritative main-thread decision; a background walk may
+   * have observed a stale target). A reflow container is reconciled too, captured or not, so its
+   * observer sees the mount. A commit where every reflow node was driving its own animation frame
+   * captures nothing; with an unchanged key set, it has nothing to reconcile.
    */
   private fun updateReflowAnimations(input: LayoutState?, lithoTree: LithoTree?) {
     input ?: return
@@ -107,20 +108,32 @@ internal object StyleTransitionsExtension :
       return
     }
 
+    val captures = input.reflowCaptures
+    if (keySetUnchanged && captures == null) return
+    val capturedTargetSizes = captures?.targetSizes
+
     // Structural change → one batched rebuild.
     if (!keySetUnchanged) {
       val liveSeeds = MutableScatterMap<GlobalKey, IntSize>(liveCount)
       forEachReflowTarget(input) { key, target -> liveSeeds[key] = committedSize(target) }
-      provider.rebuildKeySet(liveSeeds)
+      provider.rebuildKeySet(liveSeeds, capturedTargetSizes)
     }
 
-    // Reconcile each captured natural against the live target — a leaf update, no rebuild.
-    val naturalTargetSizes = input.reflowCaptures?.targetSizes ?: return
+    // Reconcile each captured target against the live one — a leaf update, no rebuild.
     forEachReflowTarget(input) { key, target ->
-      val natural = naturalTargetSizes[key] ?: return@forEachReflowTarget
-      if (natural != provider.targetSizeOf(key)) {
+      val captured = capturedTargetSizes?.get(key)
+      val container = target.data.spec.container
+      if (container != null) {
+        provider.reconcileContainer(
+            key,
+            captured,
+            captures?.contentOf(key),
+            committedSize(target),
+            container,
+        )
+      } else if (captured != null && captured != provider.targetSizeOf(key)) {
         val spec = boundsSpec(target) ?: return@forEachReflowTarget
-        provider.retarget(key, natural, committedSize(target), spec)
+        provider.retarget(key, captured, committedSize(target), spec)
       }
     }
   }
@@ -132,12 +145,14 @@ internal object StyleTransitionsExtension :
 
     // Another mount may have changed the store after this layout read it.
     val view = input.resolveResult.context.lithoTree?.reflowProvider?.reflowView ?: return false
-    forEachReflowTarget(input) { key, _ ->
+    forEachReflowTarget(input) { key, target ->
       val captured = captures.targetSizes[key] ?: return@forEachReflowTarget
       // A key missing at capture already marked the layout unsettled. A key removed since then
       // has no live animation to reconcile.
       val liveTarget = view.targetSize(key) ?: return@forEachReflowTarget
       if (liveTarget != captured) return true
+      val container = target.data.spec.container
+      if (container != null && !view.isAtRestFor(key, container.token)) return true
     }
     return false
   }

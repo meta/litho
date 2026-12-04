@@ -1260,8 +1260,8 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
   /**
    * Whether to mount though nothing is visible, because a reflow animation in a layout not yet
-   * mounted waits on that mount to retarget towards a new size. The animated size may be what
-   * leaves nothing visible.
+   * mounted waits on that mount: to retarget towards a new size, to seed a container's entrance, or
+   * to report its size. The animated size may be what leaves nothing visible.
    */
   private fun reflowWaitingOnAnEmptyMount(currentVisibleArea: Rect): Boolean =
       currentVisibleArea.isEmpty &&
