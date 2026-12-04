@@ -42,8 +42,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * @param targetContentEnter How the new (target) content enters.
  * @param initialContentExit How the previous (outgoing) content exits.
- * @param sizeTransform Optional container size animation between content sizes. (Reserved — the
- *   default is visual-only; layout-affecting size animation is opt-in and gated on benchmarks.)
+ * @param sizeTransform Optional container size animation between the target contents' sizes.
  */
 @ExperimentalLithoApi
 class ContentTransform
@@ -54,9 +53,9 @@ internal constructor(
 )
 
 /**
- * Produces the animation of an [AnimatedContent] container's size between two content sizes, and
- * whether the container crops its content to that size. (Reserved for the opt-in, layout-affecting
- * size-morph path.)
+ * Animates an [AnimatedContent]'s layout size between its target contents' sizes, so its parent and
+ * siblings reflow every frame. The content keeps its own size throughout, placed by the container's
+ * content position. Create one with the [SizeTransform] function.
  */
 @ExperimentalLithoApi
 interface SizeTransform {
@@ -65,6 +64,31 @@ interface SizeTransform {
 
   /** The animation of the container's size from [initialSize] to [targetSize]. */
   fun createAnimationSpec(initialSize: IntSize, targetSize: IntSize): FiniteAnimationSpec<IntSize>
+}
+
+/**
+ * A [SizeTransform] animating with the spec [sizeAnimationSpec] makes for the sizes it moves
+ * between, cropping the content to the animated size when [clip] is set.
+ */
+@ExperimentalLithoApi
+fun SizeTransform(
+    clip: Boolean = true,
+    sizeAnimationSpec: (initialSize: IntSize, targetSize: IntSize) -> FiniteAnimationSpec<IntSize> =
+        { _, _ ->
+          spring()
+        },
+): SizeTransform = DefaultSizeTransform(clip, sizeAnimationSpec)
+
+@ExperimentalLithoApi
+private data class DefaultSizeTransform(
+    override val clip: Boolean,
+    val sizeAnimationSpec:
+        (initialSize: IntSize, targetSize: IntSize) -> FiniteAnimationSpec<IntSize>,
+) : SizeTransform {
+  override fun createAnimationSpec(
+      initialSize: IntSize,
+      targetSize: IntSize,
+  ): FiniteAnimationSpec<IntSize> = sizeAnimationSpec(initialSize, targetSize)
 }
 
 /**
@@ -88,13 +112,22 @@ internal constructor(
   /** How the outgoing content exits. Last assignment wins; defaults to no exit animation. */
   var exit: ExitTransition = ExitTransition.None
 
+  /**
+   * Animates the container's layout size between the contents' sizes; the default, `null`, sizes it
+   * to the target content at once. With one, [enter] and [exit] size effects are ignored.
+   */
+  var sizeTransform: SizeTransform? = null
+
   /** True if this transition is from `this` value to [target]. */
   infix fun T.isTransitioningTo(target: T): Boolean =
       this == initialState && target == this@AnimatedContentTransitionScope.targetState
 
   @PublishedApi
-  internal fun buildContentTransform(): ContentTransform =
-      ContentTransform(targetContentEnter = enter, initialContentExit = exit)
+  internal fun buildContentTransform(): ContentTransform = ContentTransform(
+      targetContentEnter = enter,
+      initialContentExit = exit,
+      sizeTransform = sizeTransform,
+  )
 }
 
 /**
@@ -110,23 +143,25 @@ internal constructor(
  * child(AnimatedContent(targetState = page) { p -> PageContent(p) })
  * ```
  *
- * Note: the default is **visual-only** (no layout-affecting size animation). `SizeTransform` is
- * part of the API surface but the size-morph path is opt-in and not yet wired (pending perf
- * validation); the container currently sizes to the target content.
+ * The container sizes to the target content at once, unless the transition sets a
+ * [AnimatedContentTransitionScope.sizeTransform], which animates its layout size so its parent and
+ * siblings reflow every frame.
  *
  * @param targetState The state whose content should currently be shown.
  * @param transitionSpec Declares the transition via [AnimatedContentTransitionScope.enter] /
  *   [AnimatedContentTransitionScope.exit]. Defaults to a cross-fade.
  * @param contentKey Identity for a state's content; reusing a key preserves the slot and its
  *   motion. Keys must have stable equality and hash codes while retained.
- * @param contentPosition Alignment of overlapping content.
+ * @param contentPosition Alignment of overlapping content, and where it sits in the container while
+ *   a [SizeTransform] moves the container's size.
  * @param style Style applied to the container.
  * @param label Debug label for the underlying transitions.
- * @param onSettled Called asynchronously for the latest committed target after its enter and all
- *   retained exits settle and removal has been requested. Content-key changes notify even without
- *   motion. Same-key payload updates do not create notifications; an outstanding completion uses
- *   the latest committed payload and callback. Initial content is silent. Nested animations are
- *   excluded. Does not guarantee physical unmount or draw.
+ * @param onSettled Called asynchronously for the latest committed target after its enter, all
+ *   retained exits and any size transform settle and removal has been requested. Content-key
+ *   changes notify even without motion. Same-key payload updates notify only when the size
+ *   transform moves the container; an outstanding completion uses the latest committed payload and
+ *   callback. Initial content is silent. Nested animations are excluded. Does not guarantee
+ *   physical unmount or draw.
  * @param playback Optional durable control of all retained enter and exit animations.
  * @param content Builder for the content of a given state.
  */
@@ -162,6 +197,7 @@ class AnimatedContent<T>(
     val current = requested.withIdentities(identities)
     val needsPreparation = current !== retained
     val completion = useAnimatedContentSettlement<T>(targetKey)
+    val sizeSettlement = useContainerSizeSettlement(entered = true)
 
     // Initial content uses resting values; only later targets play an enter transition.
     val hasStarted = useState { false }
@@ -176,16 +212,39 @@ class AnimatedContent<T>(
       retainedContent.update { it.acceptCommitted(eligible) }
       null
     }
-    useEffect(current, onSettled, context) {
-      completion.commit(current, onSettled, context)
-      null
-    }
-
     val slots = current.slots
     val transform =
         AnimatedContentTransitionScope(current.initialState, targetState)
             .apply(transitionSpec)
             .buildContentTransform()
+    val sizeTransform = transform.sizeTransform
+    useEffect(current, onSettled, context, sizeTransform != null) {
+      completion.commit(
+          current,
+          onSettled,
+          context,
+          sizeSettlement.takeIf { sizeTransform != null },
+      )
+      null
+    }
+
+    var enter = transform.targetContentEnter
+    var exit = transform.initialContentExit
+    var containerStyle = style
+    if (sizeTransform != null) {
+      // The container animates size; the slots inside it don't.
+      enter = EnterTransition(enter.data.copy(changeSize = null))
+      exit = ExitTransition(exit.data.copy(changeSize = null))
+      containerStyle =
+          containerStyle.containerSize(
+              ContainerSizeSpec(
+                  transform = sizeTransform,
+                  token = targetKey,
+                  observer = sizeSettlement,
+                  playback = playback,
+              ),
+          )
+    }
 
     // Iterate the active states in reverse so the target (last) is declared FIRST — it stays in
     // normal flow and sizes the container, while the outgoing slots follow as absolute overlays.
@@ -194,7 +253,7 @@ class AnimatedContent<T>(
     return StackLayout(
         alignItems = contentPosition.toAlignItems(),
         justifyContent = contentPosition.toJustifyContent(),
-        style = style,
+        style = containerStyle,
     ) {
       for (i in slots.indices.reversed()) {
         val slot = slots[i]
@@ -203,8 +262,8 @@ class AnimatedContent<T>(
             component =
                 AnimatedContentSlot(
                     state = slot.state,
-                    enter = transform.targetContentEnter,
-                    exit = transform.initialContentExit,
+                    enter = enter,
+                    exit = exit,
                     isTarget = isTarget,
                     identity = checkNotNull(slot.identity),
                     animateEnter = hasStarted.value,
@@ -304,6 +363,7 @@ private fun <T> ComponentScope.useAnimatedContentSettlement(
 private class AnimatedContentSettlement<T>(initialKey: Any?) {
   private val settlement = AnimationSettlement(initialKey)
   private var content: AnimatedContentState<T>? = null
+  private var size: ContainerSizeSettlement? = null
   private var onSettled: ((T) -> Unit)? = null
   private val reportSettled: (Any?) -> Unit = { key ->
     val slot = checkNotNull(content).slots.last()
@@ -316,10 +376,22 @@ private class AnimatedContentSettlement<T>(initialKey: Any?) {
       content: AnimatedContentState<T>,
       onSettled: ((T) -> Unit)?,
       context: ComponentContext,
+      size: ContainerSizeSettlement?,
   ) {
     this.content = content
     this.onSettled = onSettled
+    this.size?.onChanged = null
+    this.size = size
+    size?.onChanged = ::onSizeChanged
     settlement.commit(content.slots.last().key, reportSettled, context)
+    checkCompletion()
+  }
+
+  /** Size motion for the committed target is owned motion: it reports, even under the same key. */
+  @MainThread
+  private fun onSizeChanged() {
+    val slots = content?.slots ?: return
+    if (size?.isAnimatingFor(slots.last().key) == true) settlement.restart()
     checkCompletion()
   }
 
@@ -336,6 +408,7 @@ private class AnimatedContentSettlement<T>(initialKey: Any?) {
     if (!settlement.isPending) return
     val slots = content?.slots ?: return
     if (slots.last().identity?.hasEntered != true) return
+    if (size?.isSettledFor(slots.last().key) == false) return
     for (i in 0 until slots.lastIndex) {
       if (slots[i].identity?.hasExited != true) return
     }
@@ -345,6 +418,8 @@ private class AnimatedContentSettlement<T>(initialKey: Any?) {
   @MainThread
   fun unmount() {
     content = null
+    size?.onChanged = null
+    size = null
     onSettled = null
     settlement.unmount()
   }

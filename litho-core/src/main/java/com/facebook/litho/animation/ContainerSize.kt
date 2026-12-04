@@ -19,6 +19,7 @@
 package com.facebook.litho.animation
 
 import androidx.annotation.MainThread
+import androidx.collection.ScatterMap
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
 import com.facebook.litho.ComponentHost
 import com.facebook.litho.ComponentScope
@@ -36,15 +37,19 @@ import kotlin.math.roundToInt
  * every frame, while its content keeps the size it would have at rest. The content is cropped to
  * the container's bounds if the spec's [SizeTransform.clip] is set, and never squeezed.
  *
- * The first child is the destination: it decides where the container is headed, and keeps the size
- * it would lay out at while the container is held at another size. With a
- * [ContainerSizeSpec.contentAnchor] it is placed against that anchor, unless it declares its own
- * position type or position; otherwise the container places it. The anchor assumes the container
- * lays its destination out at the start of its main axis, as a single-child row or column does.
- * Later children are laid out as any child.
+ * Each child keeps a size of its own while the container is held at a size other than the one it
+ * would lay out at:
+ * - The first child is the destination: it decides where the container is headed, and is laid out
+ *   at the size it would lay out at. With a [ContainerSizeSpec.contentAnchor] it is placed against
+ *   that anchor, unless it declares its own position type or position; otherwise the container
+ *   places it. The anchor assumes the container lays its destination out at the start of its main
+ *   axis, as a single-child row or column does.
+ * - Each later child is content the container retains, such as content on its way out. It keeps the
+ *   size it last had as the destination, and the container places it. One never laid out as the
+ *   destination is laid out as any child.
  *
- * The destination is told apart by its key. One that is a reflow node itself keeps the size its own
- * animation gives it.
+ * Children are told apart by their keys. A child that is a reflow node itself keeps the size its
+ * own animation gives it.
  *
  * The container animates to its natural size, adjusted by [ContainerSizeSpec.targetContentSize]:
  * its content box's natural size maps to the size it animates to, and the container follows by the
@@ -135,10 +140,10 @@ internal data class FixedSizeTransform(
 }
 
 /**
- * How a reflow container laid out at rest, as a layout captured it before holding the container:
- * the container at [size], inside [insets] (its padding and border, across and down); its
- * destination, [destinationKey], at [destinationSize], [destinationStart] and [destinationTop] into
- * its content box past the destination's margins.
+ * How a reflow container's children laid out at rest, as a layout captured it before holding the
+ * container: the container at [size], inside [insets] (its padding and border, across and down);
+ * its destination, [destinationKey], at [destinationSize], [destinationStart] and [destinationTop]
+ * into its content box past the destination's margins; and the size each child it retains keeps.
  */
 @DataClassGenerate
 internal data class ContainerContent(
@@ -148,7 +153,12 @@ internal data class ContainerContent(
     val destinationSize: IntSize,
     val destinationStart: Int,
     val destinationTop: Int,
-)
+    private val retained: ScatterMap<GlobalKey, IntSize>? = null,
+) {
+  /** The size child [key] lays out at, as the destination or retained; `null` if it has none. */
+  fun sizeOf(key: GlobalKey): IntSize? =
+      if (key == destinationKey) destinationSize else retained?.get(key)
+}
 
 /**
  * Where a reflow container places its anchored destination while its size moves towards [target]:
@@ -295,6 +305,9 @@ internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver
 
   /** Whether a layout carrying [token] mounted the container's size, and it is at rest. */
   @MainThread fun isSettledFor(token: Any?): Boolean = mountedToken == token && !isAnimating
+
+  /** Whether a layout carrying [token] mounted the container's size, and it is still moving. */
+  @MainThread fun isAnimatingFor(token: Any?): Boolean = mountedToken == token && isAnimating
 
   override fun onSizeMounted(token: Any?, animating: Boolean) {
     hasEntered = true

@@ -184,7 +184,12 @@ internal class YogaTreeBuilder(
 
   /** The root's capture in the latest box, before its descendants are pinned. */
   internal fun laidOutCapture(size: IntSize): ReflowCapture =
-      naturalRootCapture ?: ReflowContainerLayout.captureOf(checkNotNull(tree), size)
+      naturalRootCapture
+          ?: ReflowContainerLayout.captureOf(
+              checkNotNull(tree),
+              size,
+              checkNotNull(context.renderContext).reflow.readView,
+          )
 
   /**
    * Lays [tree] out within [box], in place: its border box within [BoxConstraints.borderBox], with
@@ -206,7 +211,11 @@ internal class YogaTreeBuilder(
                   box.containerHold == null &&
                   context.renderContext?.reflow?.frameSize(node.tailComponentKey) == null
           ) {
-            ReflowContainerLayout.captureOf(tree, IntSize(tree.width, tree.height))
+            ReflowContainerLayout.captureOf(
+                tree,
+                IntSize(tree.width, tree.height),
+                checkNotNull(context.renderContext).reflow.readView,
+            )
           } else {
             null
           }

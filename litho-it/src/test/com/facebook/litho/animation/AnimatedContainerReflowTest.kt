@@ -28,6 +28,7 @@ import com.facebook.litho.core.height
 import com.facebook.litho.core.padding
 import com.facebook.litho.core.width
 import com.facebook.litho.flexbox.alignSelf
+import com.facebook.litho.layout.ContentPosition
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.testing.LithoAnimationTestRule
@@ -36,6 +37,7 @@ import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.useState
 import com.facebook.litho.view.viewTag
+import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.SizeConstraints
 import com.facebook.rendercore.ms
 import com.facebook.rendercore.px
@@ -48,9 +50,9 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.LooperMode
 
 /**
- * Layout-affecting container sizes: [AnimatedVisibility]'s expand/shrink, and the same effects on
- * [AnimatedContent]'s content, animate the container's layout size, so siblings reflow every frame,
- * while the content keeps its full size.
+ * Layout-affecting container sizes: [AnimatedVisibility] expand/shrink and [AnimatedContent]'s
+ * [SizeTransform] animate the container's layout size, so siblings reflow every frame, while the
+ * content keeps its full size.
  */
 @OptIn(ExperimentalLithoApi::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -134,6 +136,89 @@ class AnimatedContainerReflowTest {
     // A quarter of the content, plus the container's own padding.
     assertThat(testView.view(CONTAINER).height).isBetween(45, 46)
     assertThat(testView.view(CONTENT).height).isEqualTo(100)
+  }
+
+  @Test
+  fun sizeTransform_reflowsSiblingBetweenContentSizes_andKeepsContentSize() {
+    val settled = mutableListOf<Int>()
+    val testView = lithoTestRule.render { content(target = 100, onSettled = { settled.add(it) }) }
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+
+    testView.setRoot(content(target = 200, onSettled = { settled.add(it) }))
+    animationRule.advanceBy(500.ms)
+    val height = testView.view(CONTAINER).height
+    assertThat(height).isBetween(140, 160)
+    assertThat(testView.view(SIBLING).top).isEqualTo(height)
+    assertThat(testView.view(contentTag(200)).height).isEqualTo(200)
+    assertThat(settled).isEmpty()
+
+    animationRule.advanceBy(1_000.ms)
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(testView.view(SIBLING).top).isEqualTo(200)
+    assertThat(settled).containsExactly(200)
+  }
+
+  @Test
+  fun withoutSizeTransform_theContainerTakesTheTargetSizeAtOnce_andPlacesItsContent() {
+    fun tree(target: Int) =
+        content(target, sizeTransform = null, contentPosition = ContentPosition.TopCenter)
+    val testView = lithoTestRule.render { tree(100) }
+    lithoTestRule.idleAndLayout()
+    // The container is 300 wide; the 100 wide content sits in its middle, not stretched.
+    assertThat(testView.view(contentTag(100)).width).isEqualTo(100)
+    assertThat(testView.view(contentTag(100)).left).isEqualTo(100)
+
+    testView.setRoot(tree(200))
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(testView.view(SIBLING).top).isEqualTo(200)
+  }
+
+  @Test
+  fun sizeTransform_animatesTargetContentResizedUnderTheSameKey_andReportsIt() {
+    resizeUnderOneKey(key = "same")
+  }
+
+  @Test
+  fun sizeTransform_animatesTargetContentResizedUnderANullKey_andReportsIt() {
+    resizeUnderOneKey(key = null)
+  }
+
+  private fun resizeUnderOneKey(key: Any?) {
+    val settled = mutableListOf<Int>()
+    fun tree(size: Int) =
+        Column(style = Style.width(300.px)) {
+          child(
+              AnimatedContent(
+                  targetState = size,
+                  transitionSpec = { sizeTransform = SizeTransform { _, _ -> linear() } },
+                  contentKey = { key },
+                  style = Style.viewTag(CONTAINER),
+                  onSettled = { settled.add(it) },
+              ) { size ->
+                Row(style = Style.width(size.px).height(size.px))
+              },
+          )
+          child(Row(style = Style.width(300.px).height(10.px).viewTag(SIBLING)))
+        }
+    val testView = lithoTestRule.render { tree(100) }
+    lithoTestRule.idleAndLayout()
+
+    testView.setRoot(tree(200))
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.view(CONTAINER).height).isBetween(140, 160)
+    assertThat(settled).isEmpty()
+    animationRule.advanceBy(1_000.ms)
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(settled).containsExactly(200)
+
+    // A payload refresh that moves nothing stays silent.
+    testView.setRoot(tree(200))
+    lithoTestRule.idleAndLayout()
+    assertThat(settled).containsExactly(200)
   }
 
   @Test
@@ -390,6 +475,49 @@ class AnimatedContainerReflowTest {
   }
 
   @Test
+  fun emptyContentAtTheRoot_stillReportsTheKeyChange() {
+    val settled = mutableListOf<Int>()
+    fun tree(state: Int) = AnimatedContent(
+        targetState = state,
+        transitionSpec = { sizeTransform = SizeTransform { _, _ -> linear() } },
+        onSettled = { settled.add(it) },
+    ) { _ ->
+      null
+    }
+    val testView = lithoTestRule.render { tree(1) }
+    lithoTestRule.idleAndLayout()
+
+    testView.setRoot(tree(2))
+    animationRule.advanceBy(1_500.ms)
+    lithoTestRule.idleAndLayout()
+    assertThat(settled).containsExactly(2)
+  }
+
+  @Test
+  fun aZeroSizedRoot_growsUnderTheSameKey_andReports() {
+    val settled = mutableListOf<Int>()
+    fun tree(height: Int) = AnimatedContent(
+        targetState = height,
+        contentKey = { Unit },
+        transitionSpec = { sizeTransform = SizeTransform { _, _ -> linear() } },
+        style = Style.width(100.px).viewTag(CONTAINER),
+        onSettled = { settled.add(it) },
+    ) {
+      Row(style = Style.width(100.px).height(it.px))
+    }
+    val testView = lithoTestRule.render { tree(0) }
+    lithoTestRule.idleAndLayout()
+
+    testView.setRoot(tree(100))
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.view(CONTAINER).height).isBetween(40, 60)
+    animationRule.advanceBy(1_000.ms)
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+    assertThat(settled).containsExactly(100)
+  }
+
+  @Test
   fun aYogaTreeMeasuredInTwoBoxes_releasesItsContentBetweenThem() {
     fun tree(visible: Boolean): Component {
       val childTree = Column {
@@ -420,6 +548,126 @@ class AnimatedContainerReflowTest {
     animationRule.advanceBy(500.ms)
     assertThat(testView.view(CONTENT).height).isEqualTo(80)
     assertThat(testView.view(CONTAINER).height).isBetween(30, 50)
+  }
+
+  @Test
+  fun remeasuredBeforeItsFirstMount_theContainerTakesTheLatestSize() {
+    val component = AnimatedContent(
+        targetState = Unit,
+        transitionSpec = { sizeTransform = SizeTransform { _, _ -> linear() } },
+    ) {
+      Layout(emptyList()) { _, constraints ->
+        val width = constraints.maxWidth
+        layout(width, if (width > 200) 20 else 80) {}
+      }
+    }
+    val testView = lithoTestRule.createTestLithoView()
+    testView.setRootAndSizeSpecSync(
+        component,
+        View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+    )
+    testView.measure()
+    assertThat(testView.lithoView.measuredHeight).isEqualTo(20)
+
+    testView.setSizeSpecs(
+        View.MeasureSpec.makeMeasureSpec(150, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+    )
+    testView.measure()
+    assertThat(testView.lithoView.measuredHeight).isEqualTo(80)
+  }
+
+  @Test
+  fun retargetWhilePaused_keepsTheVelocityAsWhilePlaying() {
+    val playback = AnimationPlayback(autoPlay = true)
+    val pausedVelocities = mutableListOf<Float>()
+    val playingVelocities = mutableListOf<Float>()
+    fun recordingSpec(velocities: MutableList<Float>): FiniteAnimationSpec<IntSize> =
+        object : FiniteAnimationSpec<IntSize> {
+          override fun createAnimator(
+              initialValue: IntSize,
+              targetValue: IntSize,
+              typeConverter: TypeConverter<IntSize>,
+              initialVelocity: AnimationVector?,
+          ): Animator<IntSize> {
+            velocities.add(initialVelocity?.get(1) ?: 0f)
+            return linear<IntSize>()
+                .createAnimator(initialValue, targetValue, typeConverter, initialVelocity)
+          }
+        }
+    val pausedSpec = recordingSpec(pausedVelocities)
+    val playingSpec = recordingSpec(playingVelocities)
+    fun tree(size: Int) =
+        Column(style = Style.width(300.px)) {
+          for (i in 0..1) {
+            child(
+                AnimatedContent(
+                    targetState = size,
+                    playback = if (i == 0) playback else null,
+                    transitionSpec = {
+                      sizeTransform = SizeTransform { _, _ ->
+                        if (i == 0) pausedSpec else playingSpec
+                      }
+                    },
+                    style = Style.viewTag("velocity-$i"),
+                ) {
+                  Row(style = Style.width(300.px).height(it.px))
+                },
+            )
+          }
+        }
+    val testView = lithoTestRule.render { tree(100) }
+    lithoTestRule.idleAndLayout()
+    testView.setRoot(tree(200))
+    animationRule.advanceBy(500.ms)
+    playback.pause()
+    pausedVelocities.clear()
+    playingVelocities.clear()
+
+    testView.setRoot(tree(300))
+    lithoTestRule.idleAndLayout()
+    assertThat(playingVelocities).isNotEmpty().allMatch { it != 0f }
+    assertThat(pausedVelocities).containsExactlyElementsOf(playingVelocities)
+  }
+
+  @Test
+  fun outgoingContent_keepsItsSizeWhileTheContainerShrinks() {
+    fun tree(size: Int) =
+        Column(style = Style.width(300.px), alignItems = YogaAlign.FLEX_START) {
+          child(
+              AnimatedContent(
+                  targetState = size,
+                  transitionSpec = {
+                    exit = fadeOut(tween(2_000.ms, easing = Easing.Linear))
+                    sizeTransform = SizeTransform { _, _ -> linear() }
+                  },
+                  style = Style.viewTag(CONTAINER),
+              ) { target ->
+                Column(style = Style.viewTag(contentTag(target))) {
+                  child(
+                      Layout(emptyList()) { _, constraints ->
+                        layout(minOf(target, constraints.maxWidth), 100) {}
+                      },
+                  )
+                }
+              },
+          )
+        }
+    val testView = lithoTestRule.render { tree(300) }
+    lithoTestRule.idleAndLayout()
+    assertThat(testView.view(contentTag(300)).width).isEqualTo(300)
+
+    testView.setRoot(tree(100))
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.view(CONTAINER).width).isBetween(190, 210)
+    assertThat(testView.view(contentTag(300)).width).isEqualTo(300)
+    assertThat(testView.view(contentTag(100)).width).isEqualTo(100)
+
+    // Settled before the exit ends, the container still doesn't squeeze the outgoing content.
+    animationRule.advanceBy(1_000.ms)
+    assertThat(testView.view(CONTAINER).width).isEqualTo(100)
+    assertThat(testView.view(contentTag(300)).width).isEqualTo(300)
   }
 
   @Test
@@ -749,6 +997,31 @@ class AnimatedContainerReflowTest {
               Column(style = Style.viewTag(CONTENT)) {
                 child(Row(style = Style.width(300.px).height(contentHeight.px)))
               }
+            },
+        )
+        child(Row(style = Style.width(300.px).height(10.px).viewTag(SIBLING)))
+      }
+
+  private fun content(
+      target: Int,
+      sizeTransform: SizeTransform? = SizeTransform { _, _ -> linear() },
+      contentPosition: ContentPosition = ContentPosition.TopStart,
+      onSettled: ((Int) -> Unit)? = null,
+  ): Component =
+      Column(style = Style.width(300.px)) {
+        child(
+            AnimatedContent(
+                targetState = target,
+                transitionSpec = {
+                  enter = EnterTransition.None
+                  exit = ExitTransition.None
+                  this.sizeTransform = sizeTransform
+                },
+                contentPosition = contentPosition,
+                style = Style.width(300.px).viewTag(CONTAINER),
+                onSettled = onSettled,
+            ) { size ->
+              Row(style = Style.width(size.px).height(size.px).viewTag(contentTag(size)))
             },
         )
         child(Row(style = Style.width(300.px).height(10.px).viewTag(SIBLING)))

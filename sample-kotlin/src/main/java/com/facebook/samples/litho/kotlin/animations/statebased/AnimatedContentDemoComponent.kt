@@ -24,6 +24,7 @@ import com.facebook.litho.ResourcesScope
 import com.facebook.litho.Style
 import com.facebook.litho.animation.AnimatedContent
 import com.facebook.litho.animation.Easing
+import com.facebook.litho.animation.SizeTransform
 import com.facebook.litho.animation.TransformOrigin
 import com.facebook.litho.animation.fadeIn
 import com.facebook.litho.animation.fadeOut
@@ -105,6 +106,7 @@ class AnimatedContentDemoComponent : KComponent() {
                                   transformOrigin = TransformOrigin.TopCenter,
                               )
                       exit = fadeOut(tween(90.ms, easing = Easing.FastOutLinearIn))
+                      sizeTransform = SizeTransform { _, _ -> tween(300.ms) }
                     },
                     label = "sample/content/card",
                 ) {

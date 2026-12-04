@@ -55,6 +55,17 @@ internal class AnimationSettlement<T>(initialTarget: T) {
     return initialCommit
   }
 
+  /**
+   * Starts a generation for the committed target, which new motion has made pending again. One
+   * already pending carries on, and one completed but not yet delivered is superseded.
+   */
+  @MainThread
+  fun restart() {
+    if (!isMounted || isPending) return
+    generation++
+    isPending = true
+  }
+
   @MainThread
   fun complete() {
     if (!isPending) return

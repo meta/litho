@@ -110,10 +110,9 @@ internal class ReflowAnimationStore(private val lithoTree: LithoTree) : ReflowPr
   ) {
     val entry = current.entry(key) ?: return
     // snapTo re-seeds an idle value silently (notify = false avoids a stray relayout racing the
-    // first
-    // frame); a running value keeps its in-flight value, preserving velocity across an
-    // interruption.
-    if (!entry.value.isRunning) entry.value.snapTo(committedSize, notify = false)
+    // first frame). A value with an animator, running, paused or not yet ticking, keeps its
+    // in-flight value, so its velocity carries across the interruption.
+    if (!entry.value.hasAnimator) entry.value.snapTo(committedSize, notify = false)
     entry.value.retarget(target, spec)
     entry.driver.updatePendingWork(entry.value.hasAnimator)
     // Written last: targetSize is the entry's cross-thread publication marker, so a reader

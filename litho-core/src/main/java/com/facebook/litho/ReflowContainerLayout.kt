@@ -16,6 +16,7 @@
 
 package com.facebook.litho
 
+import androidx.collection.MutableScatterMap
 import com.facebook.litho.YogaLayoutOutput.Companion.getYogaNode
 import com.facebook.litho.YogaLayoutOutput.Companion.layoutDirection
 import com.facebook.litho.YogaLayoutOutput.Companion.yogaLayoutOutput
@@ -34,13 +35,13 @@ import com.facebook.yoga.YogaValue
 
 /**
  * What a layout pass captures for a reflow node before holding it: the [target] it animates
- * towards, and for a reflow container with a destination, how it laid out at rest ([content]).
+ * towards, and for a reflow container with a destination, how its children laid out ([content]).
  */
 internal class ReflowCapture(val target: IntSize, val content: ContainerContent?)
 
 /**
  * Lays out reflow containers (`Style.containerSize`): reads how a container laid out at rest, and
- * holds its destination at the size it keeps while the container is held at another size. Shared by
+ * holds its children at the sizes they keep while the container is held at another size. Shared by
  * Yoga trees and by `Layout`s laying out a Yoga tree as a child.
  */
 internal object ReflowContainerLayout {
@@ -54,18 +55,28 @@ internal object ReflowContainerLayout {
    * container with a destination, its content. A container's target is
    * [ContainerSizeSpec.targetOf].
    */
-  fun captureOf(result: LithoLayoutResult, size: IntSize): ReflowCapture {
+  fun captureOf(
+      result: LithoLayoutResult,
+      size: IntSize,
+      reflowView: ReflowReadView,
+  ): ReflowCapture {
     if (!hasDestination(result)) return ReflowCapture(size, null)
     val container = checkNotNull(result.node.styleTransitionData?.spec?.container)
-    val content = contentOf(result, size)
+    val previous = reflowView.containerContent(result.node.tailComponentKey)
+    val content = contentOf(result, size, previous)
     return ReflowCapture(container.targetOf(size, content.insets), content)
   }
 
   /**
-   * How reflow container [result], with a destination, laid out at its natural [size]: where its
-   * destination, its first child, sits in its content box, past its margins, from the start edge.
+   * How reflow container [result]'s children laid out at its natural [size]: where its destination,
+   * its first child, sits in its content box, past its margins, from the start edge; and the size
+   * each later child keeps, as [previous], the content last captured, has it.
    */
-  private fun contentOf(result: LithoLayoutResult, size: IntSize): ContainerContent {
+  private fun contentOf(
+      result: LithoLayoutResult,
+      size: IntSize,
+      previous: ContainerContent?,
+  ): ContainerContent {
     val destination = result.getChildAt(0)
     val yogaNode = destination.getYogaNode()
     val start =
@@ -87,6 +98,15 @@ internal object ReflowContainerLayout {
             result.paddingTop -
             result.borderTop -
             FastMath.round(yogaNode.getLayoutMargin(YogaEdge.TOP))
+    var retained: MutableScatterMap<GlobalKey, IntSize>? = null
+    for (i in 1 until result.childCount) {
+      val key = result.getChildAt(i).node.headComponentKey
+      val keeps = previous?.sizeOf(key) ?: continue
+      val sizes =
+          retained
+              ?: MutableScatterMap<GlobalKey, IntSize>(result.childCount - 1).also { retained = it }
+      sizes[key] = keeps
+    }
     return ContainerContent(
         destinationKey = destination.node.headComponentKey,
         size = size,
@@ -98,6 +118,7 @@ internal object ReflowContainerLayout {
         destinationSize = IntSize(destination.width, destination.height),
         destinationStart = start,
         destinationTop = top,
+        retained = retained,
     )
   }
 
@@ -159,6 +180,12 @@ internal object ReflowContainerLayout {
     if (!yogaNode.getPosition(YogaEdge.TOP).isUndeclared()) {
       yogaNode.setPosition(YogaEdge.TOP, YogaConstants.UNDEFINED)
     }
+  }
+
+  /** Holds child [retained] at the [size] it keeps, or undoes that when it keeps none. */
+  fun holdRetained(retained: LithoLayoutResult, size: IntSize?) {
+    if (isReflowNode(retained)) return
+    if (size != null) pin(retained, size) else release(retained)
   }
 
   private fun isReflowNode(result: LithoLayoutResult): Boolean =

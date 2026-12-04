@@ -34,9 +34,9 @@ Animated containers animate content they render themselves. They are a good fit 
 
 Visual effects (`fadeIn`, `fadeOut`, `scaleIn`, `scaleOut`, and slides) are the default building blocks. They are ideal when the content should animate visually while the surrounding layout stays steady. Layout can still change at transition boundaries: `AnimatedVisibility` keeps exiting content laid out until its exit settles, then collapses it; `AnimatedContent` sizes itself to the target content.
 
-Size effects change layout as they run. Expand and shrink animate the container's layout size, so its parent and siblings reflow every frame. The content inside keeps its full size throughout: it's placed against the effect's anchor and cropped to the container unless the effect sets `clip = false`. Content that sets its own position or position type stays where the container puts it instead of following the anchor. Adding or removing a size effect doesn't reset the content's state.
+Size effects change layout as they run. Expand and shrink, and an `AnimatedContent` `sizeTransform`, animate the container's layout size, so its parent and siblings reflow every frame. The content inside keeps its full size throughout: it's placed against the effect's anchor (or `contentPosition`) and cropped to the container unless the effect sets `clip = false`. Content that sets its own position or position type stays where the container puts it instead of following the anchor. Adding or removing a size effect doesn't reset the content's state.
 
-A size effect runs as its layout mounts. While a view is off screen and not mounted, its size doesn't move and its completion waits; the effect plays once the view mounts again.
+A size effect runs as its layout mounts, whether or not the container itself is in view: content scrolled out of sight inside a view that's still showing keeps animating and reports completion. While a view is off screen and not mounted, its size doesn't move and its completion waits; the effect plays once the view mounts again.
 
 ## Enter and exit transitions
 
@@ -76,7 +76,9 @@ The card demo fades between pages and scales in the new content over a steady ba
 ```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/AnimatedContentDemoComponent.kt start=content_example_start end=content_example_end
 ```
 
-`enter` sets how the target content enters and `exit` how the previous content exits; anything you don't set defaults to `None` (an empty `transitionSpec = {}` swaps instantly with no animation). Reusing the same `contentKey` does not animate. The container sizes itself to the **target** content (the incoming content drives the container's size, not the outgoing one).
+`enter` sets how the target content enters and `exit` how the previous content exits; anything you don't set defaults to `None` (an empty `transitionSpec = {}` swaps instantly with no animation). Reusing the same `contentKey` does not play an enter or exit. The container sizes itself to the **target** content (the incoming content drives the container's size, not the outgoing one).
+
+Set `sizeTransform` to animate that size instead, as the example above does. The container's layout size then moves between the contents' sizes, including when the target content resizes under the same key, while each content keeps its own size, placed by `contentPosition`. Outgoing content keeps the size it had as the target until it leaves, however small the container gets. With a `sizeTransform`, the container animates size on its own, and size effects in `enter` and `exit` are ignored.
 
 ## Completion callbacks
 
@@ -86,7 +88,7 @@ Both containers accept an optional `onSettled` callback. It receives the latest 
 | --- | --- |
 | `AnimatedVisibility(true)` | All enter effects, including its size |
 | `AnimatedVisibility(false)` | All exit effects, including its size, and a request to remove retained content |
-| `AnimatedContent(targetState)` | The prepared target's enter effects, all retained outgoing exits, and requests to remove completed exits |
+| `AnimatedContent(targetState)` | The prepared target's enter effects, all retained outgoing exits, the `sizeTransform`, and requests to remove completed exits. A `sizeTransform` that moves the container for content resized under the same key reports too. |
 
 ```kotlin
 AnimatedVisibility(
@@ -102,9 +104,9 @@ AnimatedContent(
 
 Initial content is silent. A change of `visible` or `contentKey` notifies asynchronously on the main thread after animation invalidations flush, even without motion. Delivery uses the latest committed listener. A transition superseded before delivery, or a container unmounted before delivery, produces no notification for that transition.
 
-For `A -> B -> C`, C also waits for any still-exiting A content. Updating the payload under the same `contentKey` preserves content identity and animation progress without creating another notification. An outstanding completion receives the latest committed payload, including updates made after completion was queued. Callback-driven payload refreshes therefore do not produce more no-motion callbacks.
+For `A -> B -> C`, C also waits for any still-exiting A content. Updating the payload under the same `contentKey` preserves content identity and animation progress, and creates another notification only when a `sizeTransform` moves the container. An outstanding completion receives the latest committed payload, including updates made after completion was queued. Callback-driven payload refreshes therefore do not produce more no-motion callbacks.
 
-Nested animations and unrelated style transitions do not participate. Completion means removal has been requested; it does not guarantee that removal has committed, content has physically unmounted, or a frame has been drawn. The reserved container size-morph path is not implemented.
+Nested animations and unrelated style transitions do not participate. Completion means removal has been requested; it does not guarantee that removal has committed, content has physically unmounted, or a frame has been drawn.
 
 ## Container-relative slides
 

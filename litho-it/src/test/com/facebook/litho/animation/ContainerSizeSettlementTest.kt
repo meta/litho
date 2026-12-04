@@ -49,11 +49,14 @@ class ContainerSizeSettlementTest {
   fun aSizeYetToMount_isStillToCome() {
     val settlement = ContainerSizeSettlement(entered = false)
     assertThat(settlement.isSettledFor(TOKEN)).isFalse()
+    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
 
     settlement.onSizeMounted(TOKEN, animating = true)
-    assertThat(settlement.isSettledFor(TOKEN)).isFalse()
+    assertThat(settlement.isAnimatingFor(TOKEN)).isTrue()
+    assertThat(settlement.isAnimatingFor(OTHER)).isFalse()
     settlement.onSizeSettled()
     assertThat(settlement.isSettledFor(TOKEN)).isTrue()
+    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
   }
 
   @Test
