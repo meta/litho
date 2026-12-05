@@ -16,10 +16,11 @@
 
 package com.facebook.litho.animation
 
-import android.graphics.Rect
 import android.view.View
 import com.facebook.litho.Component
+import com.facebook.litho.ComponentHost
 import com.facebook.litho.ComponentScope
+import com.facebook.litho.ComponentTree
 import com.facebook.litho.KComponent
 import com.facebook.litho.Layout
 import com.facebook.litho.Style
@@ -61,8 +62,12 @@ class AnimatedContainerReflowTest {
 
   @Rule @JvmField val lithoTestRule = LithoTestRule()
 
+  private var layOutAfterFrame = true
+
   // Container frames resize the root, which the view traversal lays out and mounts.
-  @Rule @JvmField val animationRule = LithoAnimationTestRule { lithoTestRule.idleAndLayout() }
+  @Rule
+  @JvmField
+  val animationRule = LithoAnimationTestRule { if (layOutAfterFrame) lithoTestRule.idleAndLayout() }
 
   private fun <T> linear(): DurationBasedAnimationSpec<T> =
       tween(duration = 1_000.ms, easing = Easing.Linear)
@@ -81,18 +86,19 @@ class AnimatedContainerReflowTest {
     assertThat(testView.view(SIBLING).top).isEqualTo(0)
 
     animationRule.advanceBy(500.ms)
-    val container = testView.view(CONTAINER)
+    val container = testView.view(CONTAINER) as ComponentHost
     assertThat(container.height).isBetween(40, 60)
     assertThat(testView.view(SIBLING).top).isEqualTo(container.height)
     // The content is laid out at its full size, placed at the top, and cropped.
     assertThat(testView.view(CONTENT).height).isEqualTo(100)
     assertThat(testView.view(CONTENT).top).isEqualTo(0)
-    assertThat(container.clipBounds).isEqualTo(Rect(0, 0, container.width, container.height))
+    assertThat(container.clipsMountedContentToBounds).isTrue()
     assertThat(settled).isEmpty()
 
     animationRule.advanceBy(1_000.ms)
     lithoTestRule.idleAndLayout()
     assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+    assertThat(container.clipsMountedContentToBounds).isFalse()
     assertThat(testView.view(SIBLING).top).isEqualTo(100)
     assertThat(settled).containsExactly(true)
 
@@ -117,6 +123,29 @@ class AnimatedContainerReflowTest {
   }
 
   @Test
+  fun exitSizeEffectClipsUntilContentIsRemoved() {
+    fun tree(visible: Boolean) = visibility(
+        visible,
+        enter = fadeIn(linear()),
+        exit = fadeOut(linear()) + shrinkVertically(200.ms, targetHeight = { 20 }),
+    )
+    val testView = lithoTestRule.render { tree(visible = true) }
+    val container = testView.view(CONTAINER) as ComponentHost
+    assertThat(container.height).isEqualTo(100)
+    assertThat(container.clipsMountedContentToBounds).isFalse()
+
+    testView.setRoot(tree(visible = false))
+    animationRule.advanceBy(500.ms)
+    assertThat(container.height).isEqualTo(20)
+    assertThat(container.clipsMountedContentToBounds).isTrue()
+    assertThat(container.alpha).isBetween(0.1f, 0.9f)
+
+    animationRule.advanceBy(750.ms)
+    assertThat(testView.viewOrNull(CONTENT)).isNull()
+    assertThat(container.clipsMountedContentToBounds).isFalse()
+  }
+
+  @Test
   fun anExitWithoutClip_fadesTheContainer_andShrinksToItsTargetKeepingThePadding() {
     val exit =
         fadeOut(linear()) + shrinkVertically(linear(), clip = false, targetHeight = { it / 4 })
@@ -129,7 +158,7 @@ class AnimatedContainerReflowTest {
     testView.setRoot(tree(visible = false))
     animationRule.advanceBy(500.ms)
     val container = testView.view(CONTAINER)
-    assertThat(container.clipBounds).isNull()
+    assertThat((container as ComponentHost).clipsMountedContentToBounds).isFalse()
     assertThat(container.alpha).isGreaterThan(0f).isLessThan(1f)
 
     animationRule.advanceBy(499.ms)
@@ -143,19 +172,23 @@ class AnimatedContainerReflowTest {
     val settled = mutableListOf<Int>()
     val testView = lithoTestRule.render { content(target = 100, onSettled = { settled.add(it) }) }
     lithoTestRule.idleAndLayout()
-    assertThat(testView.view(CONTAINER).height).isEqualTo(100)
+    val container = testView.view(CONTAINER) as ComponentHost
+    assertThat(container.height).isEqualTo(100)
+    assertThat(container.clipsMountedContentToBounds).isFalse()
 
     testView.setRoot(content(target = 200, onSettled = { settled.add(it) }))
     animationRule.advanceBy(500.ms)
-    val height = testView.view(CONTAINER).height
+    val height = container.height
     assertThat(height).isBetween(140, 160)
+    assertThat(container.clipsMountedContentToBounds).isTrue()
     assertThat(testView.view(SIBLING).top).isEqualTo(height)
     assertThat(testView.view(contentTag(200)).height).isEqualTo(200)
     assertThat(settled).isEmpty()
 
     animationRule.advanceBy(1_000.ms)
     lithoTestRule.idleAndLayout()
-    assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(container.height).isEqualTo(200)
+    assertThat(container.clipsMountedContentToBounds).isFalse()
     assertThat(testView.view(SIBLING).top).isEqualTo(200)
     assertThat(settled).containsExactly(200)
   }
@@ -205,14 +238,23 @@ class AnimatedContainerReflowTest {
         }
     val testView = lithoTestRule.render { tree(100) }
     lithoTestRule.idleAndLayout()
+    val container = testView.view(CONTAINER) as ComponentHost
 
     testView.setRoot(tree(200))
     animationRule.advanceBy(500.ms)
-    assertThat(testView.view(CONTAINER).height).isBetween(140, 160)
+    assertThat(container.height).isBetween(140, 160)
+    assertThat(container.clipsMountedContentToBounds).isTrue()
     assertThat(settled).isEmpty()
+
+    // Finishing the animator must not uncover content before the final size has mounted.
+    layOutAfterFrame = false
     animationRule.advanceBy(1_000.ms)
+    assertThat(container.height).isLessThan(200)
+    assertThat(container.clipsMountedContentToBounds).isTrue()
+    layOutAfterFrame = true
     lithoTestRule.idleAndLayout()
-    assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(container.height).isEqualTo(200)
+    assertThat(container.clipsMountedContentToBounds).isFalse()
     assertThat(settled).containsExactly(200)
 
     // A payload refresh that moves nothing stays silent.
@@ -250,11 +292,14 @@ class AnimatedContainerReflowTest {
     assertThat(height).isBetween(90, 110)
     assertThat(testView.view(SIBLING).top).isEqualTo(height)
     assertThat(testView.view(contentTag(200)).height).isEqualTo(200)
+    val slot = testView.view(contentTag(200)).parent as ComponentHost
+    assertThat(slot.clipsMountedContentToBounds).isTrue()
     assertThat(settled).isEmpty()
 
     animationRule.advanceBy(1_000.ms)
     lithoTestRule.idleAndLayout()
     assertThat(testView.view(CONTAINER).height).isEqualTo(200)
+    assertThat(slot.clipsMountedContentToBounds).isFalse()
     assertThat(settled).containsExactly(200)
   }
 
@@ -632,14 +677,14 @@ class AnimatedContainerReflowTest {
   }
 
   @Test
-  fun outgoingContent_keepsItsSizeWhileTheContainerShrinks() {
+  fun outgoingContent_keepsItsSizeAndStaysClippedUntilRemovalMounts() {
     fun tree(size: Int) =
         Column(style = Style.width(300.px), alignItems = YogaAlign.FLEX_START) {
           child(
               AnimatedContent(
                   targetState = size,
                   transitionSpec = {
-                    exit = fadeOut(tween(2_000.ms, easing = Easing.Linear))
+                    exit = scaleOut(tween(2_000.ms, easing = Easing.Linear), targetScale = 0.9f)
                     sizeTransform = SizeTransform { _, _ -> linear() }
                   },
                   style = Style.viewTag(CONTAINER),
@@ -666,8 +711,23 @@ class AnimatedContainerReflowTest {
 
     // Settled before the exit ends, the container still doesn't squeeze the outgoing content.
     animationRule.advanceBy(1_000.ms)
-    assertThat(testView.view(CONTAINER).width).isEqualTo(100)
+    val container = testView.view(CONTAINER) as ComponentHost
+    assertThat(container.width).isEqualTo(100)
     assertThat(testView.view(contentTag(300)).width).isEqualTo(300)
+
+    var clippedBeforeRemovalMount: Boolean? = null
+    testView.componentTree.newLayoutStateReadyListener = ComponentTree.NewLayoutStateReadyListener {
+      if (testView.viewOrNull(contentTag(300)) != null) {
+        clippedBeforeRemovalMount = container.clipsMountedContentToBounds
+      }
+    }
+    animationRule.advanceBy(1_000.ms)
+    lithoTestRule.idleAndLayout()
+    testView.componentTree.newLayoutStateReadyListener = null
+
+    assertThat(clippedBeforeRemovalMount).isTrue()
+    assertThat(testView.viewOrNull(contentTag(300))).isNull()
+    assertThat(container.clipsMountedContentToBounds).isFalse()
   }
 
   @Test

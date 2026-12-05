@@ -180,7 +180,7 @@ internal class ReflowAnimationStore(private val lithoTree: LithoTree) : ReflowPr
       )
     }
     container.token = spec.token
-    observer?.onSizeMounted(spec.token, entry.hasAnimator)
+    observer?.onSizeMounted(spec.token, entry.hasAnimator, committedSize == entry.targetSize)
   }
 
   /**

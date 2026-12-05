@@ -27,36 +27,28 @@ class ContainerSizeSettlementTest {
   @Test
   fun aTokenSettlesOnceItsSizeMountsAndStopsMoving() {
     val settlement = ContainerSizeSettlement(entered = true)
-    settlement.onSizeMounted(TOKEN, animating = false)
+    assertThat(settlement.isSettledFor(TOKEN)).isFalse()
+    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
+
+    settlement.onSizeMounted(TOKEN, animating = false, atTargetSize = true)
     assertThat(settlement.isSettledFor(TOKEN)).isTrue()
 
-    settlement.onSizeMounted(OTHER, animating = true)
+    settlement.onSizeMounted(OTHER, animating = true, atTargetSize = false)
     assertThat(settlement.isSettledFor(TOKEN)).isFalse()
     assertThat(settlement.isSettledFor(OTHER)).isFalse()
+    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
+    assertThat(settlement.isAnimatingFor(OTHER)).isTrue()
 
     settlement.onSizeSettled()
     assertThat(settlement.isSettledFor(OTHER)).isTrue()
+    assertThat(settlement.isAnimatingFor(OTHER)).isFalse()
     assertThat(settlement.isSettledFor(TOKEN)).isFalse()
 
     // A released size is still to come until it mounts again.
     settlement.onSizeReleased()
     assertThat(settlement.isSettledFor(OTHER)).isFalse()
-    settlement.onSizeMounted(OTHER, animating = false)
+    settlement.onSizeMounted(OTHER, animating = false, atTargetSize = true)
     assertThat(settlement.isSettledFor(OTHER)).isTrue()
-  }
-
-  @Test
-  fun aSizeYetToMount_isStillToCome() {
-    val settlement = ContainerSizeSettlement(entered = false)
-    assertThat(settlement.isSettledFor(TOKEN)).isFalse()
-    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
-
-    settlement.onSizeMounted(TOKEN, animating = true)
-    assertThat(settlement.isAnimatingFor(TOKEN)).isTrue()
-    assertThat(settlement.isAnimatingFor(OTHER)).isFalse()
-    settlement.onSizeSettled()
-    assertThat(settlement.isSettledFor(TOKEN)).isTrue()
-    assertThat(settlement.isAnimatingFor(TOKEN)).isFalse()
   }
 
   @Test
@@ -65,11 +57,12 @@ class ContainerSizeSettlementTest {
     var changes = 0
     settlement.onChanged = { changes++ }
 
-    settlement.onSizeMounted(TOKEN, animating = true)
-    settlement.onSizeMounted(TOKEN, animating = true)
+    settlement.onSizeMounted(TOKEN, animating = true, atTargetSize = false)
+    settlement.onSizeMounted(TOKEN, animating = true, atTargetSize = false)
     assertThat(changes).isEqualTo(1)
     settlement.onSizeSettled()
     settlement.onSizeSettled()
+    settlement.onSizeMounted(TOKEN, animating = false, atTargetSize = true)
     assertThat(changes).isEqualTo(2)
     settlement.onSizeReleased()
     settlement.onSizeReleased()
@@ -81,7 +74,7 @@ class ContainerSizeSettlementTest {
     val settlement = ContainerSizeSettlement(entered = false)
     assertThat(settlement.isEntering).isTrue()
 
-    settlement.onSizeMounted(TOKEN, animating = true)
+    settlement.onSizeMounted(TOKEN, animating = true, atTargetSize = false)
     assertThat(settlement.isEntering).isFalse()
     // Letting the size go, as an unmounted tree does, isn't a new entrance.
     settlement.onSizeReleased()

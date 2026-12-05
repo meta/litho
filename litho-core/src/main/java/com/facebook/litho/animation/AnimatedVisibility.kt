@@ -126,20 +126,24 @@ class AnimatedVisibility(
       settlement.commit(visible, onSettled, context)
       // Render snapshots exclude queued updates; committed intent must override them.
       if (visible) keepMounted.update(true)
-      val reportSettled = {
-        if (
-            transition.state.targetState == targetState &&
-                (targetState == EnterExitState.BeforeEnter ||
-                    (!visible && !hasExitAnimation) ||
-                    !transition.state.hasAnimator) &&
-                (size == null || sizeSettlement.isSettledFor(targetState))
-        ) {
-          if (!visible) {
-            keepMounted.update(false)
-            sizeSettlement.reenter()
-          }
-          settlement.complete()
+      val reportSettled = report@{
+        if (transition.state.targetState != targetState) return@report
+        val paintSettled =
+            targetState == EnterExitState.BeforeEnter ||
+                (!visible && !hasExitAnimation) ||
+                !transition.state.hasAnimator
+        // An exiting child can still overflow after settling, until its removal mounts.
+        sizeSettlement.setContentTransitionActive(
+            size != null && (targetState == EnterExitState.AfterExit || !paintSettled),
+        )
+        if (!paintSettled || (size != null && !sizeSettlement.isSettledFor(targetState))) {
+          return@report
         }
+        if (!visible) {
+          keepMounted.update(false)
+          sizeSettlement.reenter()
+        }
+        settlement.complete()
       }
       transition.state.onStateSettled = reportSettled
       sizeSettlement.onChanged = reportSettled
@@ -158,9 +162,8 @@ class AnimatedVisibility(
         transition,
         enter.data,
         exit.data,
-        Style.alignSelf(YogaAlign.FLEX_START) + style,
+        sizeSettlement.applySizeStyle(Style.alignSelf(YogaAlign.FLEX_START) + style, size),
         child,
-        size,
     )
   }
 }
@@ -257,10 +260,7 @@ internal fun buildEnterExitProgresses(
  * Shared by [AnimatedVisibility] and `AnimatedContent`'s slots. Call after content has been
  * resolved.
  *
- * With a [size], the [Row] is also a reflow container ([containerSize]) whose layout size animates,
- * with [child] as its destination: [child] keeps its full size while the [Row]'s size moves, placed
- * against the size effect's anchor ([ContainerSizeSpec.contentAnchor]) and cropped when it clips.
- * The structure is the same either way, so adding or dropping a size effect keeps [child]'s state.
+ * Adding or dropping a size style preserves [child]'s state.
  */
 @ExperimentalLithoApi
 internal fun applyEnterExitContent(
@@ -270,7 +270,6 @@ internal fun applyEnterExitContent(
     exitData: TransitionData,
     baseStyle: Style,
     child: Component,
-    size: ContainerSizeSpec?,
 ): Component {
   var style = baseStyle
   progresses.fade?.let { style = style.alpha(it) }
@@ -289,7 +288,6 @@ internal fun applyEnterExitContent(
     style = style.scaleWithOriginBinder(scale, origin)
   }
   progresses.slide?.let { style = style.slideBinder(it, enterData.slide, exitData.slide) }
-  size?.let { style = style.containerSize(it) }
   return Row(style = style) { child(child) }
 }
 

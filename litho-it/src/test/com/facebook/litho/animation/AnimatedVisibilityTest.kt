@@ -18,6 +18,7 @@ package com.facebook.litho.animation
 
 import android.view.View.MeasureSpec
 import com.facebook.litho.Component
+import com.facebook.litho.ComponentHost
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
 import com.facebook.litho.Style
@@ -147,10 +148,12 @@ class AnimatedVisibilityTest {
     val testView = lithoTestRule.render { container(false) }
     testView.setRoot(container(true))
     animationRule.advanceBy(100.ms)
-    val wrapper = checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG))
+    val wrapper = testView.findViewWithTagOrNull(WRAPPER_TAG) as ComponentHost
     assertThat(wrapper.translationX).isGreaterThan(0f)
     // The root's width is exact, so only its height can follow the size.
     assertThat(wrapper.height).isGreaterThan(0).isLessThan(50)
+    assertThat(wrapper.clipsMountedContentToBounds).isTrue()
+    assertThat(wrapper.clipBounds).isNull()
     assertThat(settled).isEmpty()
     animationRule.advanceBy(2_000.ms)
     assertThat(wrapper.translationX).isZero()

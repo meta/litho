@@ -236,13 +236,15 @@ class AnimatedContent<T>(
       enter = EnterTransition(enter.data.copy(changeSize = null))
       exit = ExitTransition(exit.data.copy(changeSize = null))
       containerStyle =
-          containerStyle.containerSize(
+          sizeSettlement.applySizeStyle(
+              containerStyle,
               ContainerSizeSpec(
                   transform = sizeTransform,
                   token = targetKey,
                   observer = sizeSettlement,
                   playback = playback,
               ),
+              hasOutgoingContent = slots.size > 1,
           )
     }
 
@@ -397,7 +399,7 @@ private class AnimatedContentSettlement<T>(initialKey: Any?) {
 
   @MainThread
   fun onSlotSettled(slot: AnimatedContentEntry<T>) {
-    if (!settlement.isPending) return
+    if (!settlement.isPending && size == null) return
     val content = content ?: return
     if (content.slots.none { it === slot }) return
     checkCompletion()
@@ -405,9 +407,12 @@ private class AnimatedContentSettlement<T>(initialKey: Any?) {
 
   @MainThread
   private fun checkCompletion() {
-    if (!settlement.isPending) return
+    val size = size
+    if (!settlement.isPending && size == null) return
     val slots = content?.slots ?: return
-    if (slots.last().identity?.hasEntered != true) return
+    val entered = slots.last().identity?.hasEntered == true
+    size?.setContentTransitionActive(!entered)
+    if (!settlement.isPending || !entered) return
     if (size?.isSettledFor(slots.last().key) == false) return
     for (i in 0 until slots.lastIndex) {
       if (slots[i].identity?.hasExited != true) return
@@ -584,7 +589,17 @@ internal class AnimatedContentSlot<T>(
         // A slot may first commit as outgoing and become the target before removal applies.
         if (!started.value) started.update(true)
       }
-      transition.state.onStateSettled = onSlotSettled
+      val clip = size?.transform?.clip == true
+      val awaitingEntryOrRemoval = driveState != EnterExitState.Visible
+      val paintInFlight = clip && !awaitingEntryOrRemoval && transition.state.hasAnimator
+      sizeSettlement.setContentTransitionActive(clip && (awaitingEntryOrRemoval || paintInFlight))
+      transition.state.onStateSettled =
+          if (paintInFlight) {
+            {
+              sizeSettlement.setContentTransitionActive(false)
+              onSlotSettled()
+            }
+          } else onSlotSettled
       sizeSettlement.onChanged = onSlotSettled
       if (identity.hasExited) onSlotSettled()
       onCleanup {
@@ -594,7 +609,14 @@ internal class AnimatedContentSlot<T>(
     }
 
     child ?: return null
-    return applyEnterExitContent(progresses, transition, enter.data, exit.data, Style, child, size)
+    return applyEnterExitContent(
+        progresses,
+        transition,
+        enter.data,
+        exit.data,
+        sizeSettlement.applySizeStyle(Style, size),
+        child,
+    )
   }
 }
 

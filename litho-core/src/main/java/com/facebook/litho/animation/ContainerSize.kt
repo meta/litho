@@ -34,8 +34,7 @@ import kotlin.math.roundToInt
 
 /**
  * Makes this node a reflow container: its laid-out size animates, so parent and siblings reflow
- * every frame, while its content keeps the size it would have at rest. The content is cropped to
- * the container's bounds if the spec's [SizeTransform.clip] is set, and never squeezed.
+ * every frame, while its content keeps the size it would have at rest. The caller handles clipping.
  *
  * Each child keeps a size of its own while the container is held at a size other than the one it
  * would lay out at:
@@ -55,20 +54,8 @@ import kotlin.math.roundToInt
  * its content box's natural size maps to the size it animates to, and the container follows by the
  * same amount, keeping its padding and border.
  */
-internal fun Style.containerSize(spec: ContainerSizeSpec): Style {
-  val style =
-      this +
-          TransitionStyleItem(StyleTransitionSpec(emptyMap(), reflowMode = true, container = spec))
-  return if (spec.transform.clip) style.clipToOwnBounds() else style
-}
-
-/** Crops this host's content, views and drawables alike, to its bounds. */
-private fun Style.clipToOwnBounds(): Style =
-    onBindViewWithDescription({ "clipToOwnBounds" }, Unit) { view ->
-      val host = view as? ComponentHost
-      host?.clipsToOwnBounds = true
-      onUnbind { host?.clipsToOwnBounds = false }
-    }
+internal fun Style.containerSize(spec: ContainerSizeSpec): Style =
+    this + TransitionStyleItem(StyleTransitionSpec(emptyMap(), reflowMode = true, container = spec))
 
 /**
  * How a reflow container ([containerSize]) sizes itself around its content.
@@ -262,8 +249,11 @@ internal interface ContainerSizeObserver {
   /** Whether the entrance hasn't mounted yet. Also read from layout threads. */
   val isEntering: Boolean
 
-  /** A layout carrying [token] mounted; [animating] whether the size is still moving. */
-  @MainThread fun onSizeMounted(token: Any?, animating: Boolean)
+  /**
+   * A layout carrying [token] mounted. [animating] tracks the animator; [atTargetSize] tracks the
+   * mounted size, which can lag the animator's completion.
+   */
+  @MainThread fun onSizeMounted(token: Any?, animating: Boolean, atTargetSize: Boolean)
 
   /** The size animation reached its target. */
   @MainThread fun onSizeSettled()
@@ -286,6 +276,9 @@ internal interface ContainerSizeObserver {
 internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver {
   private var mountedToken: Any? = NotMounted
   private var isAnimating = false
+  private var atTargetSize = true
+  private var contentTransitionActive = false
+  private var clipBinding: ClipBinding? = null
 
   // Read during resolve and layout.
   @Volatile private var hasEntered = entered
@@ -309,17 +302,59 @@ internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver
   /** Whether a layout carrying [token] mounted the container's size, and it is still moving. */
   @MainThread fun isAnimatingFor(token: Any?): Boolean = mountedToken == token && isAnimating
 
-  override fun onSizeMounted(token: Any?, animating: Boolean) {
+  fun applySizeStyle(
+      base: Style,
+      spec: ContainerSizeSpec?,
+      hasOutgoingContent: Boolean = false,
+  ): Style {
+    if (spec == null) return base
+    val style = base.containerSize(spec)
+    if (!spec.transform.clip) return style
+    // Outgoing content can still draw after its removal commits. Update the clip with the mount.
+    return style.onBindViewWithDescription(
+        { "clipMountedContent" },
+        this,
+        hasOutgoingContent,
+    ) { view ->
+      if (view !is ComponentHost) return@onBindViewWithDescription onUnbind {}
+      val binding = ClipBinding(view, hasOutgoingContent)
+      clipBinding = binding
+      updateClip()
+      onUnbind {
+        if (clipBinding === binding) clipBinding = null
+        binding.reset()
+      }
+    }
+  }
+
+  @MainThread
+  fun setContentTransitionActive(active: Boolean) {
+    if (contentTransitionActive == active) return
+    contentTransitionActive = active
+    updateClip()
+  }
+
+  @MainThread
+  private fun updateClip() {
+    // Size completion can come before the layout at the target size actually mounts.
+    clipBinding?.update(contentTransitionActive || isAnimating || !atTargetSize)
+  }
+
+  override fun onSizeMounted(token: Any?, animating: Boolean, atTargetSize: Boolean) {
     hasEntered = true
-    if (mountedToken == token && isAnimating == animating) return
+    val changed = mountedToken != token || isAnimating != animating
+    if (!changed && this.atTargetSize == atTargetSize) return
     mountedToken = token
     isAnimating = animating
-    onChanged?.invoke()
+    this.atTargetSize = atTargetSize
+    updateClip()
+    if (changed) onChanged?.invoke()
   }
 
   override fun onSizeSettled() {
     if (!isAnimating) return
     isAnimating = false
+    updateClip()
     onChanged?.invoke()
   }
 
@@ -327,7 +362,22 @@ internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver
     if (mountedToken === NotMounted) return
     mountedToken = NotMounted
     isAnimating = false
+    atTargetSize = true
+    updateClip()
     onChanged?.invoke()
+  }
+
+  private class ClipBinding(
+      private val host: ComponentHost,
+      private val hasOutgoingContent: Boolean,
+  ) {
+    fun update(clip: Boolean) {
+      host.clipsMountedContentToBounds = clip || hasOutgoingContent
+    }
+
+    fun reset() {
+      host.clipsMountedContentToBounds = false
+    }
   }
 
   private object NotMounted

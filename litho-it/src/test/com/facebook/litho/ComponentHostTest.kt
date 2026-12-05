@@ -59,6 +59,7 @@ import org.mockito.kotlin.reset
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.annotation.GraphicsMode
 
 /** Tests [ComponentHost] */
 @RunWith(LithoTestRunner::class)
@@ -629,6 +630,27 @@ class ComponentHostTest {
     } finally {
       ComponentsConfiguration.enableComponentHostViewMoveInvalidation = originalValue
     }
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun mountedContentClipPreservesHostDecoration() {
+    host.layout(0, 0, 10, 10)
+    val decoration = ColorDrawable(Color.YELLOW).apply { setBounds(0, 0, 20, 10) }
+    host.drawBehind = decoration::draw
+    val child = ColorDrawable(Color.RED).apply { setBounds(0, 0, 20, 10) }
+    mount(0, child).isBound = true
+    val bitmap = Bitmap.createBitmap(20, 10, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    host.clipsMountedContentToBounds = true
+    host.dispatchDraw(canvas)
+    assertThat(bitmap.getPixel(5, 5)).isEqualTo(Color.RED)
+    assertThat(bitmap.getPixel(15, 5)).isEqualTo(Color.YELLOW)
+
+    host.clipsMountedContentToBounds = false
+    host.dispatchDraw(canvas)
+    assertThat(bitmap.getPixel(15, 5)).isEqualTo(Color.RED)
   }
 
   @Test
