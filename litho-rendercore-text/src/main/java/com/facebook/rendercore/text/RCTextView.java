@@ -71,6 +71,7 @@ import com.facebook.infer.annotation.Nullsafe;
 import com.facebook.proguard.annotations.DoNotStrip;
 import com.facebook.rendercore.ErrorReporter;
 import com.facebook.rendercore.LogLevel;
+import com.facebook.rendercore.RenderCoreConfig;
 import com.facebook.rendercore.text.TextMeasurementUtils.TextLayout;
 import com.facebook.rendercore.text.accessibility.AccessibilityUtils;
 import com.facebook.rendercore.text.accessibility.RCAccessibleClickableSpan;
@@ -887,18 +888,6 @@ public class RCTextView extends ViewGroup {
 
   private void clearSelection() {
     setSelection(0, 0, mSelectionColor);
-  }
-
-  private CharSequence getTextForAccessibility() {
-    if (mText == null || mText.length() < SAFE_PARCELABLE_SIZE) {
-      return mText;
-    }
-
-    if (Character.isHighSurrogate(mText.charAt(SAFE_PARCELABLE_SIZE - 1))
-        && Character.isLowSurrogate(mText.charAt(SAFE_PARCELABLE_SIZE))) {
-      return mText.subSequence(0, SAFE_PARCELABLE_SIZE - 1);
-    }
-    return mText.subSequence(0, SAFE_PARCELABLE_SIZE);
   }
 
   /**
@@ -2026,6 +2015,14 @@ public class RCTextView extends ViewGroup {
       node.setText(spanned.subSequence(start, end));
       // This is needed to get the swipe action
       node.setClassName(ACCESSIBILITY_CLASS_BUTTON);
+      if (RenderCoreConfig.keepInlineLinksOutOfHostAccessibilityText) {
+        // The host text no longer carries this link, so its node is the only way to activate it.
+        node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+        if (isLongClickableForAccessibility(span)) {
+          node.setLongClickable(true);
+          node.addAction(AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+        }
+      }
 
       if (mClickableSpanAccessibilityProvider != null
           && mClickableSpanAccessibilityProvider.onPopulateSpanNode(span, node)) {
@@ -2051,11 +2048,34 @@ public class RCTextView extends ViewGroup {
     @Override
     protected boolean onPerformActionForVirtualView(
         int virtualViewId, int action, @Nullable Bundle arguments) {
-      if (action == AccessibilityNodeInfoCompat.ACTION_CLICK && isSpanOnScreen(virtualViewId)) {
-        mClickableSpans[virtualViewId].onClick(RCTextView.this);
+      if (!isSpanOnScreen(virtualViewId)) {
+        return false;
+      }
+      final ClickableSpan span = mClickableSpans[virtualViewId];
+      if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+        // Same order as a tap on the span.
+        if (!RenderCoreConfig.keepInlineLinksOutOfHostAccessibilityText
+            || mClickableSpanListener == null
+            || !mClickableSpanListener.onClick(span, RCTextView.this)) {
+          span.onClick(RCTextView.this);
+        }
         return true;
       }
+      if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK
+          && RenderCoreConfig.keepInlineLinksOutOfHostAccessibilityText
+          && isLongClickableForAccessibility(span)) {
+        // Same order as a long press on the span.
+        final LongClickableSpan longClickableSpan = (LongClickableSpan) span;
+        return (mClickableSpanListener != null
+                && mClickableSpanListener.onLongClick(longClickableSpan, RCTextView.this))
+            || longClickableSpan.onLongClick(RCTextView.this);
+      }
       return false;
+    }
+
+    /** A long press only reaches the span when the text isn't selectable, as in onTouchEvent. */
+    private boolean isLongClickableForAccessibility(ClickableSpan span) {
+      return !mTextIsSelectable && span instanceof LongClickableSpan;
     }
 
     /**
@@ -2121,6 +2141,41 @@ public class RCTextView extends ViewGroup {
       super.onVirtualViewKeyboardFocusChanged(virtualViewId, hasFocus);
     }
 
+    /**
+     * The host's text, cut to fit in a parcel the way {@code TextView#getTextForAccessibility()}
+     * does. When {@link RenderCoreConfig#keepInlineLinksOutOfHostAccessibilityText} is on, it also
+     * leaves out the clickable spans that have their own virtual node: Android turns a {@link
+     * ClickableSpan} in node text into a link on that node, so a screen reader would treat the
+     * whole paragraph as the link too. Other spans, such as {@code TtsSpan} or {@code LocaleSpan},
+     * are kept, and so is a clickable span with no node of its own.
+     */
+    private CharSequence getTextForAccessibility() {
+      CharSequence text = mText;
+      if (text != null && text.length() >= SAFE_PARCELABLE_SIZE) {
+        text =
+            Character.isHighSurrogate(text.charAt(SAFE_PARCELABLE_SIZE - 1))
+                    && Character.isLowSurrogate(text.charAt(SAFE_PARCELABLE_SIZE))
+                ? text.subSequence(0, SAFE_PARCELABLE_SIZE - 1)
+                : text.subSequence(0, SAFE_PARCELABLE_SIZE);
+      }
+      if (!RenderCoreConfig.keepInlineLinksOutOfHostAccessibilityText
+          || !(text instanceof Spanned)
+          || mClickableSpans == null) {
+        return text;
+      }
+      SpannableString hostText = null;
+      for (int i = 0; i < mClickableSpans.length; i++) {
+        if (!isSpanOnScreen(i)) {
+          continue;
+        }
+        if (hostText == null) {
+          hostText = new SpannableString(text);
+        }
+        hostText.removeSpan(mClickableSpans[i]);
+      }
+      return hostText != null ? hostText : text;
+    }
+
     @Override
     public void onPopulateAccessibilityEvent(View host, AccessibilityEvent event) {
       super.onPopulateAccessibilityEvent(host, event);
@@ -2132,7 +2187,7 @@ public class RCTextView extends ViewGroup {
     @Override
     public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfoCompat info) {
       super.onInitializeAccessibilityNodeInfo(host, info);
-      final CharSequence textForAccessibility = ((RCTextView) host).getTextForAccessibility();
+      final CharSequence textForAccessibility = getTextForAccessibility();
       if (!TextUtils.isEmpty(textForAccessibility)) {
         info.setText(textForAccessibility);
 

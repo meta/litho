@@ -78,6 +78,14 @@ object RenderCoreConfig {
   @JvmField var useTruncationCaching: Boolean = false
 
   /**
+   * When enabled, `RCTextView` leaves the clickable spans that have their own accessibility node
+   * out of the host node's text and accessibility event text, so a screen reader doesn't treat the
+   * whole paragraph as a link. Read on each accessibility query. Off keeps every span in the host
+   * text, as before.
+   */
+  @JvmField var keepInlineLinksOutOfHostAccessibilityText: Boolean = false
+
+  /**
    * Before Android 7, `InputMethodManager` can call `finishComposingText` on the previously focused
    * text input from whichever thread calls into it. When this returns true, text inputs post those
    * calls to their own thread (the main thread, in an Activity's window), as Android 7 does. It's
