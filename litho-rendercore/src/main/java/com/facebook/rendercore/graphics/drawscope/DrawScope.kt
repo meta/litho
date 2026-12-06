@@ -23,6 +23,7 @@ import android.graphics.Paint
 import android.graphics.Paint.Cap
 import android.graphics.Path
 import android.graphics.PathEffect
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import com.facebook.rendercore.Dimen
@@ -70,6 +71,20 @@ interface DrawScope {
       bitmap: Bitmap,
       left: Float,
       top: Float,
+      color: Color = Color.fromInt(android.graphics.Color.BLACK),
+      drawStyle: DrawStyle = Fill,
+      shader: Shader? = null,
+      pathEffect: PathEffect? = null,
+      maskFilter: MaskFilter? = null,
+      colorFilter: ColorFilter? = null,
+  )
+
+  /** Crops [source] into [destination], using bilinear filtering when [filter] is true. */
+  fun drawBitmap(
+      bitmap: Bitmap,
+      source: Rect,
+      destination: RectF,
+      filter: Boolean,
       color: Color = Color.fromInt(android.graphics.Color.BLACK),
       drawStyle: DrawStyle = Fill,
       shader: Shader? = null,

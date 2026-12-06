@@ -24,6 +24,7 @@ import android.graphics.Paint
 import android.graphics.Paint.Cap
 import android.graphics.Path
 import android.graphics.PathEffect
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import com.facebook.rendercore.Dimen
@@ -193,6 +194,37 @@ class CanvasDrawScope(private val drawContext: DrawContext, private val canvas: 
             colorFilter,
         ),
     )
+  }
+
+  override fun drawBitmap(
+      bitmap: Bitmap,
+      source: Rect,
+      destination: RectF,
+      filter: Boolean,
+      color: Color,
+      drawStyle: DrawStyle,
+      shader: Shader?,
+      pathEffect: PathEffect?,
+      maskFilter: MaskFilter?,
+      colorFilter: ColorFilter?,
+  ) {
+    val paint =
+        drawContext.configurePaint(
+            drawStyle,
+            color,
+            shader,
+            pathEffect,
+            maskFilter,
+            colorFilter,
+        )
+    // The paint is shared with every other draw, so leave its filtering as it was.
+    val previousFilter = paint.isFilterBitmap
+    try {
+      paint.isFilterBitmap = filter
+      canvas.drawBitmap(bitmap, source, destination, paint)
+    } finally {
+      paint.isFilterBitmap = previousFilter
+    }
   }
 
   /**
