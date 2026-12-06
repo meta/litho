@@ -100,8 +100,8 @@ private constructor(
     }
   }
 
-  override fun createContent(c: Context): Any {
-    return component.createMountContent(c)
+  override fun createContent(context: Context): Any {
+    return component.createMountContent(context)
   }
 
   override fun getPoolKey(): Any {
@@ -136,27 +136,27 @@ private constructor(
     val mountBinder: Binder<MountSpecLithoRenderUnit, Any, Any> =
         object : Binder<MountSpecLithoRenderUnit, Any, Any> {
           override fun shouldUpdate(
-              current: MountSpecLithoRenderUnit,
-              next: MountSpecLithoRenderUnit,
-              currentData: Any?,
-              nextData: Any?,
+              currentModel: MountSpecLithoRenderUnit,
+              newModel: MountSpecLithoRenderUnit,
+              currentLayoutData: Any?,
+              nextLayoutData: Any?,
           ): Boolean {
-            return if (next.component is HostComponent) {
+            return if (newModel.component is HostComponent) {
               false
             } else {
-              shouldUpdateMountItem(current, next, currentData, nextData)
+              shouldUpdateMountItem(currentModel, newModel, currentLayoutData, nextLayoutData)
             }
           }
 
           override fun bind(
               context: Context,
               content: Any,
-              unit: MountSpecLithoRenderUnit,
+              model: MountSpecLithoRenderUnit,
               layoutData: Any?,
           ): Any? {
-            val component = unit.component
+            val component = model.component
             (component as SpecGeneratedComponent).mount(
-                getComponentContext(unit),
+                getComponentContext(model),
                 content,
                 getInterStageProps(layoutData),
             )
@@ -166,12 +166,12 @@ private constructor(
           override fun unbind(
               context: Context,
               content: Any,
-              unit: MountSpecLithoRenderUnit,
+              model: MountSpecLithoRenderUnit,
               layoutData: Any?,
               bindData: Any?,
           ) {
-            (unit.component as SpecGeneratedComponent).unmount(
-                getComponentContext(unit),
+            (model.component as SpecGeneratedComponent).unmount(
+                getComponentContext(model),
                 content,
                 getInterStageProps(layoutData),
             )
@@ -181,10 +181,10 @@ private constructor(
     val binderBinder: Binder<MountSpecLithoRenderUnit, Any, Any> =
         object : Binder<MountSpecLithoRenderUnit, Any, Any> {
           override fun shouldUpdate(
-              current: MountSpecLithoRenderUnit,
-              next: MountSpecLithoRenderUnit,
-              c: Any?,
-              n: Any?,
+              currentModel: MountSpecLithoRenderUnit,
+              newModel: MountSpecLithoRenderUnit,
+              currentLayoutData: Any?,
+              nextLayoutData: Any?,
           ): Boolean {
             return true
           }
@@ -192,17 +192,17 @@ private constructor(
           override fun bind(
               context: Context,
               content: Any,
-              unit: MountSpecLithoRenderUnit,
+              model: MountSpecLithoRenderUnit,
               layoutData: Any?,
           ): Any? {
             if (content is Drawable) {
               if (content.callback is View) {
                 val view = content.callback as View?
-                maybeSetDrawableState(view!!, content, unit.flags)
+                maybeSetDrawableState(view!!, content, model.flags)
               }
             }
-            (unit.component as SpecGeneratedComponent).bind(
-                getComponentContext(unit),
+            (model.component as SpecGeneratedComponent).bind(
+                getComponentContext(model),
                 content,
                 getInterStageProps(layoutData),
             )
@@ -212,12 +212,12 @@ private constructor(
           override fun unbind(
               context: Context,
               content: Any,
-              unit: MountSpecLithoRenderUnit,
+              model: MountSpecLithoRenderUnit,
               layoutData: Any?,
               bindData: Any?,
           ) {
-            (unit.component as SpecGeneratedComponent).unbind(
-                getComponentContext(unit),
+            (model.component as SpecGeneratedComponent).unbind(
+                getComponentContext(model),
                 content,
                 getInterStageProps(layoutData),
             )
