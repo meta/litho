@@ -29,7 +29,16 @@ import com.facebook.litho.widget.LithoRecyclerView
 import com.facebook.litho.widget.PostDispatchDrawListener
 
 internal fun interface CollectionDataRenderedCallback {
-  /** [isDrawn] is true when the list's current layout shows this update's data. */
+  /**
+   * @param isMounted whether the list is bound to its RecyclerView, even while the view is detached
+   *   from its window or hidden. False for an update reported after unmount or release.
+   * @param isDrawn whether the list's current layout shows this update's data while the list is
+   *   visible to the user: attached to a visible window, with it and every ancestor `VISIBLE` and
+   *   not fully transparent, and partly on screen. Stricter than [View.isShown]; always false when
+   *   [isMounted] is false.
+   * @param uptimeMillis [SystemClock.uptimeMillis] when the update is reported, shared by updates
+   *   reported together.
+   */
   fun onDataRendered(isMounted: Boolean, isDrawn: Boolean, uptimeMillis: Long)
 }
 
