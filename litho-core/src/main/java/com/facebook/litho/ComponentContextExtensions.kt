@@ -45,28 +45,28 @@ import com.facebook.rendercore.stringAttr
 import com.facebook.rendercore.stringRes
 
 /** Return a string for a resource ID. */
-fun ComponentContext.stringRes(@StringRes id: Int): String = ComponentScope(this).stringRes(id)
+fun ComponentContext.stringRes(@StringRes id: Int): String = asResourcesScope().stringRes(id)
 
 /** Return a string for a resource ID, substituting the format arguments with [arg]. */
 fun ComponentContext.stringRes(@StringRes id: Int, arg: Any?): String =
-    ComponentScope(this).stringRes(id, arg)
+    asResourcesScope().stringRes(id, arg)
 
 /** Return a string for a resource ID, substituting the format arguments with [formatArgs]. */
 fun ComponentContext.stringRes(@StringRes id: Int, vararg formatArgs: Any?): String =
-    ComponentScope(this).stringRes(id, *formatArgs)
+    asResourcesScope().stringRes(id, *formatArgs)
 
 /** Return a string for an attribute resource ID. */
 fun ComponentContext.stringAttr(
     @AttrRes attrResId: Int,
     @StringRes defResId: Int = 0,
-): String = ComponentScope(this).stringAttr(attrResId, defResId)
+): String = asResourcesScope().stringAttr(attrResId, defResId)
 
 /** Return a boolean for a resource ID. */
-fun ComponentContext.boolRes(@BoolRes id: Int): Boolean = ComponentScope(this).boolRes(id)
+fun ComponentContext.boolRes(@BoolRes id: Int): Boolean = asResourcesScope().boolRes(id)
 
 /** Return a boolean for an attribute resource ID. */
 fun ComponentContext.boolAttr(@AttrRes attrResId: Int, @BoolRes defResId: Int = 0): Boolean =
-    ComponentScope(this).boolAttr(attrResId, defResId)
+    asResourcesScope().boolAttr(attrResId, defResId)
 
 /**
  * @return a string for a resource ID and quantity, substituting the format arguments with [arg].
@@ -75,32 +75,32 @@ fun ComponentContext.quantityStringRes(
     @PluralsRes id: Int,
     quantity: Int,
     arg: Any?,
-): String = ComponentScope(this).quantityStringRes(id, quantity, arg)
+): String = asResourcesScope().quantityStringRes(id, quantity, arg)
 
 /**
  * @return a string for a resource ID and quantity, substituting the format arguments with
  *   [formatArgs].
  */
 fun ComponentContext.quantityStringRes(@PluralsRes id: Int, quantity: Int): String =
-    ComponentScope(this).quantityStringRes(id, quantity)
+    asResourcesScope().quantityStringRes(id, quantity)
 
 /** @return a string for a resource ID and quantity. */
 fun ComponentContext.quantityStringRes(
     @PluralsRes id: Int,
     quantity: Int,
     vararg formatArgs: Any?,
-): String = ComponentScope(this).quantityStringRes(id, quantity, *formatArgs)
+): String = asResourcesScope().quantityStringRes(id, quantity, *formatArgs)
 
 /** Retrieve a [android.graphics.drawable.Drawable] for a resource ID as a [Drawable] instance. */
 fun ComponentContext.drawableRes(@DrawableRes id: Int): Drawable =
-    ComponentScope(this).drawableRes(id)
+    asResourcesScope().drawableRes(id)
 
 /**
  * Retrieve a [android.graphics.drawable.Drawable] for a resource ID as a [Drawable] instance, or
  * null if the resource ID is zero or null.
  */
 fun ComponentContext.nullableDrawableRes(@DrawableRes id: Int?): Drawable? =
-    ComponentScope(this).nullableDrawableRes(id)
+    asResourcesScope().nullableDrawableRes(id)
 
 /**
  * Retrieve a [android.graphics.drawable.Drawable], corresponding to an attribute resource ID, as a
@@ -110,10 +110,10 @@ fun ComponentContext.nullableDrawableRes(@DrawableRes id: Int?): Drawable? =
 fun ComponentContext.drawableAttr(
     @AttrRes id: Int,
     @DrawableRes defResId: Int = 0,
-): Drawable = ComponentScope(this).drawableAttr(id, defResId)
+): Drawable = asResourcesScope().drawableAttr(id, defResId)
 
 /** Return a [ColorInt] value for a color resource ID. */
-@ColorInt fun ComponentContext.colorRes(@ColorRes id: Int): Int = ComponentScope(this).colorRes(id)
+@ColorInt fun ComponentContext.colorRes(@ColorRes id: Int): Int = asResourcesScope().colorRes(id)
 
 /**
  * Return a [ColorInt] value, corresponding to an attribute resource ID. If given attribute ID can
@@ -121,21 +121,21 @@ fun ComponentContext.drawableAttr(
  */
 @ColorInt
 fun ComponentContext.colorAttr(@AttrRes id: Int, @ColorRes defResId: Int = 0): Int =
-    ComponentScope(this).colorAttr(id, defResId)
+    asResourcesScope().colorAttr(id, defResId)
 
-fun ComponentContext.intRes(@IntegerRes id: Int): Int = ComponentScope(this).intRes(id)
+fun ComponentContext.intRes(@IntegerRes id: Int): Int = asResourcesScope().intRes(id)
 
 fun ComponentContext.intAttr(@AttrRes id: Int, @IntegerRes defResId: Int = 0): Int =
-    ComponentScope(this).intAttr(id, defResId)
+    asResourcesScope().intAttr(id, defResId)
 
-fun ComponentContext.floatRes(@DimenRes id: Int): Float = ComponentScope(this).floatRes(id)
+fun ComponentContext.floatRes(@DimenRes id: Int): Float = asResourcesScope().floatRes(id)
 
 fun ComponentContext.floatAttr(@AttrRes id: Int, @DimenRes defResId: Int = 0): Float =
-    ComponentScope(this).floatAttr(id, defResId)
+    asResourcesScope().floatAttr(id, defResId)
 
 /** Resolve a dimen resource ID as a [Dimen] value. */
-fun ComponentContext.dimenRes(@DimenRes id: Int): Dimen = ComponentScope(this).dimenRes(id)
+fun ComponentContext.dimenRes(@DimenRes id: Int): Dimen = asResourcesScope().dimenRes(id)
 
 /** Return a dimen for an attribute resource ID. */
 fun ComponentContext.dimenAttr(@AttrRes id: Int, @DimenRes defResId: Int = 0): Dimen =
-    ComponentScope(this).dimenAttr(id, defResId)
+    asResourcesScope().dimenAttr(id, defResId)
