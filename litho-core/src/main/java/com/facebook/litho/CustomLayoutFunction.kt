@@ -17,6 +17,7 @@
 package com.facebook.litho
 
 import android.graphics.Point
+import com.facebook.litho.animation.reflowStateId
 import com.facebook.litho.layout.internal.DefaultLayoutBuilder
 import com.facebook.litho.layout.resolveRootBox
 import com.facebook.rendercore.LayoutContext
@@ -63,8 +64,38 @@ internal sealed interface CustomLayoutFunction {
       val renderContext = checkNotNull(context.renderContext)
       val previousDiffNode = LithoYogaLayoutFunction.rootDiffNode(renderContext, node)
       val builder = DefaultLayoutBuilder(context, node, previousDiffNode)
-      val box = resolveRootBox(sizeConstraints, builder.boxProps, node.layoutDirection.isRTL)
+      val boxProps = builder.boxProps
+      val isRtl = node.layoutDirection.isRTL
+      // A root that declares reflow is held as a `Layout`'s child is, through its box: at its
+      // animation's size on its frames, else at the size it holds at once its natural size is
+      // known.
+      val reflowKey =
+          if (node.styleTransitionData?.spec?.shouldLayout == true) node.tailComponentKey else null
+      val frameSize = reflowKey?.let { key -> renderContext.reflow.frameSize(key) }
+      var box = resolveRootBox(sizeConstraints, boxProps, isRtl, heldSize = frameSize)
+      var capture: ReflowCapture? = null
+      if (reflowKey != null && frameSize == null) {
+        val measured = builder.measure(box)
+        val natural = ReflowCapture(measured, null)
+        capture = natural
+        val heldSize =
+            LithoYogaLayoutFunction.reflowSizeToHold(
+                renderContext.reflow.readView,
+                reflowKey,
+                measured,
+                natural.target,
+            )
+        if (heldSize != measured) {
+          box = resolveRootBox(sizeConstraints, boxProps, isRtl, heldSize)
+        }
+      }
       val result = builder.buildRoot(box, sizeConstraints)
+      if (reflowKey != null) {
+        result.addStateRead(reflowStateId(renderContext.reflowTreeId, reflowKey))
+        capture?.let { natural ->
+          LithoYogaLayoutFunction.captureReflowNode(renderContext, result, natural)
+        }
+      }
       renderContext.rootOffset = Point(box.margins.left, box.margins.top)
       return result
     }

@@ -42,6 +42,8 @@ internal constructor(
     measured: IntSize,
     /** The box the child was measured in, which it's built in if it's placed. */
     internal val box: BoxConstraints,
+    /** The size a reflow animation held the child at in [box], in place of its own; else null. */
+    internal val heldSize: IntSize? = null,
 ) {
 
   /**

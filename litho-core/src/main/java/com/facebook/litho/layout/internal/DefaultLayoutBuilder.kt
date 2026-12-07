@@ -373,6 +373,7 @@ internal class DefaultLayoutBuilder(
     // Untracked: the first box asked for makes the child's tree, which records its own reads, and
     // the child's measure records its own.
     var measuredBox: BoxConstraints? = null
+    var measuredHeldSize: IntSize? = null
     var capture: ReflowCapture? = null
     val size =
         StateReadRecorder.untracked(preserveTreeContext = false) {
@@ -380,6 +381,7 @@ internal class DefaultLayoutBuilder(
           // A reflow container laid out as a Yoga tree of its own: held, its destination is too.
           val treeBuilder = builder as? YogaTreeBuilder
           val frameSize = reflowKey?.let { key -> context.renderContext?.reflow?.frameSize(key) }
+          measuredHeldSize = frameSize
           var boxConstraints = boxConstraintsUnder(
               index,
               constraints,
@@ -401,6 +403,7 @@ internal class DefaultLayoutBuilder(
             val naturalSize = natural.content?.size ?: natural.target
             val heldSize = reflowSizeToHold(child, reflowKey, naturalSize, natural)
             if (heldSize != null && heldSize != naturalSize) {
+              measuredHeldSize = heldSize
               boxConstraints =
                   boxConstraintsUnder(
                       index,
@@ -424,6 +427,7 @@ internal class DefaultLayoutBuilder(
             (size.height + margins.vertical).coerceAtLeast(0),
         ),
         box,
+        measuredHeldSize,
     )
     capture?.let { natural ->
       val captures =
@@ -498,7 +502,14 @@ internal class DefaultLayoutBuilder(
     captureReflowChild(index, placeable, result)
     // A `Layout` child's own children were checked as it built them.
     if (builder !is DefaultLayoutBuilder) {
-      CustomLayoutShadowValidation.checkReused(context, node.getChildAt(index), constraints, result)
+      CustomLayoutShadowValidation.checkReused(
+          context,
+          node.getChildAt(index),
+          constraints,
+          placeable.heldSize,
+          box.containerHold,
+          result,
+      )
     }
     return result
   }

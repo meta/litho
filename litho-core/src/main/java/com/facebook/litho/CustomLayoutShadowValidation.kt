@@ -19,11 +19,13 @@ package com.facebook.litho
 import androidx.annotation.VisibleForTesting
 import androidx.collection.ScatterSet
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.layout.ContainerHold
 import com.facebook.litho.layout.internal.newLayoutBuilder
 import com.facebook.litho.layout.resolveBoxConstraints
 import com.facebook.litho.state.DirtyScopeIndex
 import com.facebook.litho.state.StateReadRecorder
 import com.facebook.litho.stats.LithoStats
+import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.LayoutCache
 import com.facebook.rendercore.LayoutContext
 import com.facebook.rendercore.SizeConstraints
@@ -46,7 +48,9 @@ import com.facebook.rendercore.SizeConstraints
  * Errors rethrown means a subtree whose measure always throws, under an error boundary that the
  * pass reports it to, makes every check of it a [Mismatch].
  *
- * Not run in a reflow animation frame: the cold layout has no reflow inputs.
+ * The cold layout resolves its box from props it records afresh, and takes from the pass only the
+ * size a reflow animation holds the child at, so a held child is laid out at the same size. It is
+ * not run in a reflow animation frame.
  *
  * Off by default; for tests and debug builds.
  */
@@ -80,6 +84,8 @@ internal object CustomLayoutShadowValidation {
       context: LayoutContext<LithoLayoutContext>,
       node: LithoNode,
       constraints: SizeConstraints,
+      heldSize: IntSize?,
+      containerHold: ContainerHold?,
       result: LithoLayoutResult,
   ) {
     if (!ComponentsConfiguration.customLayoutShadowValidation) {
@@ -87,7 +93,7 @@ internal object CustomLayoutShadowValidation {
     }
     val copies = context.renderContext?.wholeSubtreeCopies ?: return
     if (holdsWholeSubtreeCopy(result, copies)) {
-      check(context, node, constraints, result)
+      check(context, node, constraints, heldSize, containerHold, result)
     }
   }
 
@@ -108,20 +114,23 @@ internal object CustomLayoutShadowValidation {
 
   /**
    * Checks [used], the layout of [node] under [constraints] that this pass took from an earlier
-   * one, against a cold layout of [node] under the same constraints.
+   * one, against a cold layout of [node] under the same constraints. Where a reflow animation holds
+   * the child, at [heldSize] and, for a container laid out as a Yoga tree, by [containerHold], the
+   * cold layout is held the same way; its box props are its own.
    */
   fun check(
       context: LayoutContext<LithoLayoutContext>,
       node: LithoNode,
       constraints: SizeConstraints,
+      heldSize: IntSize?,
+      containerHold: ContainerHold?,
       used: LithoLayoutResult,
   ) {
     if (!ComponentsConfiguration.customLayoutShadowValidation || isRunning) {
       return
     }
     val pass = context.renderContext ?: return
-    // An animation frame forces interpolated sizes onto reflow nodes, which the cold layout, with
-    // no reflow inputs, would not reproduce.
+    // Not on a reflow animation frame: no check covers the cold layout on one.
     if (
         pass.reflow.frameUpdates != null ||
             LithoYogaLayoutFunction.deferredContentOf(used) ==
@@ -130,7 +139,7 @@ internal object CustomLayoutShadowValidation {
       return
     }
     LithoStats.count(LithoStats.customLayoutShadowCheckCount)
-    val expected = coldLayoutOf(context, pass, node, constraints)
+    val expected = coldLayoutOf(context, pass, node, constraints, heldSize, containerHold)
     val actual = geometryOf(used)
     val compared = testOnlyAlterExpected?.invoke(expected) ?: expected
     if (compared != actual) {
@@ -146,6 +155,8 @@ internal object CustomLayoutShadowValidation {
       pass: LithoLayoutContext,
       node: LithoNode,
       constraints: SizeConstraints,
+      heldSize: IntSize?,
+      containerHold: ContainerHold?,
   ): Geometry {
     val componentContext = node.tailComponentContext
     val cold = LithoLayoutContext(
@@ -161,6 +172,9 @@ internal object CustomLayoutShadowValidation {
         layoutStateFuture = null,
         scopesToUpdate = DirtyScopeIndex.EMPTY,
     )
+    // The pass's reflow values, read only: a child its parent holds, and a node a Yoga tree pins
+    // below a child's root, are held here too. What it captures goes away with it.
+    cold.reflow = pass.reflow.nested()
     val coldContext = LayoutContext(context.androidContext, cold, 0, cold.layoutCache, null)
     val previous = componentContext.calculationStateContext
     running.set(true)
@@ -169,7 +183,14 @@ internal object CustomLayoutShadowValidation {
       return LithoStats.suppressed {
         StateReadRecorder.untracked(preserveTreeContext = false) {
           val builder = node.newLayoutBuilder(coldContext, previousDiffNode = null)
-          val box = resolveBoxConstraints(constraints, builder.boxProps, node.layoutDirection.isRTL)
+          val resolved = resolveBoxConstraints(
+              constraints,
+              builder.boxProps,
+              node.layoutDirection.isRTL,
+              heldSize,
+          )
+          val box =
+              if (containerHold != null) resolved.copy(containerHold = containerHold) else resolved
           builder.measure(box)
           geometryOf(builder.build(box))
         }

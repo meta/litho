@@ -182,7 +182,7 @@ internal object LithoYogaLayoutFunction {
     if (result.node.layoutFunction != null) {
       return
     }
-    saveLithoLayoutResultIntoCache(context, result.node, result, skipTransitionCapture = true)
+    saveLithoLayoutResultIntoCache(context, result.node, result)
     for (i in 0 until result.childCount) {
       saveTreeIntoCache(context, result.getChildAt(i))
     }
@@ -421,7 +421,6 @@ internal object LithoYogaLayoutFunction {
       context: LayoutContext<LithoLayoutContext>,
       cachedResult: LithoLayoutResult,
       diffNode: DiffNode?,
-      skipTransitionCapture: Boolean = false,
       inContainer: Boolean = false,
       savesIntoCache: Boolean = true,
   ): LithoLayoutResult = cloneCachedSubtree(
@@ -430,7 +429,6 @@ internal object LithoYogaLayoutFunction {
       // The root is the only node whose clone no parent supplies.
       clonedYogaNode = cachedResult.getYogaNode().cloneWithChildren(),
       currentDiffNode = diffNode,
-      skipTransitionCapture = skipTransitionCapture,
       inContainer = inContainer,
       savesIntoCache = savesIntoCache,
   )
@@ -454,7 +452,6 @@ internal object LithoYogaLayoutFunction {
       cachedResult: LithoLayoutResult,
       clonedYogaNode: YogaNode,
       currentDiffNode: DiffNode?,
-      skipTransitionCapture: Boolean = false,
       inContainer: Boolean = false,
       savesIntoCache: Boolean = true,
   ): LithoLayoutResult {
@@ -501,12 +498,10 @@ internal object LithoYogaLayoutFunction {
     }
 
     if (savesIntoCache) {
-      saveLithoLayoutResultIntoCache(context, node, result, skipTransitionCapture)
+      saveLithoLayoutResultIntoCache(context, node, result)
     }
-    if (inContainer) {
-      context.renderContext?.let { renderContext ->
-        prepareReflowNodeInContainer(renderContext, node, result)
-      }
+    context.renderContext?.let { renderContext ->
+      prepareReflowNodeIfDeclared(renderContext, node, result, inContainer)
     }
     // Walk children by index without type validation. This is safe because cloneCachedSubtree is
     // only reached from buildYogaTreeFromCache, which requires !maybeDirty and an identity cache
@@ -519,7 +514,6 @@ internal object LithoYogaLayoutFunction {
           cachedResult = cachedResult.getChildAt(i),
           clonedYogaNode = clonedYogaNode.getChildAt(i),
           currentDiffNode = childDiffNode,
-          skipTransitionCapture = skipTransitionCapture,
           inContainer = inContainer,
           savesIntoCache = savesIntoCache,
       )
@@ -589,45 +583,34 @@ internal object LithoYogaLayoutFunction {
     return false
   }
 
-  /**
-   * Saves a LithoLayoutResult into the LayoutCache, using the node itself and its ID as keys.
-   *
-   * [skipTransitionCapture] skips registering the node for a style transition that animates its
-   * layout. A `Layout`'s children are laid out as trees of their own, which the transition does not
-   * capture, so a node under one is skipped whether it is built afresh or copied from the cache.
-   */
+  /** Saves a LithoLayoutResult into the LayoutCache, using the node itself and its ID as keys. */
   private fun saveLithoLayoutResultIntoCache(
       context: LayoutContext<LithoLayoutContext>,
       node: LithoNode,
       result: LithoLayoutResult,
-      skipTransitionCapture: Boolean = false,
   ) {
     val layoutCache: LayoutCache = context.layoutCache
     // TODO(T163437982): Refactor this to build the cache after layout calculation
     val cacheItem = LayoutCache.CacheItem(result, -1, -1)
     layoutCache.put(node, cacheItem)
     layoutCache.put(node.id.toLong(), cacheItem)
-
-    if (!skipTransitionCapture && node.styleTransitionData?.spec?.shouldLayout == true) {
-      context.renderContext?.prepareReflowNode(node, result)
-    }
   }
 
   /**
-   * Prepares [result] as [saveLithoLayoutResultIntoCache] prepares a reflow node outside a
-   * `Layout`, if it's one in a `Layout`'s child's tree, below its root: that tree's builder pins it
-   * each time it lays the tree out, and captures it if it builds the tree. The root, whose box
-   * carries its own props ([LithoLayoutResult.childBoxProps]), is held at its animated size by the
-   * `Layout` instead.
+   * Prepares [result] for this pass if its node declares a reflow transition, each time a Yoga tree
+   * makes or copies a result, whether it's written to the layout cache or not. Not the root of a
+   * `Layout`'s child's tree ([inContainer], [LithoLayoutResult.childBoxProps] set): its box carries
+   * its own props, and the `Layout` holds it at its animated size through that box.
    */
-  private fun prepareReflowNodeInContainer(
+  private fun prepareReflowNodeIfDeclared(
       lsc: LithoLayoutContext,
       node: LithoNode,
       result: LithoLayoutResult,
+      inContainer: Boolean,
   ) {
-    if (result.childBoxProps == null && node.styleTransitionData?.spec?.shouldLayout == true) {
-      lsc.prepareReflowNode(node, result)
-    }
+    if (node.styleTransitionData?.spec?.shouldLayout != true) return
+    if (inContainer && result.childBoxProps != null) return
+    lsc.prepareReflowNode(node, result)
   }
 
   /**
@@ -635,7 +618,7 @@ internal object LithoYogaLayoutFunction {
    * it to its animated size, then either applies this frame's interpolated size or enqueues the
    * node for post-layout capture.
    *
-   * Runs from [saveLithoLayoutResultIntoCache], after the node's props have been written, so a size
+   * Runs from [prepareReflowNodeIfDeclared], after the node's props have been written, so a size
    * this pass forces is applied on top of the node's declared one.
    */
   private fun LithoLayoutContext.prepareReflowNode(node: LithoNode, result: LithoLayoutResult) {
@@ -788,7 +771,6 @@ internal object LithoYogaLayoutFunction {
             context,
             cachedLayoutResult as LithoLayoutResult,
             diffNode,
-            skipTransitionCapture = inContainer,
             inContainer = inContainer,
             savesIntoCache = savesIntoCache,
         )
@@ -887,6 +869,7 @@ internal object LithoYogaLayoutFunction {
     if (diffNode != null) {
       applyDiffNode(renderContext, currentNode, yogaNode, diffNode, isDirty)
     }
+    prepareReflowNodeIfDeclared(renderContext, currentNode, layoutResult, inContainer)
 
     // A `Layout` is a leaf to Yoga, laid out by its builder, which its result holds until it's
     // built, or the tree is dropped: Yoga's measure callback measures it, and [buildLayoutsIn]
@@ -901,28 +884,11 @@ internal object LithoYogaLayoutFunction {
       yogaNode.setNodeType(YogaNodeType.DEFAULT)
       yogaNode.setMinContentWidth(0f)
       yogaNode.setMinContentHeight(0f)
-      // Never cached, so never prepared as it's written to the cache: prepared here, as a reflow
-      // node in a Yoga tree, its size held through its Yoga node like any other.
-      if (currentNode.styleTransitionData?.spec?.shouldLayout == true) {
-        if (inContainer) {
-          prepareReflowNodeInContainer(renderContext, currentNode, layoutResult)
-        } else {
-          renderContext.prepareReflowNode(currentNode, layoutResult)
-        }
-      }
       return layoutResult
     }
 
     if (savesIntoCache) {
-      saveLithoLayoutResultIntoCache(
-          context,
-          currentNode,
-          layoutResult,
-          skipTransitionCapture = inContainer,
-      )
-    }
-    if (inContainer) {
-      prepareReflowNodeInContainer(renderContext, currentNode, layoutResult)
+      saveLithoLayoutResultIntoCache(context, currentNode, layoutResult)
     }
 
     for (i in 0 until currentNode.childCount) {

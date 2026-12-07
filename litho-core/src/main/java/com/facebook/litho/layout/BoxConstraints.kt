@@ -226,6 +226,9 @@ internal fun resolveBoxConstraints(
  * 5. **Padding and border** then set the smallest the border box can be, even past the room.
  * 6. **Position insets** are not read: its holder places it at its margins.
  *
+ * A [heldSize], where a reflow animation holds the root, decides both axes in place of its own size
+ * and the exact constraints, still within its own min and max, as for a child.
+ *
  * A root that declares a size larger than its holder overflows it, as a Yoga root does; one that
  * has to fit goes in a scroll container, whose room for it is unbounded. On an at-most or unbounded
  * axis, a holder sized to the border box alone leaves no space for a margin there, so part of the
@@ -255,6 +258,7 @@ internal fun resolveRootBox(
     constraints: SizeConstraints,
     props: BoxLayoutProps,
     isRtl: Boolean,
+    heldSize: IntSize? = null,
 ): BoxConstraints {
   val widthBase = if (constraints.hasBoundedWidth) constraints.maxWidth else null
   val heightBase = if (constraints.hasBoundedHeight) constraints.maxHeight else null
@@ -278,8 +282,13 @@ internal fun resolveRootBox(
           ?.toPx(heightBase)
   val width = RootAxis(constraints.maxWidth, margins.horizontal, minWidth, maxWidth)
   val height = RootAxis(constraints.maxHeight, margins.vertical, minHeight, maxHeight)
-  width.decide(props.width, widthBase, isExact = constraints.hasExactWidth)
-  height.decide(props.height, heightBase, isExact = constraints.hasExactHeight)
+  if (heldSize != null) {
+    width.fix(coerceOwn(heldSize.width, minWidth, maxWidth))
+    height.fix(coerceOwn(heldSize.height, minHeight, maxHeight))
+  } else {
+    width.decide(props.width, widthBase, isExact = constraints.hasExactWidth)
+    height.decide(props.height, heightBase, isExact = constraints.hasExactHeight)
+  }
   val ratio = props.aspectRatio
   if (ratio.isFinite() && ratio > 0f && (1f / ratio).isFinite()) {
     val decidedWidth = width.size
