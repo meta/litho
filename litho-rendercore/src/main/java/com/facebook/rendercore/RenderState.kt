@@ -51,6 +51,7 @@ constructor(
     instrumenter: TraceInstrumenter? = null,
     private val deferLayoutCommitToMainThread: Boolean = false,
     private val relayoutLatestTreeOnSpecsChange: Boolean = false,
+    private val commitUnmountedDeferredInputs: Boolean = false,
 ) : StateUpdateReceiver<StateUpdateType> {
 
   private val traceManager: RenderTraceManager? = instrumenter?.let { RenderTraceManager(it) }
@@ -616,6 +617,7 @@ constructor(
 
   private fun commitDeferred() {
     var mountInputForHost: RootHostInput? = null
+    var hasPendingCommit = false
     synchronized(this) {
       val committedRenderResult = this.committedRenderResult ?: return
       val trace = this.committedTrace
@@ -632,6 +634,7 @@ constructor(
               trace,
           )
           trace?.markPendingCommitToUI()
+          hasPendingCommit = true
         } else {
           trace?.markCommittedToUI()
           delegate.commitToUI(
@@ -641,29 +644,55 @@ constructor(
               trace,
           )
         }
-        return
+      } else {
+        currentRootHostInput?.clearCommit()
+        uiRootHostInput =
+            RootHostInput(
+                committedRenderResult.mountInput,
+                committedRenderResult.state,
+                committedLayoutFrameId,
+                delegate,
+                trace,
+                if (commitUnmountedDeferredInputs) this else null,
+            )
+        trace?.markPendingCommitToUI()
+        mountInputForHost = uiRootHostInput
+        hasPendingCommit = true
       }
-
-      currentRootHostInput?.clearCommit()
-      uiRootHostInput =
-          RootHostInput(
-              committedRenderResult.mountInput,
-              committedRenderResult.state,
-              committedLayoutFrameId,
-              delegate,
-              trace,
-          )
-      trace?.markPendingCommitToUI()
-      mountInputForHost = uiRootHostInput
     }
 
-    hostListener?.onMountInputUpdated(mountInputForHost)
+    if (mountInputForHost != null) {
+      hostListener?.onMountInputUpdated(mountInputForHost)
+    }
+    if (hasPendingCommit && commitUnmountedDeferredInputs) {
+      scheduleUnmountedCommit()
+    }
+  }
+
+  /**
+   * Commits the pending [RootHostInput] after the current frame if no host mounts it first. A host
+   * that can lay out mounts the input in the traversal its layout request schedules, which runs
+   * before this message because the traversal's sync barrier holds back ordinary messages; mounting
+   * commits the input and removes this message. A host that is detached, or whose window has
+   * stopped, never lays out, so the input is committed here instead.
+   */
+  @ThreadConfined(ThreadConfined.UI)
+  private fun scheduleUnmountedCommit() {
+    if (!uiHandler.hasMessages(UNMOUNTED_COMMIT_MESSAGE)) {
+      uiHandler.sendEmptyMessage(UNMOUNTED_COMMIT_MESSAGE)
+    }
+  }
+
+  @ThreadConfined(ThreadConfined.UI)
+  internal fun cancelUnmountedCommit() {
+    uiHandler.removeMessages(UNMOUNTED_COMMIT_MESSAGE)
   }
 
   private inner class RenderStateHandler(looper: Looper) : Handler(looper) {
     override fun handleMessage(msg: Message) {
       when (msg.what) {
         PROMOTION_MESSAGE -> maybePromoteCommittedTreeToUI(removePendingMessage = false)
+        UNMOUNTED_COMMIT_MESSAGE -> uiRootHostInput?.commitToUI()
         else -> throw RuntimeException("Unknown message: " + msg.what)
       }
     }
@@ -716,6 +745,7 @@ constructor(
     @JvmField var NO_ID: Int = -1
     const val UNSET: Int = -1
     private const val PROMOTION_MESSAGE: Int = 99
+    private const val UNMOUNTED_COMMIT_MESSAGE: Int = 100
     private val ID_GENERATOR: AtomicInteger = AtomicInteger(0)
 
     @JvmStatic
@@ -740,6 +770,7 @@ internal constructor(
     private var frameVersion: Int,
     private var delegate: RenderState.Delegate<Any?>?,
     private var renderTrace: RCRenderTrace?,
+    private var renderState: RenderState<*, *, *>? = null,
 ) {
   val renderTree: RenderTree
     get() = mountInput.renderTree
@@ -752,6 +783,7 @@ internal constructor(
     delegate = null
     state = null
     renderTrace = null
+    renderState = null
   }
 
   internal fun updateCommit(
@@ -770,9 +802,12 @@ internal constructor(
     val delegate = delegate ?: return
     val state = state
     val renderTrace = renderTrace
+    val renderState = renderState
     this.delegate = null
     this.state = null
     this.renderTrace = null
+    this.renderState = null
+    renderState?.cancelUnmountedCommit()
     renderTrace?.markCommittedToUI()
     delegate.commitToUI(mountInput.renderTree, state, frameVersion, renderTrace)
   }

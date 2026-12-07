@@ -523,6 +523,67 @@ class RenderStateTest {
   }
 
   @Test
+  fun `commitToUI when deferred and no host mounts commits the latest input after the frame`() {
+    val committedStates = mutableListOf<Any?>()
+    val renderState = createDeferredRenderState(committedStates)
+    renderState.measure(SizeConstraints.exact(100, 100), IntArray(2))
+    val firstState = Any()
+    val secondState = Any()
+
+    renderState.setTree { _, _, _, _ -> ResolveResult(TestNode(), firstState) }
+    renderState.setTree { _, _, _, _ -> ResolveResult(TestNode(), secondState) }
+    assertThat(committedStates).isEmpty()
+
+    Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    assertThat(committedStates).containsExactly(secondState)
+  }
+
+  @Test
+  fun `commitToUI when deferred and the host mounts cancels the commit after the frame`() {
+    val committedStates = mutableListOf<Any?>()
+    val renderState = createDeferredRenderState(committedStates)
+    renderState.measure(SizeConstraints.exact(100, 100), IntArray(2))
+    val state = Any()
+    renderState.setTree { _, _, _, _ -> ResolveResult(TestNode(), state) }
+    val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+    assertThat(mainLooper.isIdle).isFalse
+
+    renderState.uiRootHostInput?.commitToUI()
+
+    assertThat(mainLooper.isIdle).isTrue
+    assertThat(committedStates).containsExactly(state)
+  }
+
+  private fun createDeferredRenderState(
+      committedStates: MutableList<Any?>,
+  ): RenderState<Any?, Any?, TestStateUpdate> = RenderState(
+      RuntimeEnvironment.application,
+      object : RenderState.Delegate<Any?> {
+        override fun commit(
+            layoutVersion: Int,
+            current: RenderTree?,
+            next: RenderTree,
+            currentState: Any?,
+            nextState: Any?,
+        ) = Unit
+
+        override fun commitToUI(
+            tree: RenderTree,
+            state: Any?,
+            frameId: Int,
+            renderTrace: RCRenderTrace?,
+        ) {
+          committedStates.add(state)
+        }
+      },
+      null,
+      null,
+      deferCommitToUIUntilMount = true,
+      commitUnmountedDeferredInputs = true,
+  )
+
+  @Test
   fun enqueueStateUpdate_whenTriggered_resolvesAgainWithStateUpdates() {
     val resolveCount = AtomicInteger(0)
     val appliedStateUpdates = AtomicReference<List<*>>()
