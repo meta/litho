@@ -32,6 +32,8 @@ import com.facebook.rendercore.debug.DebugEventAttribute.Source
 import com.facebook.rendercore.debug.DebugEventDispatcher
 import com.facebook.rendercore.transitions.TransitionUtils
 import com.facebook.rendercore.utils.areObjectsEquivalent
+import java.util.Collections
+import java.util.IdentityHashMap
 import javax.annotation.concurrent.GuardedBy
 
 /** Holds information about the current State of the components in a Component Tree. */
@@ -692,13 +694,30 @@ class StateHandler {
       synchronized(this) {
         pendingHookUpdatersForKey = pendingHookUpdates?.get(globalKey)
         if (!pendingHookUpdatersForKey.isNullOrEmpty()) {
-          pendingHookUpdatersForKey.removeAll(appliedHookUpdatersForKey)
+          removeAppliedHookUpdates(pendingHookUpdatersForKey, appliedHookUpdatersForKey)
           if (pendingHookUpdatersForKey.isEmpty()) {
             pendingHookUpdates?.remove(globalKey)
           }
         }
       }
     }
+  }
+
+  /**
+   * Removes the exact instances in [applied] from [pending], in linear time. Matching is by
+   * identity on purpose; see [HookUpdateData].
+   */
+  private fun removeAppliedHookUpdates(
+      pending: MutableList<HookUpdateData>,
+      applied: List<HookUpdateData>,
+  ) {
+    if (pending.isEmpty() || applied.isEmpty()) {
+      return
+    }
+    val appliedSet: MutableSet<HookUpdateData> =
+        Collections.newSetFromMap(IdentityHashMap(applied.size))
+    appliedSet.addAll(applied)
+    pending.removeAll { it in appliedSet }
   }
 
   companion object {
@@ -792,6 +811,11 @@ class StateHandler {
   }
 }
 
+/**
+ * A queued hook update. Committing a layout removes exactly the instances that layout applied, by
+ * identity, so keep this a plain class: value equality would also remove equal updates queued after
+ * the layout's snapshot (for example repeated `HookUpdater.NoOp` for the same state).
+ */
 private class HookUpdateData(val stateId: StateId, val updater: HookUpdater)
 
 sealed interface StateUpdateApplier

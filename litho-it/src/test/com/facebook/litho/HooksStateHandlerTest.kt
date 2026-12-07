@@ -202,6 +202,38 @@ class HooksStateHandlerTest {
     assertThat(handler.getCachedValue(cacheKey, newInput)).isEqualTo(newValue)
   }
 
+  @Test
+  fun `when a large backlog of hook updates is committed then only the later updates stay pending`() {
+    val first = StateHandler()
+    first.addState(
+        GLOBAL_KEY,
+        ComponentState(value = KStateContainer.withNewStateByHookKey(null, hookKey0, "test")),
+    )
+    val stateId = StateId(-1, HookGlobalKey(GLOBAL_KEY, 0, RenderScope.Resolve))
+    repeat(200_000) { first.queueHookStateUpdate(stateId, HookUpdater.NoOp) }
+    val second = StateHandler(first)
+    second.applyStateUpdatesEarly(context = c, component = null, prevTreeRootNode = null)
+    second.markStateInUse(GLOBAL_KEY)
+    for (suffix in listOf("a", "b", "c")) {
+      // An update equal in value to the applied ones; only identity tells it apart.
+      first.queueHookStateUpdate(stateId, HookUpdater.NoOp)
+      first.queueHookStateUpdate(stateId) { current ->
+        current.copyAndMutateByHookKey(
+            hookKey0,
+            current.getByHookKey(hookKey0)!!.value as String + suffix,
+        )
+      }
+    }
+
+    first.commit(second)
+
+    assertThat(first.pendingHookUpdatesCount).isEqualTo(6)
+    val third = StateHandler(first)
+    third.applyStateUpdatesEarly(context = c, component = null, prevTreeRootNode = null)
+    val thirdState = third.getState(GLOBAL_KEY)?.value as KStateContainer?
+    assertThat(thirdState?.getByHookKey(hookKey0)?.value).isEqualTo("testabc")
+  }
+
   companion object {
     private val GLOBAL_KEY: GlobalKey = StringGlobalKey("globalKey")
   }
