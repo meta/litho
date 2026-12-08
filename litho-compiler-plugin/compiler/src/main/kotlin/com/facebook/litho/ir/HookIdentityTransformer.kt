@@ -21,12 +21,15 @@ import com.facebook.kotlin.compilercompat.compatPutValueArgument
 import com.facebook.kotlin.compilercompat.compatValueParameters
 import com.facebook.litho.common.LithoNames
 import org.jetbrains.kotlin.DeprecatedForRemovalCompilerApi
+import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irCall
+import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irInt
+import org.jetbrains.kotlin.ir.builders.irTemporary
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
@@ -47,7 +50,6 @@ import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
 import org.jetbrains.kotlin.ir.util.render
-import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
 import org.jetbrains.kotlin.name.FqName
 
 /**
@@ -72,7 +74,7 @@ import org.jetbrains.kotlin.name.FqName
  * ```
  */
 class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
-    IrElementTransformerVoid() {
+    IrElementTransformerVoidWithContext() {
 
   private val hookAnnotationFqName = FqName("com.facebook.litho.annotations.Hook")
 
@@ -110,9 +112,6 @@ class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
     }
   }
 
-  /** The current enclosing function, used for building IR. */
-  private var currentFunction: IrFunction? = null
-
   /** Stable identity of the nearest enclosing named function. Lambdas share their owner's scope. */
   private var currentFunctionIdentity: String? = null
 
@@ -122,21 +121,18 @@ class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
   private var currentFunctionHasSingleInvocationCallSites: Boolean = false
   private var loopDepth: Int = 0
 
-  override fun visitFunction(declaration: IrFunction): IrStatement {
-    val previousFunction = currentFunction
+  override fun visitFunctionNew(declaration: IrFunction): IrStatement {
     val previousFunctionIdentity = currentFunctionIdentity
     val previousFunctionHasSingleInvocationCallSites = currentFunctionHasSingleInvocationCallSites
     val previousLoopDepth = loopDepth
-    currentFunction = declaration
     if (!declaration.isLambda()) {
       currentFunctionIdentity = declaration.stableIdentity(previousFunctionIdentity)
     }
     currentFunctionHasSingleInvocationCallSites = declaration.hasSingleInvocationHookCallSites()
     loopDepth = 0
     return try {
-      super.visitFunction(declaration)
+      super.visitFunctionNew(declaration)
     } finally {
-      currentFunction = previousFunction
       currentFunctionIdentity = previousFunctionIdentity
       currentFunctionHasSingleInvocationCallSites = previousFunctionHasSingleInvocationCallSites
       loopDepth = previousLoopDepth
@@ -174,21 +170,32 @@ class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
     // Get the ComponentScope receiver (extension receiver for hook extension functions)
     val receiver = findComponentScopeReceiver(transformed) ?: return transformed
 
-    val function = currentFunction ?: return transformed
+    val scopeOwner = currentScope?.scope?.scopeOwnerSymbol ?: return transformed
     val functionIdentity = currentFunctionIdentity ?: return transformed
     val callSiteId = nextCallSiteId(functionIdentity)
 
     val builder = DeclarationIrBuilder(
         pluginContext,
-        function.symbol,
+        scopeOwner,
         expression.startOffset,
         expression.endOffset,
     )
 
     return builder.irBlock(resultType = transformed.type) {
+      // Anything but a plain read would be evaluated three times, and one IR node can't be used in
+      // three places.
+      val scope =
+          if (receiver is IrGetValue) {
+            receiver
+          } else {
+            val temporary = irTemporary(receiver, nameHint = "hookScope")
+            transformed.replaceArgument(receiver, irGet(temporary))
+            irGet(temporary)
+          }
+
       // enterHook(callSiteId, 0), or enterHook(callSiteId) when the occurrence is dynamic.
       +irCall(enterHook).apply {
-        dispatchReceiver = receiver.safeCopy()
+        dispatchReceiver = scope.safeCopy()
         compatPutValueArgument(0, irInt(callSiteId))
         if (enterHookWithKnownIndex != null) {
           compatPutValueArgument(1, irInt(0))
@@ -196,7 +203,7 @@ class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
       }
 
       // try { hookCall(...) } finally { exitHook() }
-      val exitHookCall = irCall(exitHook).apply { dispatchReceiver = receiver.safeCopy() }
+      val exitHookCall = irCall(exitHook).apply { dispatchReceiver = scope.safeCopy() }
       +IrTryImpl(
           expression.startOffset,
           expression.endOffset,
@@ -284,6 +291,12 @@ class HookIdentityTransformer(private val pluginContext: IrPluginContext) :
     return overriddenSymbols.isNotEmpty() &&
         name == LithoNames.render &&
         extensionReceiverParameterCompat?.type?.isSubtypeOfClass(scopeClass) == true
+  }
+
+  private fun IrCall.replaceArgument(old: IrExpression, new: IrExpression) {
+    val index = arguments.indexOfFirst { it === old }
+    check(index >= 0) { "Hook receiver is not an argument of ${symbol.owner.name}" }
+    arguments[index] = new
   }
 
   /** Creates a copy of an IrExpression that is safe to use in multiple positions. */

@@ -16,12 +16,25 @@
 
 package com.facebook.litho.analysis
 
+import com.facebook.kotlin.compilercompat.compatExtensionReceiver
 import com.facebook.litho.AbstractCompilerTest
+import com.facebook.litho.processor.AbstractTestProcessor
 import com.facebook.litho.processor.HookIdentityCallProcessor
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import org.assertj.core.api.Assertions.assertThat
+import org.jetbrains.kotlin.DeprecatedForRemovalCompilerApi
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.jetbrains.kotlin.ir.IrElement
+import org.jetbrains.kotlin.ir.declarations.IrField
+import org.jetbrains.kotlin.ir.declarations.IrVariable
+import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
+import org.jetbrains.kotlin.ir.expressions.IrGetValue
+import org.jetbrains.kotlin.ir.symbols.IrValueSymbol
+import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
+import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
+import org.jetbrains.kotlin.ir.visitors.acceptVoid
 import org.junit.Test
 
 @OptIn(ExperimentalCompilerApi::class)
@@ -57,6 +70,87 @@ class HookIdentityTransformerTest : AbstractCompilerTest() {
     assertThat(first).hasSize(2)
     assertThat(first).containsExactlyElementsOf(firstAgain)
   }
+
+  @OptIn(DeprecatedForRemovalCompilerApi::class)
+  @Test
+  fun aReceiverThatIsNotAPlainRead_isEvaluatedOnce() {
+    var hostedConstructions = 0
+    val hostedTemporaries = mutableListOf<IrVariable>()
+    val receiverSymbols = mutableListOf<IrValueSymbol>()
+    val processor =
+        object : AbstractTestProcessor() {
+          override fun StringBuilder.analyse(data: AnalysisData) {
+            data.file.acceptVoid(
+                object : IrVisitorVoid() {
+                  override fun visitElement(element: IrElement) {
+                    element.acceptChildrenVoid(this)
+                  }
+
+                  override fun visitVariable(declaration: IrVariable) {
+                    val initializer = declaration.initializer as? IrConstructorCall
+                    if (initializer?.symbol?.owner?.parentAsClassName() == "Hosted") {
+                      hostedTemporaries += declaration
+                    }
+                    super.visitVariable(declaration)
+                  }
+
+                  override fun visitConstructorCall(expression: IrConstructorCall) {
+                    if (expression.symbol.owner.parentAsClassName() == "Hosted") {
+                      hostedConstructions++
+                    }
+                    super.visitConstructorCall(expression)
+                  }
+
+                  override fun visitCall(expression: IrCall) {
+                    val receiver =
+                        when (expression.symbol.owner.name.asString()) {
+                          "enterHook",
+                          "exitHook" -> expression.dispatchReceiver
+                          "useState" -> expression.compatExtensionReceiver
+                          else -> null
+                        }
+                    if (receiver is IrGetValue) {
+                      receiverSymbols += receiver.symbol
+                    }
+                    super.visitCall(expression)
+                  }
+                },
+            )
+          }
+        }
+    val result = compile(
+        SourceFile.kotlin(
+            "Hosted.kt",
+            """
+            import com.facebook.litho.ComponentScope
+            import com.facebook.litho.annotations.ExperimentalLithoApi
+            import com.facebook.litho.annotations.Hook
+            import com.facebook.litho.useState
+
+            @OptIn(ExperimentalLithoApi::class)
+            class Hosted(host: ComponentScope) : ComponentScope(host)
+
+            @Hook fun ComponentScope.useHosted(): Any = object {
+              val state = Hosted(this@useHosted).useState { 0 }
+            }
+            """
+                .trimIndent(),
+        ),
+        processor = processor,
+    )
+
+    assertThat(result.exitCode)
+        .describedAs(result.messages)
+        .isEqualTo(KotlinCompilation.ExitCode.OK)
+    assertThat(hostedConstructions).isEqualTo(1)
+    val temporary = hostedTemporaries.single()
+    assertThat(temporary.parent).isInstanceOf(IrField::class.java)
+    assertThat(receiverSymbols)
+        .containsExactly(temporary.symbol, temporary.symbol, temporary.symbol)
+  }
+
+  private fun org.jetbrains.kotlin.ir.declarations.IrConstructor.parentAsClassName(): String =
+      (parent as? org.jetbrains.kotlin.ir.declarations.IrClass)?.name?.asString().orEmpty()
 
   private fun compileCallSiteIds(
       packageName: String,
