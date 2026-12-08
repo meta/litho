@@ -145,6 +145,26 @@ public class TextMeasurementUtils {
       TextRenderUnit renderUnit,
       TextStyle textStyle,
       boolean usePerformantTruncation) {
+    return layout(
+        context,
+        widthSpec,
+        heightSpec,
+        text,
+        renderUnit,
+        textStyle,
+        usePerformantTruncation,
+        false);
+  }
+
+  public static MountableLayoutResult layout(
+      LayoutContext<?> context,
+      int widthSpec,
+      int heightSpec,
+      CharSequence text,
+      TextRenderUnit renderUnit,
+      TextStyle textStyle,
+      boolean usePerformantTruncation,
+      boolean useLegacyTextCustomEllipsisOffsetFix) {
     final DebugMeasureListener debugListener = sDebugMeasureListener;
     final Context androidContext = context.getAndroidContext();
     if (debugListener != null) {
@@ -152,7 +172,14 @@ public class TextMeasurementUtils {
     }
 
     Pair<Rect, TextLayout> result =
-        layout(androidContext, widthSpec, heightSpec, text, textStyle, usePerformantTruncation);
+        layout(
+            androidContext,
+            widthSpec,
+            heightSpec,
+            text,
+            textStyle,
+            usePerformantTruncation,
+            useLegacyTextCustomEllipsisOffsetFix);
     if (textStyle.roundedBackgroundProps != null && text instanceof Spannable) {
       result =
           calculateLayoutWithBackgroundSpan(
