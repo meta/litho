@@ -77,6 +77,7 @@ class MountContentPoolsTest {
     setMountContentPoolFactory(null)
     RenderCoreConfig.holdReleasedViewGroupsUntilDrawn = false
     RenderCoreConfig.discardReleasedViewGroups = false
+    RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving = false
     ErrorReporter.provide(DefaultErrorReporter())
   }
 
@@ -291,6 +292,66 @@ class MountContentPoolsTest {
     val content3 = acquireMountContent(service, testRenderUnit)
     // Ensure that the content acquired after destroying the service is different
     Assertions.assertThat(content3).isNotSameAs(content2)
+  }
+
+  @Test
+  fun `a service destroyed before the posted observer registration runs keeps no pool when the cleanup is on`() {
+    RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving = true
+
+    Assertions.assertThat(pooledItemsAfterDestroyBeforeObserverRegistration()).isZero
+  }
+
+  @Test
+  fun `a service destroyed before the posted observer registration runs keeps its pool when the cleanup is off`() {
+    Assertions.assertThat(pooledItemsAfterDestroyBeforeObserverRegistration()).isEqualTo(1)
+  }
+
+  @Test
+  fun `a live service whose first pool is created off the main thread keeps its pool when the cleanup is on`() {
+    RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving = true
+    val testRenderUnit = TestRenderUnit(0)
+    val bgThread = Thread { prefillMountContentPool(service, 1, testRenderUnit) }
+    bgThread.start()
+    bgThread.join()
+
+    Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    Assertions.assertThat(getContentPoolItemCount(service, testRenderUnit)).isEqualTo(1)
+  }
+
+  private fun pooledItemsAfterDestroyBeforeObserverRegistration(): Int {
+    val testRenderUnit = TestRenderUnit(0)
+    val bgThread = Thread { prefillMountContentPool(service, 1, testRenderUnit) }
+    bgThread.start()
+    bgThread.join()
+
+    // LifecycleService posts ON_DESTROY to the front of the main queue, so the observer
+    // registration that the background prefill posted runs after the service is destroyed.
+    serviceController.destroy()
+    Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    return getContentPoolItemCount(service, testRenderUnit)
+  }
+
+  @Test
+  fun `a service destroyed before its first pool is created on the main thread gets no pool when the cleanup is on`() {
+    RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving = true
+
+    Assertions.assertThat(pooledItemsAfterMainThreadPrefillOfDestroyedService()).isZero
+  }
+
+  @Test
+  fun `a service destroyed before its first pool is created on the main thread keeps the pool when the cleanup is off`() {
+    Assertions.assertThat(pooledItemsAfterMainThreadPrefillOfDestroyedService()).isEqualTo(1)
+  }
+
+  private fun pooledItemsAfterMainThreadPrefillOfDestroyedService(): Int {
+    val testRenderUnit = TestRenderUnit(0)
+    serviceController.destroy()
+
+    prefillMountContentPool(service, 1, testRenderUnit)
+
+    return getContentPoolItemCount(service, testRenderUnit)
   }
 
   @Test

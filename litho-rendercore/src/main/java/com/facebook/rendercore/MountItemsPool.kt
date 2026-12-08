@@ -488,6 +488,12 @@ object MountContentPools {
           return null
         }
         ensureLifecycleCallbacks(rootContext)
+        if (
+            RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving &&
+                destroyedRootContexts.containsKey(rootContext)
+        ) {
+          return null
+        }
         contextContentPools = ContextContentPools()
         mountContentPoolsByContext[context] = contextContentPools
       }
@@ -566,7 +572,17 @@ object MountContentPools {
           if (!contextsWithLifecycleObservers.containsKey(context)) {
             contextsWithLifecycleObservers[context] = true
             runOnUiThread {
-              context.lifecycle.addObserver(PoolsLifecycleObserver(context.lifecycle.currentState))
+              if (
+                  RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving &&
+                      context.lifecycle.currentState == Lifecycle.State.DESTROYED
+              ) {
+                onContextDestroyed(context)
+                synchronized(mountContentLock) { contextsWithLifecycleObservers.remove(context) }
+              } else {
+                context.lifecycle.addObserver(
+                    PoolsLifecycleObserver(context.lifecycle.currentState),
+                )
+              }
             }
           }
         }

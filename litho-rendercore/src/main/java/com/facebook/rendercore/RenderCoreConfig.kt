@@ -136,6 +136,14 @@ object RenderCoreConfig {
   @JvmField var disableDefaultPoolPreallocation: Boolean = false
 
   /**
+   * When true, a [androidx.lifecycle.LifecycleOwner] context that is already destroyed when
+   * [MountContentPools] registers its lifecycle observer gets its pools cleared, or no pool when
+   * the registration runs on the main thread as the first pool is created. When false (default),
+   * the observer is added anyway and, as it never receives ON_DESTROY, the pools stay.
+   */
+  @JvmField var clearPoolsOfLifecycleOwnerDestroyedBeforeObserving: Boolean = false
+
+  /**
    * When true, on API 25 and lower a ViewGroup released by [MountContentPools.recycle] goes back to
    * its pool only once a frame has been drawn since its release, so the mount that released it
    * can't reuse it.
