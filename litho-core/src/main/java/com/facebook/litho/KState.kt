@@ -92,6 +92,27 @@ internal fun <T> ComponentScope.updateRenderCacheSlot(
   return next
 }
 
+/**
+ * A framework-owned render cache under the current hook scope. [slot] must be a private stable
+ * token. [update] executes without entering the cache slot, so hooks in it retain their identities.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+fun <T> ComponentScope.renderCachedValueInScope(
+    slot: Any,
+    initialValue: T,
+    update: (T) -> T,
+): T {
+  val scopeKey = requireCurrentHookKey()
+  val key = HookKey.createCustom(scopeKey.callSiteId, slot, scopeKey)
+  return updateRenderCacheSlot(key, initialValue) { previous ->
+    update(previous).also { next ->
+      if (next !== previous) {
+        markHookOutputRecordingNonReplayable()
+      }
+    }
+  }
+}
+
 /** State lookup using the [hookKey] captured by the caller. */
 internal fun <T> ComponentScope.getUpdatedStateByHookKey(
     hookKey: HookKey,

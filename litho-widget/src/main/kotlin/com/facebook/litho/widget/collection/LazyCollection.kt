@@ -25,16 +25,22 @@ import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.ComponentUtils
 import com.facebook.litho.Handle
+import com.facebook.litho.HookScopeOutputs
 import com.facebook.litho.KComponent
 import com.facebook.litho.LithoStartupLogger
 import com.facebook.litho.Style
 import com.facebook.litho.TreePropContainer
 import com.facebook.litho.annotations.Hook
+import com.facebook.litho.canKeepHookOutputs
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.debug.DebugInfoReporter
 import com.facebook.litho.eventHandlerWithReturn
 import com.facebook.litho.handle
+import com.facebook.litho.hasPendingUpdates
+import com.facebook.litho.keepHookOutputs
 import com.facebook.litho.kotlinStyle
+import com.facebook.litho.recordHookOutputs
+import com.facebook.litho.renderCachedValueInScope
 import com.facebook.litho.sections.Children
 import com.facebook.litho.sections.Section
 import com.facebook.litho.sections.SectionContext
@@ -56,6 +62,7 @@ import com.facebook.litho.widget.TreePropsWrappedRenderInfo
 import com.facebook.litho.withNewScope
 import com.facebook.rendercore.Dimen
 import com.facebook.rendercore.LogLevel
+import com.facebook.rendercore.utils.areObjectsEquivalent
 
 class LazyCollection(
     private val layout: CollectionLayout,
@@ -517,12 +524,15 @@ private fun ComponentScope.useFlattenedChildGroups(
             "enableTreePropsRenderScheduling; with either off, their rows ignore group TreeProps.",
     )
   }
+  val canMemoiseGroups =
+      appliesRowTreeProps && context.lithoConfiguration.componentsConfig.skipUnchangedChildGroups
   val into = LazyCollectionChildren()
   val groupIds = HashSet<Any>()
   // Every group enters its hook scope from this loop, not from its parent's, so a group that moves
   // to another parent keeps its state.
   val levels = ArrayDeque<GroupLevel>()
-  levels.addLast(GroupLevel(children, groupId = null, onEnd = null))
+  levels.addLast(GroupLevel(children, groupId = null, callbacks = null, onEnd = null))
+  val trackedLevels = if (canMemoiseGroups) levels else null
   into.inheritGeneratedIds(children)
   while (levels.isNotEmpty()) {
     val level = levels.last()
@@ -537,27 +547,53 @@ private fun ComponentScope.useFlattenedChildGroups(
     val start = into.size
     // Ranges are kept parent-before-child, the order Sections dispatches its events in.
     val rangeIndex = into.childGroupRangeCount
-    val (scope, state) =
+    val nextLevel =
         withNewScope(key) {
-          val scope = LazyListChildGroupScope(this, group.treeProps).apply(group.content)
-          scope to if (scope.hasEvents) useState { ChildGroupEventState() }.value else null
+          val run =
+              if (canMemoiseGroups && group.deps !== NO_GROUP_DEPS) childGroupRun(group, levels)
+              else null
+          val scope =
+              if (run == null) {
+                LazyListChildGroupScope(this, group.treeProps).runBody(group.content, trackedLevels)
+              } else {
+                null
+              }
+          val hasEvents = run?.hasEvents ?: checkNotNull(scope).hasEvents
+          val state = if (hasEvents) useState { ChildGroupEventState() }.value else null
+          GroupLevel(
+              run?.children ?: checkNotNull(scope).children,
+              key,
+              run?.callbacks ?: checkNotNull(scope).callbacks,
+          ) {
+            if (state != null) {
+              // Read the callbacks only now, after the nested groups ran: one can replace a
+              // callback through the parent's scope, with or without deps. It can't add the
+              // parent's first callback, since the event state above is kept only for groups
+              // whose own body set one.
+              val range =
+                  run?.rangeOf(start, into, state)
+                      ?: checkNotNull(scope).rangeOf(start, into, state)
+              into.addChildGroupRange(rangeIndex, range)
+            }
+          }
         }
-    into.inheritGeneratedIds(scope.children)
-    levels.addLast(
-        GroupLevel(scope.children, key) {
-          if (state != null) into.addChildGroupRange(rangeIndex, scope.rangeOf(start, into, state))
-        },
-    )
+    into.inheritGeneratedIds(nextLevel.children)
+    levels.addLast(nextLevel)
   }
   return into
 }
 
 /** A group's rows and nested groups, appended in order as the flattening loop reaches them. */
 private class GroupLevel(
-    private val children: LazyCollectionChildren,
+    val children: LazyCollectionChildren,
     private val groupId: Any?,
+    val callbacks: ChildGroupCallbacks?,
     val onEnd: (() -> Unit)?,
 ) {
+  init {
+    callbacks?.groupKey = groupId
+  }
+
   private val rows = children.collectionChildren
   private var nextRow = 0
   private var nextGroup = 0
@@ -573,6 +609,123 @@ private class GroupLevel(
     if (group != null) nextGroup++
     return group
   }
+}
+
+/**
+ * Runs [group]'s body, or keeps its last run when skipping is enabled and its deps, inherited
+ * TreeProps and hook state are unchanged. Only the body is skipped: the caller still visits the
+ * groups the run declared, so a nested group whose state changed runs on its own.
+ */
+private fun ComponentScope.childGroupRun(
+    group: ChildGroup,
+    levels: ArrayDeque<GroupLevel>,
+): ChildGroupRun {
+  val treeProps = group.treeProps ?: context.treePropContainer
+  return checkNotNull(
+      renderCachedValueInScope<ChildGroupRecord?>(
+          ChildGroupCacheSlot,
+          initialValue = null,
+      ) { previous ->
+        if (
+            previous != null &&
+                previous.canSkip(group, treeProps) &&
+                canKeepHookOutputs(previous.outputs) &&
+                !hasPendingUpdates(previous.outputs)
+        ) {
+          keepHookOutputs(previous.outputs)
+          previous
+        } else {
+          val (run, outputs) =
+              recordHookOutputs {
+                LazyListChildGroupScope(this, group.treeProps)
+                    .runBody(group.content, levels)
+                    .toRun()
+              }
+          ChildGroupRecord(
+              group.deps,
+              group.content.javaClass,
+              TreePropContainer.copy(treeProps),
+              run,
+              outputs,
+          )
+        }
+      },
+  )
+      .run
+}
+
+private object ChildGroupCacheSlot
+
+private class RunningChildGroup(
+    val callbacks: ChildGroupCallbacks,
+    val enclosing: ArrayDeque<GroupLevel>,
+)
+
+private val runningChildGroup = ThreadLocal<RunningChildGroup?>()
+
+/** Runs [content], tracking callback writes when [enclosing], the open group levels, is given. */
+private fun LazyListChildGroupScope.runBody(
+    content: LazyListChildGroupScope.() -> Unit,
+    enclosing: ArrayDeque<GroupLevel>?,
+): LazyListChildGroupScope {
+  if (enclosing == null) return apply(content)
+  val previous = runningChildGroup.get()
+  runningChildGroup.set(RunningChildGroup(callbacks, enclosing))
+  try {
+    content()
+  } finally {
+    runningChildGroup.set(previous)
+  }
+  return this
+}
+
+/**
+ * Called after [set] set [target]'s callbacks. When another group's body sets them, neither group
+ * nor any group between them can be kept: a kept writer would miss the holder of a [target] that
+ * runs again, and a kept [target] would keep a callback the writer stops setting. A body declared
+ * by a kept group can still capture an enclosing group's previous scope, so [set] is applied again
+ * to that group's current holder.
+ */
+internal fun onChildGroupCallbackSet(
+    target: ChildGroupCallbacks,
+    set: ChildGroupCallbacks.() -> Unit,
+) {
+  val writer = runningChildGroup.get() ?: return
+  if (writer.callbacks === target) return
+  target.crossGroupWrite = true
+  writer.callbacks.crossGroupWrite = true
+  for (level in writer.enclosing.asReversed()) {
+    val callbacks = level.callbacks
+    if (callbacks == null || callbacks === target) break
+    callbacks.crossGroupWrite = true
+    if (target.groupKey != null && callbacks.groupKey == target.groupKey) {
+      callbacks.set()
+      break
+    }
+  }
+}
+
+private class ChildGroupRecord(
+    private val deps: Array<Any?>,
+    private val contentClass: Class<*>,
+    private val treeProps: TreePropContainer?,
+    val run: ChildGroupRun,
+    val outputs: HookScopeOutputs,
+) {
+  fun canSkip(group: ChildGroup, treeProps: TreePropContainer?): Boolean =
+      contentClass == group.content.javaClass &&
+          depsEquivalent(group.deps) &&
+          this.treeProps == treeProps &&
+          !run.callbacks.crossGroupWrite
+
+  private fun depsEquivalent(other: Array<Any?>): Boolean =
+      try {
+        areObjectsEquivalent(deps, other)
+      } catch (_: NullPointerException) {
+        // `SpannableStringInternal.equals` can throw on API 34+ through a dep's own `equals`, e.g.
+        // a data class with a `CharSequence` field.
+        false
+      }
 }
 
 /**

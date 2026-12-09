@@ -74,6 +74,13 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
     }
 
   /**
+   * This group's event callbacks. A nested group that runs after this body can still set them
+   * through this scope, so the list reads them only once the nested groups have run. A kept run
+   * keeps this holder, not the scope.
+   */
+  internal val callbacks: ChildGroupCallbacks = ChildGroupCallbacks()
+
+  /**
    * Called when the group's last row comes within [OnNearCallback.offset] rows of the viewport
    * while some of its rows are visible. It fires once until the group's row count changes or the
    * group's last row moves back outside those rows, including when the group scrolls out of view,
@@ -81,7 +88,11 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
    * from product code. Group events are not dispatched on circular lists, except [onDataBound] and
    * [onRefresh].
    */
-  var onNearEnd: OnNearCallback? = null
+  var onNearEnd: OnNearCallback?
+    get() = callbacks.onNearEnd
+    set(value) {
+      setCallbacks { onNearEnd = value }
+    }
 
   /**
    * Reports the group's visible and fully visible indices and its total row count. Indices count
@@ -97,8 +108,11 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
           totalCount: Int,
           firstFullyVisibleIndex: Int,
           lastFullyVisibleIndex: Int,
-      ) -> Unit)? =
-      null
+      ) -> Unit)?
+    get() = callbacks.onViewportChanged
+    set(value) {
+      setCallbacks { onViewportChanged = value }
+    }
 
   /**
    * Called after an update to the list is drawn, like `@OnDataRendered` on a section, with the
@@ -111,14 +125,21 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
           monoTimestampMs: Long,
           firstVisibleIndex: Int,
           lastVisibleIndex: Int,
-      ) -> Unit)? =
-      null
+      ) -> Unit)?
+    get() = callbacks.onDataRendered
+    set(value) {
+      setCallbacks { onDataRendered = value }
+    }
 
   /**
    * Called once an update to the list is applied and the RecyclerView can see its rows, like
    * `@OnDataBound` on a section.
    */
-  var onDataBound: (() -> Unit)? = null
+  var onDataBound: (() -> Unit)?
+    get() = callbacks.onDataBound
+    set(value) {
+      setCallbacks { onDataBound = value }
+    }
 
   /**
    * Called when the list is refreshed, like `@OnRefresh` on a section, even while the group is
@@ -126,9 +147,98 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
    * own `onPullToRefresh`. Product code owns the request and the refresh indicator; let one
    * callback own each fetch.
    */
-  var onRefresh: (() -> Unit)? = null
+  var onRefresh: (() -> Unit)?
+    get() = callbacks.onRefresh
+    set(value) {
+      setCallbacks { onRefresh = value }
+    }
+
+  private inline fun setCallbacks(crossinline set: ChildGroupCallbacks.() -> Unit) {
+    callbacks.set()
+    onChildGroupCallbackSet(callbacks) { set() }
+  }
 
   internal val hasEvents: Boolean
+    get() = callbacks.hasEvents
+
+  internal fun rangeOf(
+      start: Int,
+      rows: LazyCollectionChildren,
+      state: ChildGroupEventState,
+  ): ChildGroupRange = callbacks.rangeOf(start, rows, state)
+
+  internal fun toRun(): ChildGroupRun = ChildGroupRun(
+      // A kept run must not hold on to this render's scope.
+      children.also { it.treePropsProvider = null },
+      callbacks,
+  )
+}
+
+/**
+ * A group declared with [LazyListChildrenScope.childGroup], after [position] rows, with the
+ * [treeProps] an enclosing group provided at that point.
+ */
+internal class ChildGroup(
+    val id: Any,
+    val deps: Array<Any?>,
+    val content: LazyListChildGroupScope.() -> Unit,
+    val position: Int,
+    val treeProps: TreePropContainer?,
+)
+
+/** What one run of a group's body declared: its rows, nested groups and events. */
+internal class ChildGroupRun(
+    val children: LazyCollectionChildren,
+    // Shared with the scope, so callbacks its nested groups set later are still seen.
+    val callbacks: ChildGroupCallbacks,
+) {
+
+  val hasEvents: Boolean
+    get() = callbacks.hasEvents
+
+  fun rangeOf(
+      start: Int,
+      rows: LazyCollectionChildren,
+      state: ChildGroupEventState,
+  ): ChildGroupRange = callbacks.rangeOf(start, rows, state)
+}
+
+/**
+ * A group's event callbacks. Its scope and the run recorded from it share one holder, so a callback
+ * a nested group sets after the body returns still reaches the group.
+ */
+internal class ChildGroupCallbacks {
+  /**
+   * Set when another group's body sets these callbacks, or when this group's body, or a nested
+   * group's, sets another group's. A run whose callbacks have it is never kept.
+   */
+  var crossGroupWrite = false
+
+  /** The key of the group in the render that created this holder. */
+  var groupKey: Any? = null
+  var onNearEnd: OnNearCallback? = null
+  var onViewportChanged:
+      ((
+          firstVisibleIndex: Int,
+          lastVisibleIndex: Int,
+          totalCount: Int,
+          firstFullyVisibleIndex: Int,
+          lastFullyVisibleIndex: Int,
+      ) -> Unit)? =
+      null
+  var onDataRendered:
+      ((
+          isDataChanged: Boolean,
+          isMounted: Boolean,
+          monoTimestampMs: Long,
+          firstVisibleIndex: Int,
+          lastVisibleIndex: Int,
+      ) -> Unit)? =
+      null
+  var onDataBound: (() -> Unit)? = null
+  var onRefresh: (() -> Unit)? = null
+
+  val hasEvents: Boolean
     get() =
         onNearEnd != null ||
             onViewportChanged != null ||
@@ -136,7 +246,7 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
             onDataBound != null ||
             onRefresh != null
 
-  internal fun rangeOf(
+  fun rangeOf(
       start: Int,
       rows: LazyCollectionChildren,
       state: ChildGroupEventState,
@@ -155,17 +265,6 @@ internal constructor(host: ComponentScope, inheritedTreeProps: TreePropContainer
     )
   }
 }
-
-/**
- * A group declared with [LazyListChildrenScope.childGroup], after [position] rows, with the
- * [treeProps] an enclosing group provided at that point.
- */
-internal class ChildGroup(
-    val id: Any,
-    val content: LazyListChildGroupScope.() -> Unit,
-    val position: Int,
-    val treeProps: TreePropContainer?,
-)
 
 /**
  * The id of a row declared inside a child group: the row's own id together with the id of the group

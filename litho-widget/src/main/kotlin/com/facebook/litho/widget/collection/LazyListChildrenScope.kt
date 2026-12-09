@@ -41,9 +41,11 @@ interface LazyListChildrenScope : ResourcesScope {
    *
    * [content] runs during the list's render and may call hooks; their state belongs to the group. A
    * row id only needs to be unique within its group, and [id] must be unique across the list.
+   *
+   * It runs on every render. To skip it while nothing it uses changes, pass `deps`.
    */
   fun childGroup(id: Any, content: LazyListChildGroupScope.() -> Unit) {
-    children.addChildGroup(id, content)
+    children.addChildGroup(id, NO_GROUP_DEPS, content)
   }
 
   /**
@@ -349,3 +351,22 @@ private fun ComponentContext.rowFactoryScope(
   }
   return ComponentCreationScope(forRowFactory(treeProps))
 }
+
+/**
+ * Adds a [LazyListChildrenScope.childGroup] that, while `skipUnchangedChildGroups` is on, keeps its
+ * last output instead of running [content] when [deps] (compared like `useCached` inputs), its
+ * inherited TreeProps and its hook state are unchanged. A kept group also keeps the nested groups
+ * it declared, with their old deps and bodies, so [deps] must cover everything its nested groups
+ * use. A group that sets another group's callbacks, or whose callbacks a nested group sets, always
+ * runs, and so does any group between them.
+ */
+fun LazyListChildrenScope.childGroup(
+    id: Any,
+    deps: Array<Any?>,
+    content: LazyListChildGroupScope.() -> Unit,
+) {
+  children.addChildGroup(id, deps, content)
+}
+
+/** Marks a group declared without deps, which always runs. */
+internal val NO_GROUP_DEPS: Array<Any?> = arrayOf()

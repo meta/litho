@@ -265,6 +265,12 @@ internal constructor(
     @JvmField val enableOnDataRenderedAfterDrawInNewCollection: Boolean = false,
 
     /**
+     * Allows a LazyList child group to keep its previous output when its dependencies and inherited
+     * TreeProps are unchanged and its hook outputs can be reused.
+     */
+    @JvmField val skipUnchangedChildGroups: Boolean = false,
+
+    /**
      * When true, animated values produced during the `AnimationController` frame callback are
      * published through a same-frame invalidation path (`StateUpdater.applyAnimationFrameUpdates`)
      * instead of the frame-deferred `updateHookStateSync`. When false, animation frames fall back
@@ -920,6 +926,10 @@ internal constructor(
 
     fun enableOnDataRenderedAfterDrawInNewCollection(enabled: Boolean): Builder = apply {
       config = config.copy(enableOnDataRenderedAfterDrawInNewCollection = enabled)
+    }
+
+    fun skipUnchangedChildGroups(enabled: Boolean): Builder = apply {
+      config = config.copy(skipUnchangedChildGroups = enabled)
     }
 
     fun customLayoutHandlerProvider(provider: RunnableHandlerProvider): Builder = apply {

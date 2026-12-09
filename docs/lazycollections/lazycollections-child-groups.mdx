@@ -24,7 +24,9 @@ Call `childGroup(id) { ... }` wherever rows are declared. The body is a `LazyLis
 
 Write reusable helpers as extensions of `LazyListChildrenScope`, as `postGroup` does, so they can be called both at the top level of a list and inside another group. A helper on `LazyListScope` only works at the top level.
 
-A group body runs whenever the list renders. A state update inside a group re-renders the list; rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
+A group body runs whenever the list renders. To skip it, import `com.facebook.litho.widget.collection.childGroup` and pass `deps`: with `skipUnchangedChildGroups` enabled, the list keeps the group's last rows while its `deps` (compared like `useCached` inputs), inherited TreeProps and state are unchanged and its hooks support reuse. A nested group still runs when its own state changes, but a kept group also keeps the nested groups it declared, so its `deps` must cover what its nested groups use too. A group that sets another group's callbacks, a group whose callbacks a nested group sets, and any group between them always run. Use immutable dependency elements; the group copies the outer array.
+
+Rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
 
 :::caution `useSaveableState` in a group body needs an explicit key
 Without a key, a group body's `useSaveableState` values are not saved per group: every group in a list saves under the same key, whatever its id. Until this is fixed:

@@ -21,7 +21,9 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
+import com.facebook.litho.ComponentTree
 import com.facebook.litho.KComponent
+import com.facebook.litho.State
 import com.facebook.litho.Style
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.core.height
@@ -29,9 +31,11 @@ import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
+import com.facebook.litho.useState
 import com.facebook.litho.widget.SectionsRecyclerView
 import com.facebook.rendercore.px
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -244,6 +248,251 @@ abstract class LazyListChildGroupEventsTestCases(enableNewCollection: Boolean) {
     checkNotNull(view.list().onKeyboardRefresh).invoke()
 
     assertThat(calls).containsExactly("list", "outer", "inner", "offscreen", "empty")
+  }
+
+  @Test
+  fun nestedGroup_replacesEveryOuterCallback_withoutDeps() {
+    assertNestedCallbackReplacement(skip = true, deps = false)
+  }
+
+  @Test
+  fun nestedGroup_replacesEveryOuterCallback_whenTheOuterGroupHasDeps() {
+    assertNestedCallbackReplacement(skip = true, deps = true)
+  }
+
+  @Test
+  fun nestedGroup_replacesEveryOuterCallback_whenSkippingIsOff() {
+    // An explicit deps array cannot opt the group in with the flag off.
+    assertNestedCallbackReplacement(skip = false, deps = true)
+  }
+
+  private fun assertNestedCallbackReplacement(skip: Boolean, deps: Boolean) {
+    val calls = mutableListOf<String>()
+    class Owner(private val label: String) : KComponent() {
+      override fun ComponentScope.render(): Component =
+          LazyList(onPullToRefresh = { calls.add("list") }) {
+            val outerBody: LazyListChildGroupScope.() -> Unit = {
+              val outer = this
+              setEveryCallback(calls, "early")
+              child(id = "outer-row", component = Text("outer row", style = Style.height(20.px)))
+              childGroup(id = "inner") {
+                outer.setEveryCallback(calls, "late")
+                onRefresh = { calls.add("inner") }
+                child(id = "row", component = Text("row $label", style = Style.height(20.px)))
+              }
+            }
+            if (deps) {
+              childGroup(id = "outer", deps = arrayOf(), content = outerBody)
+            } else {
+              childGroup(id = "outer", content = outerBody)
+            }
+          }
+    }
+    val view = renderWithSkipping(skip) { Owner(label = "a") }
+    view.rerender(Owner(label = "b"))
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls.filter { it.startsWith("early") }).isEmpty()
+    assertThat(calls).contains("late:nearEnd", "late:viewport", "late:rendered", "late:bound")
+    assertThat(calls).containsSubsequence("list", "late:refresh", "inner")
+  }
+
+  @Test
+  fun nestedGroup_updatesTheCallbackOfAnOuterGroupWithDeps() {
+    val calls = mutableListOf<String>()
+    val innerCount = AtomicReference<State<Int>>()
+    val outerRuns = AtomicInteger()
+    class Owner : KComponent() {
+      // The packaged Android Lint flags hooks in groups nested under childGroup(id, deps) until it
+      // ships this diff's KComponentHooksMisuseDetector fix; drop this suppression once it does.
+      @Suppress("KComponentHookInDeferredLambda")
+      override fun ComponentScope.render(): Component =
+          LazyList(onPullToRefresh = { calls.add("list") }) {
+            childGroup(id = "outer", deps = arrayOf()) {
+              outerRuns.incrementAndGet()
+              val outer = this
+              onRefresh = { calls.add("early") }
+              child(id = "outer-row", component = Text("outer row"))
+              childGroup(id = "inner") {
+                val count = useState { 0 }
+                innerCount.set(count)
+                val value = count.value
+                outer.onRefresh = { calls.add("late:$value") }
+                child(id = "row", component = Text("row $value"))
+              }
+            }
+          }
+    }
+    val view = renderWithSkipping(skip = true) { Owner() }
+    lithoTestRule.act(view) { innerCount.get().updateSync(1) }
+    lithoTestRule.idle()
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(outerRuns.get()).isEqualTo(2)
+    assertThat(calls).containsExactly("list", "late:1")
+  }
+
+  @Test
+  fun nestedGroupWithDeps_setsTheCallbackOfAnOuterGroupThatRunsAgain() {
+    val calls = mutableListOf<String>()
+    val siblingRuns = AtomicInteger()
+    class Owner(private val label: String) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "outer") {
+          val outer = this
+          onRefresh = { calls.add("early:$label") }
+          child(id = "outer-row", component = Text("outer row"))
+          childGroup(id = "inner", deps = arrayOf()) {
+            outer.onRefresh = { calls.add("late") }
+            child(id = "row", component = Text("row"))
+          }
+        }
+        childGroup(id = "sibling", deps = arrayOf()) {
+          siblingRuns.incrementAndGet()
+          child(id = "row", component = Text("sibling"))
+        }
+      }
+    }
+    val view = renderWithSkipping(skip = true) { Owner(label = "a") }
+    view.rerender(Owner(label = "b"))
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("late")
+    assertThat(siblingRuns.get()).isEqualTo(1)
+  }
+
+  @Test
+  fun groupBetweenANestedWriterAndTheOuterGroup_setsTheCallbackOfTheOuterGroup() {
+    val calls = mutableListOf<String>()
+    class Owner(private val label: String) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "outer") {
+          val outer = this
+          onRefresh = { calls.add("early:$label") }
+          child(id = "outer-row", component = Text("outer row"))
+          childGroup(id = "middle", deps = arrayOf()) {
+            child(id = "middle-row", component = Text("middle row"))
+            childGroup(id = "inner") {
+              outer.onRefresh = { calls.add("late") }
+              child(id = "row", component = Text("row"))
+            }
+          }
+        }
+      }
+    }
+    val view = renderWithSkipping(skip = true) { Owner(label = "a") }
+    view.rerender(Owner(label = "b"))
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("late")
+  }
+
+  @Test
+  fun nestedGroupUnderAKeptGroup_setsTheCallbackOfAnOuterGroupThatRunsAgain() {
+    val calls = mutableListOf<String>()
+    val write = AtomicReference<State<Boolean>>()
+    class Owner : KComponent() {
+      // The packaged Android Lint flags hooks in groups nested under childGroup(id, deps) until it
+      // ships this diff's KComponentHooksMisuseDetector fix; drop this suppression once it does.
+      @Suppress("KComponentHookInDeferredLambda")
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "outer") {
+          val outer = this
+          onRefresh = { calls.add("early") }
+          child(id = "outer-row", component = Text("outer row"))
+          childGroup(id = "middle", deps = arrayOf()) {
+            child(id = "middle-row", component = Text("middle row"))
+            childGroup(id = "inner") {
+              val state = useState { false }
+              write.set(state)
+              if (state.value) outer.onRefresh = { calls.add("late") }
+              child(id = "row:${state.value}", component = Text("row"))
+            }
+          }
+        }
+      }
+    }
+    val view = renderWithSkipping(skip = true) { Owner() }
+    lithoTestRule.act(view) { write.get().updateSync(true) }
+    lithoTestRule.idle()
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("late")
+  }
+
+  @Test
+  fun outerGroupWithDeps_dropsTheCallbackANestedGroupStopsSetting() {
+    val calls = mutableListOf<String>()
+    val replace = AtomicReference<State<Boolean>>()
+    class Owner : KComponent() {
+      // The packaged Android Lint flags hooks in groups nested under childGroup(id, deps) until it
+      // ships this diff's KComponentHooksMisuseDetector fix; drop this suppression once it does.
+      @Suppress("KComponentHookInDeferredLambda")
+      override fun ComponentScope.render(): Component = LazyList {
+        childGroup(id = "outer", deps = arrayOf()) {
+          val outer = this
+          onRefresh = { calls.add("early") }
+          child(id = "outer-row", component = Text("outer row"))
+          childGroup(id = "inner") {
+            val state = useState { true }
+            replace.set(state)
+            if (state.value) outer.onRefresh = { calls.add("late") }
+            child(id = "row:${state.value}", component = Text("row"))
+          }
+        }
+      }
+    }
+    val view = renderWithSkipping(skip = true) { Owner() }
+    lithoTestRule.act(view) { replace.get().updateSync(false) }
+    lithoTestRule.idle()
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("early")
+  }
+
+  @Test
+  fun outerGroupWithDeps_doesNotGainACallbackOnlyANestedGroupSets() {
+    val calls = mutableListOf<String>()
+    class Owner(private val tick: Int) : KComponent() {
+      override fun ComponentScope.render(): Component = LazyList {
+        child(id = "tick:$tick", component = Text("tick"))
+        childGroup(id = "outer", deps = arrayOf()) {
+          val outer = this
+          child(id = "outer-row", component = Text("outer row"))
+          childGroup(id = "inner") {
+            outer.onRefresh = { calls.add("late") }
+            onRefresh = { calls.add("inner") }
+            child(id = "row", component = Text("row"))
+          }
+        }
+      }
+    }
+    val view = renderWithSkipping(skip = true) { Owner(tick = 0) }
+    view.rerender(Owner(tick = 1))
+    checkNotNull(view.list().onKeyboardRefresh).invoke()
+
+    assertThat(calls).containsExactly("inner")
+  }
+
+  private fun LazyListChildGroupScope.setEveryCallback(calls: MutableList<String>, tag: String) {
+    onNearEnd = OnNearCallback { calls.add("$tag:nearEnd") }
+    onViewportChanged = { _, _, _, _, _ -> calls.add("$tag:viewport") }
+    onDataRendered = { _, _, _, _, _ -> calls.add("$tag:rendered") }
+    onDataBound = { calls.add("$tag:bound") }
+    onRefresh = { calls.add("$tag:refresh") }
+  }
+
+  private fun renderWithSkipping(skip: Boolean, root: () -> Component): TestLithoView {
+    val config =
+        checkNotNull(lithoTestRule.componentsConfiguration)
+            .copy(
+                enableTreePropsRenderScheduling = true,
+                skipUnchangedChildGroups = skip,
+            )
+    val tree = ComponentTree.create(lithoTestRule.context).componentsConfiguration(config).build()
+    val view = lithoTestRule.render(componentTree = tree, widthPx = 100, heightPx = 100) { root() }
+    lithoTestRule.idle()
+    return view
   }
 
   @Test

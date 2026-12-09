@@ -259,10 +259,22 @@ class LazyCollectionChildren {
   /** The TreeProps that rows and groups declared from now on are provided with. */
   internal var treePropsProvider: (() -> TreePropContainer?)? = null
 
-  internal fun addChildGroup(id: Any, content: LazyListChildGroupScope.() -> Unit) {
+  internal fun addChildGroup(
+      id: Any,
+      deps: Array<Any?>,
+      content: LazyListChildGroupScope.() -> Unit,
+  ) {
     val groups = childGroups ?: ArrayList<ChildGroup>().also { childGroups = it }
+    // Copied so later writes to the caller's array don't change this declaration's deps.
+    val depsSnapshot = if (deps === NO_GROUP_DEPS) deps else deps.copyOf()
     groups.add(
-        ChildGroup(id, content, collectionChildrenBuilder.size, treePropsProvider?.invoke()),
+        ChildGroup(
+            id,
+            depsSnapshot,
+            content,
+            collectionChildrenBuilder.size,
+            treePropsProvider?.invoke(),
+        ),
     )
   }
 
