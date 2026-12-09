@@ -215,6 +215,126 @@ class RCRecyclerViewTest {
   }
 
   @Test
+  fun selfRemovingListener_switchOff_doesNotThrow() {
+    val marker = MarkerTarget(activity)
+    nestedList.addOnScrollListener(churningListener())
+    // A trailing listener after the churner: with the plain walk, the churn
+    // below trips the fail-fast check on the way to it.
+    nestedList.addOnScrollListener(object : RecyclerView.OnScrollListener() {})
+    scrollStates.clear()
+
+    // Switch off: the step notifies after moving, walking the live list.
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+
+    // No ConcurrentModificationException; every other listener still heard it.
+    assertThat(scrollStates).containsExactly(RecyclerView.SCROLL_STATE_DRAGGING)
+  }
+
+  @Test
+  fun selfRemovingListener_switchOn_doesNotThrow() {
+    val marker = MarkerTarget(activity)
+    nestedList.setReportMovedScrollDistance(true)
+    nestedList.addOnScrollListener(churningListener())
+    nestedList.addOnScrollListener(object : RecyclerView.OnScrollListener() {})
+    scrollStates.clear()
+
+    // Switch on with no touch nested scroll open: the step runs a nested scroll
+    // of its own, whose notify walks the same live list.
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+
+    assertThat(scrollStates).containsExactly(RecyclerView.SCROLL_STATE_DRAGGING)
+  }
+
+  @Test
+  fun listenerThatRemovesTwoOthers_doesNotThrowAndTheRemovedOnesAreSkipped() {
+    val marker = MarkerTarget(activity)
+    val heard = ArrayList<String>()
+    fun named(name: String) =
+        object : RecyclerView.OnScrollListener() {
+          override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            heard.add(name)
+          }
+        }
+    val first = named("first")
+    val second = named("second")
+    // Registered before the other two, so it hears the change first, and removes both of them.
+    val remover =
+        object : RecyclerView.OnScrollListener() {
+          override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            heard.add("remover")
+            recyclerView.removeOnScrollListener(first)
+            recyclerView.removeOnScrollListener(second)
+          }
+        }
+    nestedList.addOnScrollListener(remover)
+    nestedList.addOnScrollListener(first)
+    nestedList.addOnScrollListener(second)
+    scrollStates.clear()
+
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+
+    // The removed listeners are not called after they were removed, and the listener from setUp,
+    // which nobody removed, still hears the change.
+    assertThat(heard).containsExactly("remover")
+    assertThat(scrollStates).containsExactly(RecyclerView.SCROLL_STATE_DRAGGING)
+  }
+
+  @Test
+  fun listenersAreCalledInTheOrderTheyWereRegistered() {
+    val marker = MarkerTarget(activity)
+    val heard = ArrayList<String>()
+    fun named(name: String) =
+        object : RecyclerView.OnScrollListener() {
+          override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            heard.add(name)
+          }
+        }
+    nestedList.addOnScrollListener(named("first"))
+    nestedList.addOnScrollListener(named("second"))
+    nestedList.addOnScrollListener(named("third"))
+
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+
+    // The listener registered in setUp is first; the order is the order of registration.
+    assertThat(heard).containsExactly("first", "second", "third")
+  }
+
+  @Test
+  fun listenerRegisteredTwiceThatRemovesItself_isStillCalledForItsSecondRegistration() {
+    val marker = MarkerTarget(activity)
+    var calls = 0
+    val twice =
+        object : RecyclerView.OnScrollListener() {
+          override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            calls++
+            recyclerView.removeOnScrollListener(this)
+          }
+        }
+    nestedList.addOnScrollListener(twice)
+    nestedList.addOnScrollListener(twice)
+
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+
+    // Removing the listener removes one registration, so the other one still hears this change.
+    assertThat(calls).isEqualTo(2)
+    nestedList.onNestedScroll(marker, 0, 0, 100, 0, ViewCompat.TYPE_TOUCH)
+    assertThat(calls).isEqualTo(2)
+  }
+
+  // Like the collection's snap cleanup leaving on dragging while the mount
+  // adds its replacement: changing the listener list from inside a callback
+  // must not break the walk.
+  private fun churningListener() =
+      object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+          if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+            recyclerView.removeOnScrollListener(this)
+            recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {})
+          }
+        }
+      }
+
+  @Test
   fun onStopNestedScroll_notifiesIdleOnceAndClearsDraggingOverride() {
     val marker = MarkerTarget(activity)
     nestedList.startNestedScroll(ViewCompat.SCROLL_AXIS_HORIZONTAL, ViewCompat.TYPE_TOUCH)

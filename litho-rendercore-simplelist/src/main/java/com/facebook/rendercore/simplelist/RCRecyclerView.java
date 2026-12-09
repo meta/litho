@@ -213,11 +213,7 @@ public class RCRecyclerView extends RecyclerView implements NestedScrollingParen
     if (getScrollState() == SCROLL_STATE_DRAGGING) {
       mOverrideStateToIsDragging = false;
 
-      if (mScrollListeners != null) {
-        for (OnScrollListener listener : mScrollListeners) {
-          listener.onScrollStateChanged(this, SCROLL_STATE_IDLE);
-        }
-      }
+      dispatchScrollStateChanged(SCROLL_STATE_IDLE);
     }
   }
 
@@ -270,17 +266,34 @@ public class RCRecyclerView extends RecyclerView implements NestedScrollingParen
     onNestedScrollInternal(dxUnconsumed, dyUnconsumed, type, consumed);
   }
 
+  /**
+   * Sends a scroll state change to every listener, first registered first, as this class always
+   * has. It walks a copy of the listener list and skips a listener that was removed during the
+   * walk, so a listener may add or remove listeners from inside its callback (as the collection's
+   * snap cleanup does on dragging) without breaking the walk. A listener added during the walk
+   * hears the next change, not this one. A listener registered twice that removes itself is still
+   * called for its second registration, because only one registration is removed.
+   */
+  private void dispatchScrollStateChanged(int newState) {
+    final ArrayList<OnScrollListener> listeners = mScrollListeners;
+    if (listeners == null) {
+      return;
+    }
+    final ArrayList<OnScrollListener> copy = new ArrayList<>(listeners);
+    for (OnScrollListener listener : copy) {
+      if (listeners.contains(listener)) {
+        listener.onScrollStateChanged(this, newState);
+      }
+    }
+  }
+
   private void onNestedScrollInternal(
       int dxUnconsumed, int dyUnconsumed, int type, @Nullable int[] consumed) {
     final int oldScrollX = getScrollX();
     final int oldScrollY = getScrollY();
     nestedScrollBy(dxUnconsumed, dyUnconsumed);
     mOverrideStateToIsDragging = true;
-    if (mScrollListeners != null) {
-      for (OnScrollListener listener : mScrollListeners) {
-        listener.onScrollStateChanged(this, SCROLL_STATE_DRAGGING);
-      }
-    }
+    dispatchScrollStateChanged(SCROLL_STATE_DRAGGING);
     final int yConsumed = getScrollY() - oldScrollY;
     final int xConsumed = getScrollX() - oldScrollX;
     if (consumed != null) {
