@@ -205,7 +205,7 @@ object DebugEventDispatcher {
 
   @JvmStatic
   var minLogLevel: LogLevel
-    @JvmStatic get() = minLogLevelRef.get()
+    @JvmStatic get() = requireNotNull(minLogLevelRef.get())
     @JvmStatic
     set(value) {
       minLogLevelRef.set(value)

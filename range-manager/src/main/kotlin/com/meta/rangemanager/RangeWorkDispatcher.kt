@@ -87,7 +87,7 @@ internal class HandlerThreadRangeWorkDispatcher(
     val newThread = HandlerThread("$threadName:${THREAD_ID.getAndIncrement()}")
     newThread.start()
     thread = newThread
-    return Handler(newThread.looper)
+    return Handler(requireNotNull(newThread.looper))
   }
 
   private companion object {

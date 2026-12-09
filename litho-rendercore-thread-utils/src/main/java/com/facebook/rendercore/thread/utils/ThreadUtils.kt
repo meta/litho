@@ -36,9 +36,11 @@ object ThreadUtils {
   private val defaultBackgroundThreadHandler: Handler by
       lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         Handler(
-            HandlerThread(THREAD_NAME, DEFAULT_BACKGROUND_THREAD_PRIORITY)
-                .also { it.start() }
-                .looper,
+            requireNotNull(
+                HandlerThread(THREAD_NAME, DEFAULT_BACKGROUND_THREAD_PRIORITY)
+                    .also { it.start() }
+                    .looper,
+            ),
         )
       }
 

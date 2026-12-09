@@ -59,7 +59,7 @@ internal constructor(
   private val state = AtomicReference(RenderTraceState.PENDING)
 
   val currentState: RenderTraceState
-    get() = state.get()
+    get() = requireNotNull(state.get())
 
   val isTerminal: Boolean
     get() {
@@ -132,7 +132,7 @@ internal constructor(
 
   private fun advanceTo(target: RenderTraceState): Boolean {
     while (true) {
-      val current = state.get()
+      val current = state.get() ?: return false
       if (current == RenderTraceState.COMPLETE || current == RenderTraceState.CANCELLED) {
         return false
       }
