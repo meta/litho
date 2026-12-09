@@ -32,11 +32,18 @@ import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.geometry.Point
 import com.facebook.rendercore.graphics.Color
 
-class CanvasDrawScope(private val drawContext: DrawContext, private val canvas: Canvas) :
-    DrawScope {
+class CanvasDrawScope(
+    private val drawContext: DrawContext,
+    private val canvas: Canvas,
+    override val size: IntSize,
+) : DrawScope {
 
-  override val center: Point = Point((canvas.width / 2).toFloat(), (canvas.height / 2).toFloat())
-  override val size: IntSize = IntSize(canvas.width, canvas.height)
+  constructor(
+      drawContext: DrawContext,
+      canvas: Canvas,
+  ) : this(drawContext, canvas, IntSize(canvas.width, canvas.height))
+
+  override val center: Point = Point(size.width / 2f, size.height / 2f)
 
   /**
    * Applies multiple transformations and executes the given drawing block. The canvas state is

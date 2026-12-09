@@ -23,6 +23,7 @@ import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.binders.ModelWithContext
 import com.facebook.litho.binders.onBindHostView
 import com.facebook.litho.uiStateReadRecords
+import com.facebook.rendercore.IntSize
 import com.facebook.rendercore.graphics.drawscope.CanvasDrawScope
 import com.facebook.rendercore.graphics.drawscope.DrawScope
 
@@ -42,7 +43,12 @@ fun Style.drawBehind(block: DrawScope.() -> Unit): Style {
               binderId.renderUnitDebugDescription,
           ) {
             canvas.withSave {
-              CanvasDrawScope(drawContext = content.drawContext, canvas = canvas).block()
+              CanvasDrawScope(
+                  drawContext = content.drawContext,
+                  canvas = canvas,
+                  size = IntSize(content.width, content.height),
+              )
+                  .block()
             }
           }
         }
