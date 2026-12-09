@@ -134,6 +134,52 @@ class AnimatedVisibilityTest {
   }
 
   @Test
+  fun slideOnlyOnEnter_staysAtRestOnExit() {
+    fun container(visible: Boolean) = AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(linearFade) + slideInVertically(tween(1_000.ms)) { 100 },
+        exit = fadeOut(linearFade),
+        style = Style.viewTag(WRAPPER_TAG),
+    ) {
+      Marker()
+    }
+    val testView = lithoTestRule.render { container(true) }
+    lithoTestRule.idle()
+
+    testView.setRoot(container(false))
+    animationRule.advanceBy(500.ms)
+
+    val wrapper = checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG))
+    assertThat(wrapper.alpha).isGreaterThan(0f).isLessThan(1f)
+    assertThat(wrapper.translationY).isZero()
+  }
+
+  @Test
+  fun slideOnEachSide_movesOnlyAlongThatSidesAxis() {
+    fun container(visible: Boolean) = AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(tween(1_000.ms)) { 100 },
+        exit = slideOutVertically(tween(1_000.ms)) { 100 },
+        style = Style.viewTag(WRAPPER_TAG),
+    ) {
+      Marker()
+    }
+    val testView = lithoTestRule.render { container(false) }
+    testView.setRoot(container(true))
+    animationRule.advanceBy(500.ms)
+
+    val wrapper = checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG))
+    assertThat(wrapper.translationX).isGreaterThan(0f)
+    assertThat(wrapper.translationY).isZero()
+
+    animationRule.advanceBy(1_000.ms)
+    testView.setRoot(container(false))
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapper.translationX).isZero()
+    assertThat(wrapper.translationY).isGreaterThan(0f)
+  }
+
+  @Test
   fun `spring slide and size both settle before reporting and removing`() {
     val settled = mutableListOf<Boolean>()
     fun container(visible: Boolean) = AnimatedVisibility(

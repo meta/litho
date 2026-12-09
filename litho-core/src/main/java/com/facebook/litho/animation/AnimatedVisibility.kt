@@ -371,13 +371,11 @@ private fun createSlideAnimation(
           }.withDefaultVisibilityThreshold(0.001f)
         },
     ) { state ->
-      if (enterSlide == null && exitSlide == null) 0f
-      else
-          when (state) {
-            EnterExitState.BeforeEnter -> -1f
-            EnterExitState.Visible -> 0f
-            EnterExitState.AfterExit -> 1f
-          }
+      when (state) {
+        EnterExitState.BeforeEnter -> if (enterSlide == null) 0f else -1f
+        EnterExitState.Visible -> 0f
+        EnterExitState.AfterExit -> if (exitSlide == null) 0f else 1f
+      }
     }
 
 /** Lazily-initialized default spec (a snap) for effect slots that don't specify their own. */
@@ -399,8 +397,8 @@ private fun Style.scaleWithOriginBinder(scale: Value<Float>, origin: TransformOr
     }
 
 /**
- * Applies translation from signed progress. Negative (entering) uses the enter offset; positive
- * (exiting) uses the exit offset. The magnitude is the interpolation fraction.
+ * Applies translation from signed progress: negative (entering) uses the enter offset, positive
+ * (exiting) the exit offset. The magnitude is the interpolation fraction.
  */
 @ExperimentalLithoApi
 private fun Style.slideBinder(
@@ -410,28 +408,19 @@ private fun Style.slideBinder(
 ): Style =
     onBindViewWithValue(name = { "slide" }, value = progress, defaultValue = 0f) { p: Float ->
       val fraction = abs(p)
-      if (fraction < 0.001f) {
+      val slide = if (p < 0f) enterSlide else exitSlide
+      if (fraction < 0.001f || slide == null) {
         this.translationX = 0f
         this.translationY = 0f
       } else {
-        // Entering (p < 0) uses the enter offset, exiting (p > 0) the exit offset, each falling
-        // back to the other. Resolve per axis so each offset lambda and its basis come from one
-        // SlideData: container-relative measures across the parent (container host) bounds;
-        // content-relative across the view's own size (defensive fallback to own size).
-        val primary = if (p < 0f) enterSlide else exitSlide
-        val fallback = if (p < 0f) exitSlide else enterSlide
+        // Container-relative offsets measure across the parent (container host) bounds;
+        // content-relative ones across the view's own size.
         val parentView = this.parent as? View
-        val sourceX = primary?.takeIf { it.offsetX != null } ?: fallback
-        val sourceY = primary?.takeIf { it.offsetY != null } ?: fallback
         val widthBasis =
-            if (sourceX?.relativeToContainer == true) (parentView?.width ?: this.width)
-            else this.width
+            if (slide.relativeToContainer) (parentView?.width ?: this.width) else this.width
         val heightBasis =
-            if (sourceY?.relativeToContainer == true) (parentView?.height ?: this.height)
-            else this.height
-        val offsetX = sourceX?.offsetX?.invoke(widthBasis) ?: 0
-        val offsetY = sourceY?.offsetY?.invoke(heightBasis) ?: 0
-        this.translationX = offsetX * fraction
-        this.translationY = offsetY * fraction
+            if (slide.relativeToContainer) (parentView?.height ?: this.height) else this.height
+        this.translationX = (slide.offsetX?.invoke(widthBasis) ?: 0) * fraction
+        this.translationY = (slide.offsetY?.invoke(heightBasis) ?: 0) * fraction
       }
     }
