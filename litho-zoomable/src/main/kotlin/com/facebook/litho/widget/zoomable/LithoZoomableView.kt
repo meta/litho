@@ -27,10 +27,8 @@ import com.facebook.rendercore.extensions.unsubscribeFromVisibilityNotifications
 import com.facebook.rendercore.simplelist.RCRecyclerView.RCRecyclerViewNestedScrollingChild
 import com.facebook.rendercore.zoomable.ZoomableContainerView
 
-class LithoZoomableView(context: Context, forwardScrollChanges: Boolean = true) :
-    ZoomableContainerView(context, forwardScrollChanges = forwardScrollChanges),
-    NestedScrollingChild3,
-    RCRecyclerViewNestedScrollingChild {
+class LithoZoomableView(context: Context) :
+    ZoomableContainerView(context), NestedScrollingChild3, RCRecyclerViewNestedScrollingChild {
 
   val renderTreeView: LithoRenderTreeView = LithoRenderTreeView(context)
 
