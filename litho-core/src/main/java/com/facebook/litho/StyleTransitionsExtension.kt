@@ -17,6 +17,8 @@
 package com.facebook.litho
 
 import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.view.View
 import androidx.collection.LongObjectMap
 import androidx.collection.MutableLongObjectMap
 import androidx.collection.MutableScatterMap
@@ -24,17 +26,19 @@ import com.facebook.litho.StyleTransitionsExtension.StyleTransitionsExtensionSta
 import com.facebook.litho.animation.CompositeIntSizeSpec
 import com.facebook.litho.animation.FiniteAnimationSpec
 import com.facebook.litho.animation.StructuralStyleTransitionId
-import com.facebook.litho.animation.StyleTransitionContentResolver
 import com.facebook.litho.animation.StyleTransitionManager
 import com.facebook.litho.animation.StyleTransitionPlanner
 import com.facebook.litho.animation.StyleTransitionProperty
 import com.facebook.litho.animation.StyleTransitionTarget
 import com.facebook.rendercore.IntSize
+import com.facebook.rendercore.MountState
 import com.facebook.rendercore.RenderTreeNode
 import com.facebook.rendercore.RenderUnit
 import com.facebook.rendercore.extensions.ExtensionState
 import com.facebook.rendercore.extensions.MountExtension
 import com.facebook.rendercore.extensions.OnItemCallbacks
+import com.facebook.rendercore.transitions.TransitionRenderUnit
+import com.facebook.rendercore.transitions.TransitionUtils
 import kotlin.math.roundToInt
 
 internal object StyleTransitionsExtension :
@@ -49,6 +53,7 @@ internal object StyleTransitionsExtension :
       localVisibleRect: Rect?,
   ) {
     val state = extensionState.state
+    state.isMountingLayout = true
     val lithoTree = input?.resolveResult?.context?.lithoTree
     val previousTree = state.currentInput?.resolveResult?.context?.lithoTree
     // On a tree swap, stop the outgoing tree's reflow promptly — its store lives on that tree.
@@ -61,7 +66,7 @@ internal object StyleTransitionsExtension :
         }
     state.previousInput = previousInput
     state.currentInput = input
-    state.previousTargets = targetsByRenderUnitId(previousInput)
+    state.previousTargets = if (previousInput != null) state.currentTargets else null
     state.currentTargets = targetsByRenderUnitId(input)
     // The manager decides x/y suppression per node from the committed size deltas, so no tree-wide
     // reflow signal is passed here (see StyleTransitionPlanner).
@@ -236,11 +241,8 @@ internal object StyleTransitionsExtension :
 
   override fun afterMount(extensionState: ExtensionState<StyleTransitionsExtensionState>) {
     val state = extensionState.state
-    state.manager.run(
-        StyleTransitionContentResolver { plan ->
-          listOfNotNull(getContentById(extensionState, plan.renderUnitId))
-        },
-    )
+    state.manager.run { id -> getContentById(extensionState, id) }
+    state.isMountingLayout = false
     // Disappearing/mount-locked content can unbind after this pass, once previousInput is cleared;
     // keep the previous targets around so the unbind can still resolve declared properties. Mirrors
     // DynamicPropsExtension's disappearingHostInput handling.
@@ -252,6 +254,7 @@ internal object StyleTransitionsExtension :
   override fun onUnmount(extensionState: ExtensionState<StyleTransitionsExtensionState>) {
     val state = extensionState.state
     state.manager.reset()
+    state.isMountingLayout = false
     state.currentInput?.resolveResult?.context?.lithoTree?.reflowProvider?.release()
     state.currentInput = null
     state.previousInput = null
@@ -265,24 +268,7 @@ internal object StyleTransitionsExtension :
       renderUnit: RenderUnit<*>,
       content: Any,
       layoutData: Any?,
-  ) {
-    val state = extensionState.state
-    val renderUnitId = renderUnit.id
-    // A live node keeps its committed properties, including a transition settled before mount.
-    if (state.currentInput?.animatableItems?.get(renderUnitId) != null) {
-      return
-    }
-    val previousTarget = state.previousTargets?.get(renderUnitId)
-    val disappearingTarget = state.disappearingTargets?.get(renderUnitId)
-    if (
-        previousTarget == null &&
-            disappearingTarget == null &&
-            !state.manager.hasRunningAnimationForRenderUnit(renderUnitId)
-    ) {
-      return
-    }
-    state.manager.resetContent(renderUnitId, content, previousTarget, disappearingTarget)
-  }
+  ): Unit = Unit
 
   override fun shouldUpdateItem(
       extensionState: ExtensionState<StyleTransitionsExtensionState>,
@@ -290,13 +276,7 @@ internal object StyleTransitionsExtension :
       previousLayoutData: Any?,
       nextRenderUnit: RenderUnit<*>,
       nextLayoutData: Any?,
-  ): Boolean {
-    val state = extensionState.state
-    return state.currentTargets?.contains(nextRenderUnit.id) == true ||
-        state.previousTargets?.contains(previousRenderUnit.id) == true ||
-        state.manager.hasRunningAnimationForRenderUnit(previousRenderUnit.id) ||
-        state.manager.hasRunningAnimationForRenderUnit(nextRenderUnit.id)
-  }
+  ): Boolean = false
 
   override fun beforeMountItem(
       extensionState: ExtensionState<StyleTransitionsExtensionState>,
@@ -323,7 +303,36 @@ internal object StyleTransitionsExtension :
       renderUnit: RenderUnit<*>,
       content: Any,
       layoutData: Any?,
-  ): Unit = Unit
+  ) {
+    val id = renderUnit.id
+    // The root item refers to the caller's LithoView, which is never pooled.
+    if (id == MountState.ROOT_HOST_ID) return
+
+    val state = extensionState.state
+    val isMountingLayout = state.isMountingLayout
+    val mountedTarget = state.previousTargets?.get(id) ?: state.currentTargets?.get(id)
+    val disappearingTarget = state.disappearingTargets?.get(id)
+
+    // Between layout mounts, running plans only reference the current layout's declarations.
+    if (!isMountingLayout && mountedTarget != null) {
+      state.manager.resetViewportContent(content, mountedTarget, disappearingTarget)
+      return
+    }
+    if (
+        mountedTarget == null &&
+            disappearingTarget == null &&
+            (!isMountingLayout || !state.manager.hasRunningAnimationForRenderUnit(id))
+    ) {
+      return
+    }
+    state.manager.onContentReleased(
+        id,
+        content,
+        mountedTarget,
+        disappearingTarget,
+        remainsInLayout = state.currentInput?.animatableItems?.get(id) != null,
+    )
+  }
 
   override fun onBoundsAppliedToItem(
       extensionState: ExtensionState<StyleTransitionsExtensionState>,
@@ -331,7 +340,40 @@ internal object StyleTransitionsExtension :
       content: Any,
       layoutData: Any?,
       changed: Boolean,
-  ): Unit = Unit
+  ) {
+    val state = extensionState.state
+    if (state.isMountingLayout || !state.manager.hasRunningAnimations()) return
+    // A viewport remount has no afterMount pass to restore the current animated value.
+    if (state.currentTargets?.contains(renderUnit.id) == true) {
+      state.manager.applyCurrentValues(renderUnit.id, content)
+    } else if (
+        content is Drawable && renderUnit is TransitionRenderUnit && renderUnit.matchHostBounds
+    ) {
+      restoreLinkedDrawableSize(extensionState, renderUnit.id, content)
+    }
+  }
+
+  private fun restoreLinkedDrawableSize(
+      extensionState: ExtensionState<StyleTransitionsExtensionState>,
+      renderUnitId: Long,
+      drawable: Drawable,
+  ) {
+    val state = extensionState.state
+    val layout = state.currentInput ?: return
+    val position = layout.getPositionForId(renderUnitId)
+    if (position < 0) return
+    val hostId = layout.getMountableOutputAt(position).parent?.renderUnit?.id ?: return
+    val key = state.currentTargets?.get(hostId)?.styleTransitionId ?: return
+    if (
+        !state.manager.hasRunningAnimation(key, StyleTransitionProperty.WIDTH) &&
+            !state.manager.hasRunningAnimation(key, StyleTransitionProperty.HEIGHT)
+    ) {
+      return
+    }
+    // The host's size was restored before this drawable mounted.
+    val host = getContentById(extensionState, hostId) as? View ?: return
+    TransitionUtils.applySizeToDrawableForAnimation(drawable, host.width, host.height)
+  }
 
   private fun targetsByRenderUnitId(
       layoutState: LayoutState?,
@@ -350,6 +392,7 @@ internal object StyleTransitionsExtension :
 
   internal class StyleTransitionsExtensionState {
     val manager: StyleTransitionManager = StyleTransitionManager()
+    var isMountingLayout: Boolean = false
     var currentInput: LayoutState? = null
     var previousInput: LayoutState? = null
     var currentTargets: LongObjectMap<StyleTransitionTarget>? = null

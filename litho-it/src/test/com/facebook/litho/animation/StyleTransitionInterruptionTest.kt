@@ -82,7 +82,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(firstView) })
+    manager.run(StyleTransitionContentResolver { firstView })
 
     // Start the animation, then advance 100ms in so the fade is mid-flight (alpha 0.92 for a linear
     // 1f -> 0.2f tween over 1000ms).
@@ -113,7 +113,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(secondView) })
+    manager.run(StyleTransitionContentResolver { secondView })
 
     // The animation is preserved: no new animator is created, and the in-flight value is written
     // straight onto the new content instead of flashing to the static target.
@@ -151,7 +151,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     animationRule.runNextFrame()
     animationRule.runNextFrame(100.ms)
@@ -177,7 +177,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
     // The in-flight value is carried over as the new start value.
     assertThat(view.alpha).isEqualTo(valueAtInterrupt)
 
@@ -224,11 +224,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(
-        StyleTransitionContentResolver { plan ->
-          listOf(if (plan.renderUnitId == 2L) firstView else secondView)
-        },
-    )
+    manager.run(StyleTransitionContentResolver { id -> if (id == 2L) firstView else secondView })
     animationRule.runNextFrame()
     animationRule.runNextFrame(100.ms)
 
@@ -260,11 +256,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(
-        StyleTransitionContentResolver { plan ->
-          listOf(if (plan.renderUnitId == 5L) firstView else secondView)
-        },
-    )
+    manager.run(StyleTransitionContentResolver { id -> if (id == 5L) firstView else secondView })
 
     assertThat(spec.initialVelocities).hasSize(2)
     assertThat(spec.initialVelocities[0]).isNotSameAs(spec.initialVelocities[1])
@@ -299,7 +291,7 @@ class StyleTransitionInterruptionTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
     animationRule.runNextFrame()
     animationRule.runNextFrame(150.ms)
     assertThat(view.x).isEqualTo(1f)
@@ -322,7 +314,7 @@ class StyleTransitionInterruptionTest {
     }
     val view = View(activityController.get())
     manager.setup(previous, next, committedItems = mock())
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
     assertThat(manager.hasRunningAnimationForRenderUnit(0)).isTrue()
 
     for (identity in identities) identity.comparisons = 0

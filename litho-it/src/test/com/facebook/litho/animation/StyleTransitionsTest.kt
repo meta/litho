@@ -593,7 +593,8 @@ class StyleTransitionsTest {
     )
 
     manager.setup(previousTargets = listOf(previousTarget), nextTargets = listOf(nextTarget))
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
+    assertThat(manager.hasRunningAnimations()).isTrue()
 
     val removedTarget = styleTransitionTarget(
         transitionId = styleTransitionId,
@@ -601,12 +602,8 @@ class StyleTransitionsTest {
         animatableItem = animatableItem(id = 3),
     )
     manager.setup(previousTargets = listOf(removedTarget), nextTargets = emptyList())
-    manager.run(StyleTransitionContentResolver { emptyList() })
-    view.alpha = 0.5f
-
-    ShadowLooper.runUiThreadTasks()
-
-    assertThat(view.alpha).isEqualTo(0.5f)
+    manager.run(StyleTransitionContentResolver { null })
+    assertThat(manager.hasRunningAnimations()).isFalse()
   }
 
   @Test
@@ -628,9 +625,9 @@ class StyleTransitionsTest {
     )
 
     manager.setup(previousTargets = listOf(previousTarget), nextTargets = listOf(nextTarget))
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
     manager.setup(previousTargets = listOf(nextTarget), nextTargets = listOf(nextTarget))
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     assertThat(animationSpec.createAnimatorCalls).isEqualTo(1)
     assertThat(view.alpha).isEqualTo(1f)
@@ -696,7 +693,7 @@ class StyleTransitionsTest {
     manager.setup(previousTargets = listOf(previousTarget), nextTargets = listOf(nextTarget))
 
     assertThatThrownBy {
-          manager.run(StyleTransitionContentResolver { listOf(View(activityController.get())) })
+          manager.run(StyleTransitionContentResolver { View(activityController.get()) })
         }
         .isInstanceOf(IllegalArgumentException::class.java)
         .hasMessageContaining("Style transitions require an animator with a finite duration")
@@ -727,13 +724,13 @@ class StyleTransitionsTest {
     )
 
     manager.setup(previousTargets = listOf(previousTarget), nextTargets = listOf(nextTarget))
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     manager.setup(
         previousTargets = listOf(nextTarget),
         nextTargets = listOf(nextTargetWithChangedSpec),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     assertThat(firstSpec.createAnimatorCalls).isEqualTo(1)
     assertThat(secondSpec.createAnimatorCalls).isEqualTo(1)
@@ -769,7 +766,7 @@ class StyleTransitionsTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     manager.reset()
     manager.setup(
@@ -790,7 +787,7 @@ class StyleTransitionsTest {
                 ),
             ),
     )
-    manager.run(StyleTransitionContentResolver { listOf(view) })
+    manager.run(StyleTransitionContentResolver { view })
 
     ShadowLooper.runUiThreadTasks()
 
@@ -1059,10 +1056,8 @@ class StyleTransitionsTest {
   private fun contentResolverByRenderUnitId(
       vararg contentByRenderUnitId: Pair<Long, Any>,
   ): StyleTransitionContentResolver {
-    val map = contentByRenderUnitId.associate { (renderUnitId, content) ->
-      renderUnitId to listOf(content)
-    }
-    return StyleTransitionContentResolver { plan -> map[plan.renderUnitId].orEmpty() }
+    val map = contentByRenderUnitId.toMap()
+    return StyleTransitionContentResolver { map[it] }
   }
 
   private fun animatableItem(

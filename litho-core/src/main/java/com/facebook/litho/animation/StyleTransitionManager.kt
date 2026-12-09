@@ -24,13 +24,14 @@ import com.facebook.litho.AnimatableItem
 import com.facebook.litho.OutputUnitType
 
 internal fun interface StyleTransitionContentResolver {
-  fun getContents(plan: StyleTransitionAnimationPlan): List<Any>
+  fun getContent(renderUnitId: Long): Any?
 }
 
 internal class StyleTransitionManager {
   private val frameAnimation = FrameDrivenAnimation(::onFrame)
   private val runningAnimations = LinkedHashMap<StyleTransitionAnimationKey, RunningAnimation>()
   private var pendingPlans: List<StyleTransitionAnimationPlan> = emptyList()
+  private var contentResolver: StyleTransitionContentResolver? = null
   private var pendingPlanKeys: ScatterSet<StyleTransitionAnimationKey> = emptyScatterSet()
 
   /**
@@ -78,42 +79,36 @@ internal class StyleTransitionManager {
       }
       val item = committedItems[running.plan.renderUnitId] ?: continue
       val targetValue = key.property.animatedProperty.get(item)
-      setProperty(running.plan, running.contents, targetValue)
+      setProperty(running.plan, contentResolver?.getContent(running.plan.renderUnitId), targetValue)
       iterator.remove()
     }
   }
 
   fun run(contentResolver: StyleTransitionContentResolver) {
     for (plan in pendingPlans) {
-      val contents = contentResolver.getContents(plan)
-      if (contents.isEmpty()) {
-        runningAnimations.remove(plan.key)
-        continue
-      }
-      val animationSpec = plan.animationSpec
+      val content = contentResolver.getContent(plan.renderUnitId)
       val previousAnimation = runningAnimations[plan.key]
       if (previousAnimation != null && previousAnimation.shouldKeepRunningFor(plan)) {
         val currentValue = previousAnimation.currentValue()
         previousAnimation.plan = plan
-        previousAnimation.contents = contents
-        setProperty(plan, contents, currentValue)
+        setProperty(plan, content, currentValue)
         continue
       }
+      val animationSpec = plan.animationSpec
       val currentValue = previousAnimation?.currentValue() ?: plan.initialValue
 
       if (currentValue == plan.targetValue) {
-        setProperty(plan, contents, plan.targetValue)
+        setProperty(plan, content, plan.targetValue)
         runningAnimations.remove(plan.key)
         continue
       }
 
       val currentVelocity = previousAnimation?.currentVelocity()
       runningAnimations.remove(plan.key)
-      setProperty(plan, contents, currentValue)
+      setProperty(plan, content, currentValue)
       runningAnimations[plan.key] =
           RunningAnimation(
               plan = plan,
-              contents = contents,
               animator =
                   when (plan.property) {
                     StyleTransitionProperty.X,
@@ -146,8 +141,8 @@ internal class StyleTransitionManager {
         // Only x/y — alpha/scale hold a meaningful settled value that must not be reset here.
         val property = entry.value.plan.property
         if (property == StyleTransitionProperty.X || property == StyleTransitionProperty.Y) {
-          for (content in entry.value.contents) {
-            resetProperty(content, property)
+          contentResolver.getContent(entry.value.plan.renderUnitId)?.let {
+            resetProperty(it, property)
           }
         }
         iterator.remove()
@@ -157,38 +152,48 @@ internal class StyleTransitionManager {
     pendingPlans = emptyList()
     pendingPlanKeys = emptyScatterSet()
     if (runningAnimations.isNotEmpty()) {
+      this.contentResolver = contentResolver
       AnimationController.register(frameAnimation)
     } else {
+      this.contentResolver = null
       AnimationController.unregister(frameAnimation)
     }
   }
 
   fun reset() {
     AnimationController.unregister(frameAnimation)
+    contentResolver = null
     runningAnimations.clear()
     pendingPlans = emptyList()
     pendingPlanKeys = emptyScatterSet()
   }
 
-  /**
-   * Resets [content]'s declared properties to their defaults for a node that is leaving, and
-   * reconciles the running animations that target [renderUnitId], so a recycled host keeps no stale
-   * transform. Only called for a node that is no longer in the committed layout — a live node
-   * updated in place is skipped by the caller ([StyleTransitionsExtension.onUnbindItem]), since
-   * resetting its settled or constant declared property (e.g. a non-animating alpha) would wipe it
-   * with nothing to restore it.
-   *
-   * A running animation is preserved when [pendingPlans] still holds its key (a same-pass migration
-   * to new content that [run] re-binds); its [content] is only detached so a stray frame cannot
-   * write to the recycled view. Otherwise it is a true removal and is cancelled.
-   */
-  fun resetContent(
-      renderUnitId: Long,
+  fun resetViewportContent(
       content: Any,
-      previousTarget: StyleTransitionTarget?,
+      mountedTarget: StyleTransitionTarget,
       disappearingTarget: StyleTransitionTarget?,
   ) {
-    resetDeclaredProperties(content, previousTarget)
+    resetDeclaredProperties(content, mountedTarget)
+    if (
+        disappearingTarget != null &&
+            disappearingTarget.data.spec.changes !== mountedTarget.data.spec.changes
+    ) {
+      resetDeclaredProperties(content, disappearingTarget)
+    }
+  }
+
+  /**
+   * Clears transforms before pooling. A viewport unmount preserves the clock for the remount. A
+   * layout removal cancels it unless the pending commit still plans that transition.
+   */
+  fun onContentReleased(
+      renderUnitId: Long,
+      content: Any,
+      mountedTarget: StyleTransitionTarget?,
+      disappearingTarget: StyleTransitionTarget?,
+      remainsInLayout: Boolean,
+  ) {
+    resetDeclaredProperties(content, mountedTarget)
     resetDeclaredProperties(content, disappearingTarget)
 
     if (runningAnimations.isEmpty()) {
@@ -201,13 +206,14 @@ internal class StyleTransitionManager {
       if (animation.plan.renderUnitId != renderUnitId) {
         continue
       }
-      animation.detachContent(content)
       resetProperty(content, animation.plan.property)
-      if (!hasPendingPlanForKey(entry.key)) {
+      if (!remainsInLayout && entry.key !in pendingPlanKeys) {
         iterator.remove()
       }
     }
   }
+
+  fun hasRunningAnimations(): Boolean = runningAnimations.isNotEmpty()
 
   fun hasRunningAnimation(id: StyleTransitionId, property: StyleTransitionProperty): Boolean =
       runningAnimations.isNotEmpty() &&
@@ -233,30 +239,39 @@ internal class StyleTransitionManager {
     }
   }
 
-  private fun hasPendingPlanForKey(key: StyleTransitionAnimationKey): Boolean =
-      key in pendingPlanKeys
+  fun applyCurrentValues(renderUnitId: Long, content: Any) {
+    for (animation in runningAnimations.values) {
+      if (animation.plan.renderUnitId == renderUnitId) {
+        setProperty(animation.plan, content, animation.currentValue())
+      }
+    }
+  }
 
   private fun onFrame(frameTimeNanos: Long): Boolean {
-    if (runningAnimations.isEmpty()) {
-      return false
-    }
-
+    val resolver = contentResolver ?: return false
     val snapshot = runningAnimations.entries.toTypedArray()
     for ((key, animation) in snapshot) {
       val value = animation.valueAt(frameTimeNanos)
-      setProperty(animation.plan, animation.contents, value)
-      if (animation.isFinished()) {
-        setProperty(animation.plan, animation.contents, animation.plan.targetValue)
+      val finished = animation.isFinished()
+      val plan = animation.plan
+      // The mount table stops resolving this render unit before its content returns to the pool.
+      setProperty(
+          plan,
+          resolver.getContent(plan.renderUnitId),
+          if (finished) plan.targetValue else value,
+      )
+      if (finished) {
         runningAnimations.remove(key)
       }
     }
-
+    if (runningAnimations.isEmpty()) {
+      contentResolver = null
+    }
     return runningAnimations.isNotEmpty()
   }
 
   private class RunningAnimation(
       var plan: StyleTransitionAnimationPlan,
-      var contents: List<Any>,
       private val animator: Animator<Float>,
       initialValue: Float,
       startTimeNanos: Long = Long.MIN_VALUE,
@@ -301,46 +316,14 @@ internal class StyleTransitionManager {
     // The key this is stored under already pins the property, so only the target and motion matter.
     fun shouldKeepRunningFor(plan: StyleTransitionAnimationPlan): Boolean =
         this.plan.targetValue == plan.targetValue && this.plan.animationSpec == plan.animationSpec
-
-    /**
-     * Drops [content] from the driven set (identity match) so a recycled view is no longer written.
-     */
-    fun detachContent(content: Any) {
-      val current = contents
-      if (current.isEmpty()) return
-      // The content resolver yields at most one element per render unit, so this is the usual path.
-      if (current.size == 1) {
-        if (current[0] === content) contents = emptyList()
-        return
-      }
-      // Larger lists: build the trimmed copy lazily, only once a match is found, so an absent
-      // content allocates nothing.
-      var next: ArrayList<Any>? = null
-      for (i in current.indices) {
-        if (current[i] === content) {
-          if (next == null) {
-            next = ArrayList(current.size - 1)
-            for (j in 0 until i) next.add(current[j])
-          }
-        } else {
-          next?.add(current[i])
-        }
-      }
-      next?.let { contents = it }
-    }
   }
 
-  private fun setProperty(
-      plan: StyleTransitionAnimationPlan,
-      contents: List<Any>,
-      value: Float,
-  ) {
-    for (content in contents) {
-      try {
-        plan.property.animatedProperty.set(content, value)
-      } catch (e: UnsupportedOperationException) {
-        // Some mount content does not support every animated property.
-      }
+  private fun setProperty(plan: StyleTransitionAnimationPlan, content: Any?, value: Float) {
+    if (content == null) return
+    try {
+      plan.property.animatedProperty.set(content, value)
+    } catch (e: UnsupportedOperationException) {
+      // Some mount content does not support every animated property.
     }
   }
 }
