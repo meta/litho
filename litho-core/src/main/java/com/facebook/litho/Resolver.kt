@@ -82,7 +82,14 @@ object Resolver {
     }
 
     val globalKeyToReuse: GlobalKey = checkNotNull(current).headComponentContext.globalKey
-    return reconcile(resolveContext, c, current, component, globalKeyToReuse)
+    return reconcile(
+        resolveContext,
+        c,
+        current,
+        component,
+        globalKeyToReuse,
+        keepsPreviousRender = !isReplacedRoot(c, component, current),
+    )
   }
 
   @JvmStatic
@@ -373,6 +380,13 @@ object Resolver {
       return false
     }
 
+    if (
+        c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents &&
+            c.treePropContainer != currentLayoutResult.headComponentContext.parentTreePropContainer
+    ) {
+      return false
+    }
+
     // If the accessibility state has changed since the current layout was resolved,
     // we cannot reconcile because needsHostView decisions depend on isAccessibilityEnabled.
     // Reusing nodes resolved with a different accessibility state would produce a tree
@@ -385,6 +399,15 @@ object Resolver {
     }
 
     val currentRootComponent: Component = currentLayoutResult.headComponent
+    if (
+        c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents &&
+            (nextRootComponent.handle !== currentRootComponent.handle ||
+                nextRootComponent.hasManualKey() != currentRootComponent.hasManualKey())
+    ) {
+      // A reconciled root keeps its node's head, so a new handle or manual key on it would be lost.
+      // A new root instance that is otherwise equivalent still reconciles, see [isReplacedRoot].
+      return false
+    }
     if (nextRootComponent.key != currentRootComponent.key) {
       return false
     }
@@ -395,6 +418,25 @@ object Resolver {
       ComponentUtils.isEquivalent(currentRootComponent, nextRootComponent)
     }
   }
+
+  /**
+   * Whether [nextRootComponent] is an independently submitted root rather than the current root or
+   * ComponentTree's shallow state-update copy of it, which keeps the original instance ID. With
+   * clean head reuse on, such a root still reconciles, but its own node doesn't keep its previous
+   * render: when that node would be kept or rebuilt, the root renders again, because equivalent
+   * props don't prove it returns the same children (a nested child can carry a new handle or manual
+   * key). When only the node's descendants are dirty, the node is reconciled as with clean head
+   * reuse off, so the new root doesn't render and such a change in another node is lost.
+   */
+  @JvmStatic
+  internal fun isReplacedRoot(
+      c: ComponentContext,
+      nextRootComponent: Component,
+      current: LithoNode?,
+  ): Boolean =
+      c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents &&
+          current != null &&
+          nextRootComponent.originalInstanceId != current.headComponent.originalInstanceId
 
   @JvmStatic
   fun collectOutputs(node: LithoNode? = null): Outputs? {
@@ -459,13 +501,17 @@ object Resolver {
       node: LithoNode,
       next: Component,
       nextKey: GlobalKey,
+      keepsPreviousRender: Boolean,
   ): LithoNode? {
+    val reuseCleanHeadComponents = c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents
     return reconcile(
         resolveContext = resolveContext,
         parentContext = c,
         current = node,
         next = next,
         nextKey = nextKey,
+        reuseCleanHeadComponents = reuseCleanHeadComponents,
+        keepsPreviousRender = keepsPreviousRender,
     )
   }
 
@@ -477,6 +523,8 @@ object Resolver {
    * @param parentContext The ComponentContext.
    * @param current The current LithoNode which should be updated.
    * @param next The updated component to be used to reconcile this LithoNode.
+   * @param keepsPreviousRender False when [current]'s components must render again instead of being
+   *   kept or kept as clean heads, see [isReplacedRoot]. Its children can still be reconciled.
    * @return A new updated LithoNode.
    */
   private fun reconcile(
@@ -485,9 +533,18 @@ object Resolver {
       current: LithoNode,
       next: Component,
       nextKey: GlobalKey,
+      reuseCleanHeadComponents: Boolean,
       parent: LithoNode? = null,
+      keepsPreviousRender: Boolean = true,
   ): LithoNode? {
-    val mode: Int = getReconciliationMode(current, resolveContext.scopesToUpdate)
+    val mode: Int =
+        getReconciliationMode(current, resolveContext.scopesToUpdate).let {
+          if (!keepsPreviousRender && it == ReconciliationMode.REUSE) {
+            ReconciliationMode.RECREATE
+          } else {
+            it
+          }
+        }
     val layout: LithoNode?
     ComponentsSystrace.traceWithArgs(
         { "resolve.reconcile:${next.simpleName}" },
@@ -509,10 +566,21 @@ object Resolver {
           layout = current
         }
         ReconciliationMode.RECONCILE -> {
-          layout = reconcile(resolveContext, current, next)
+          layout = reconcile(resolveContext, current, next, reuseCleanHeadComponents)
         }
         ReconciliationMode.RECREATE -> {
-          layout = resolveWithGlobalKey(resolveContext, parentContext, next, nextKey)
+          val topmostDirty =
+              if (reuseCleanHeadComponents && keepsPreviousRender) {
+                findTopmostDirtyBelowCleanHeads(resolveContext, parentContext, current)
+              } else {
+                -1
+              }
+          layout =
+              if (topmostDirty >= 0) {
+                recreateBelowCleanHeads(resolveContext, parentContext, current, next, topmostDirty)
+              } else {
+                resolveWithGlobalKey(resolveContext, parentContext, next, nextKey)
+              }
           if (layout != null) {
             if (parent == null) {
               layout.applyParentDependentCommonProps(
@@ -548,6 +616,7 @@ object Resolver {
       resolveContext: ResolveContext,
       current: LithoNode,
       next: Component,
+      reuseCleanHeadComponents: Boolean,
   ): LithoNode {
     return ComponentsSystrace.trace({ "reconcile:${next.simpleName}" }) {
       // 2. Shallow copy this layout.
@@ -567,8 +636,15 @@ object Resolver {
         val key: GlobalKey = child.getComponentContextAt(index).globalKey
 
         // 3.2 Reconcile child layout.
-        val copy: LithoNode? =
-            reconcile(resolveContext, parentContext, child, component, key, current)
+        val copy: LithoNode? = reconcile(
+            resolveContext,
+            parentContext,
+            child,
+            component,
+            key,
+            reuseCleanHeadComponents,
+            current,
+        )
 
         // 3.3 Add the child to the cloned yoga node
         layout.child(copy)
@@ -576,6 +652,125 @@ object Resolver {
 
       layout
     }
+  }
+
+  /**
+   * Returns the index of [current]'s topmost dirty component when the clean KComponent heads above
+   * it have replayable render metadata and their inherited TreeProps are unchanged; -1 otherwise.
+   *
+   * A component is dirty when it read an updated state or owns one. An owner that never read its
+   * state still handed its previous [State] object to the components it rendered, so keeping it
+   * would leave them comparing against a stale value.
+   */
+  private fun findTopmostDirtyBelowCleanHeads(
+      resolveContext: ResolveContext,
+      parentContext: ComponentContext,
+      current: LithoNode,
+  ): Int {
+    val infos = current.scopedComponentInfos
+    if (parentContext.treePropContainer != current.headComponentContext.parentTreePropContainer) {
+      return -1
+    }
+    var topmostDirty = -1
+    val updatedStateOwners = resolveContext.updatedStateOwners
+    for (i in infos.indices) {
+      val key = infos[i].context.nullableGlobalKey
+      if (key != null && (key in resolveContext.scopesToUpdate || key in updatedStateOwners)) {
+        topmostDirty = i
+      }
+    }
+    if (topmostDirty < 0 || topmostDirty == infos.lastIndex) {
+      return -1
+    }
+    for (i in topmostDirty + 1..infos.lastIndex) {
+      val info = infos[i]
+      val previousRender = info.renderResult
+      if (
+          info.component !is KComponent ||
+              info.readsChildLayout ||
+              previousRender == null ||
+              info.stateReads == null ||
+              info.context.nullableGlobalKey == null
+      ) {
+        return -1
+      }
+    }
+    return topmostDirty
+  }
+
+  /**
+   * Rebuilds [current] from the component at [topmostDirty] down and keeps the clean heads above
+   * it. Null when the rebuilt subtree is null, like a full rebuild through KComponent heads.
+   */
+  private fun recreateBelowCleanHeads(
+      resolveContext: ResolveContext,
+      parentContext: ComponentContext,
+      current: LithoNode,
+      next: Component,
+      topmostDirty: Int,
+  ): LithoNode? {
+    val infos = current.scopedComponentInfos
+    val retained = ArrayList<ScopedComponentInfo>(infos.size - topmostDirty - 1)
+    var context = parentContext
+    for (i in infos.lastIndex downTo topmostDirty + 1) {
+      val previous = infos[i]
+      context =
+          createScopedContext(
+              resolveContext,
+              context,
+              if (i == infos.lastIndex) next else previous.component,
+              previous.context.globalKey,
+          )
+      context.treePropContainer = previous.context.treePropContainer
+      context.isParentTreePropContainerCloned = previous.context.isParentTreePropContainerCloned
+      val info = context.scopedComponentInfo
+      previous.copyRenderMetadataInto(info)
+      info.state = resolveContext.treeState.getState(context.globalKey, context.isContextForLayout)
+      info.commitToLayoutState(resolveContext.treeState)
+      retained.add(info)
+    }
+
+    val dirty = infos[topmostDirty]
+    val node =
+        try {
+          resolveWithGlobalKey(resolveContext, context, dirty.component, dirty.context.globalKey)
+        } catch (e: Exception) {
+          handleWithCleanHeads(parentContext, retained, e)
+          null
+        } ?: return null
+    for (info in retained.asReversed()) {
+      val renderResult = checkNotNull(info.renderResult)
+      applyTransitionsAndUseEffectEntriesToNode(
+          renderResult.transitionData,
+          renderResult.useEffectEntries,
+          node,
+      )
+      node.appendComponent(info)
+      info.addWorkingRangeToNode(node)
+    }
+    return node
+  }
+
+  /**
+   * Runs the catch block each retained head's [resolveImpl] frame would have run, innermost first,
+   * so an error re-raised past a retained boundary reaches the next boundary up exactly once.
+   */
+  private fun handleWithCleanHeads(
+      parentContext: ComponentContext,
+      retained: List<ScopedComponentInfo>,
+      exception: Exception,
+  ) {
+    var e = exception
+    for (i in retained.lastIndex downTo 0) {
+      val parent = if (i == 0) parentContext else retained[i - 1].context
+      try {
+        ComponentUtils.handleWithHierarchy(parent, retained[i].component, e)
+        return
+      } catch (rethrown: Exception) {
+        e = rethrown
+      }
+    }
+    throw e
   }
 
   /** Notify TreeState to keep state containers for the case where we reuse resolve results. */

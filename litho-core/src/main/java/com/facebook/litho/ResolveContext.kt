@@ -34,6 +34,11 @@ constructor(
     val isInLayout: Boolean,
     override val scopesToUpdate: DirtyScopeIndex = DirtyScopeIndex.EMPTY,
     enclosingLayoutContext: LithoLayoutContext? = null,
+    /**
+     * Global keys of the components that own the states updated in this resolve, whether or not
+     * anything read them. Only filled in when clean head reuse is on.
+     */
+    internal val updatedStateOwners: Set<GlobalKey> = emptySet(),
 ) : CalculationContext {
 
   private var _treeState: TreeState? = treeState

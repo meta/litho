@@ -198,6 +198,7 @@ class ResolveTreeFuture(
                   currentAccessibilityEnabled = currentAccessibilityEnabled,
                   previousAccessibilityEnabled = currentResolveResult.isAccessibilityEnabled,
               ) &&
+              !Resolver.isReplacedRoot(context, component, currentResolveResult.node) &&
               context.treePropContainer == currentResolveResult.context.treePropContainer
 
       if (willSkipResolve) {
@@ -234,6 +235,12 @@ class ResolveTreeFuture(
             currentResolveResult,
             false,
             scopesToUpdate,
+            updatedStateOwners =
+                if (context.lithoConfiguration.componentsConfig.reuseCleanHeadComponents) {
+                  updatedStates.mapTo(HashSet()) { it.globalKey }
+                } else {
+                  emptySet()
+                },
         )
         val previousStateContext = context.calculationStateContext
         val stateProvider = context.stateProvider ?: error("State provider is null in resolve")

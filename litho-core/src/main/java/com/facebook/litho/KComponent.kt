@@ -65,6 +65,10 @@ abstract class KComponent : Component() {
       }
     }
 
+    if (c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents) {
+      scopedComponentInfo.renderResult = renderResult
+    }
+
     val root = renderResult.value
     val node: LithoNode? =
         if (root != null) {

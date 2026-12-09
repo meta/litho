@@ -32,6 +32,16 @@ class ScopedComponentInfo(
   var state: ComponentState<out StateContainer>? = null
   var stateReads: ScatterSet<StateId>? = null
 
+  /**
+   * The result of this component's render, kept when
+   * [com.facebook.litho.config.ComponentsConfiguration.reuseCleanHeadComponents] is on so that its
+   * node can be rebuilt below it without rendering it again.
+   */
+  internal var renderResult: RenderResult<*>? = null
+
+  /** Set when this component's render measured a child or asked whether one renders. */
+  internal var readsChildLayout: Boolean = false
+
   val prepareInterStagePropsContainer: PrepareInterStagePropsContainer? =
       if (component is SpecGeneratedComponent) component.createPrepareInterStagePropsContainer()
       else null
@@ -122,10 +132,36 @@ class ScopedComponentInfo(
     treeState.markStateInUse(context.globalKey, context.isContextForLayout)
   }
 
+  internal fun copyRenderMetadataInto(info: ScopedComponentInfo) {
+    info.stateReads = stateReads
+    info.renderResult = renderResult
+    info.readsChildLayout = readsChildLayout
+    info.commonProps = commonProps
+    info.errorEventHandler = errorEventHandler
+    for (i in 0 until childCounters.size()) {
+      info.childCounters.put(childCounters.keyAt(i), childCounters.valueAt(i))
+    }
+    info.manualKeysCounter = manualKeysCounter?.let { HashMap(it) }
+    info._workingRangeRegistrations =
+        _workingRangeRegistrations?.mapTo(ArrayList()) {
+          WorkingRangeContainer.Registration(it.name, it.workingRange, info)
+        }
+  }
+
   override fun clone(): ScopedComponentInfo =
       try {
         super.clone() as ScopedComponentInfo
       } catch (e: CloneNotSupportedException) {
         throw RuntimeException(e)
       }
+}
+
+/**
+ * Keeps the component rendering with [c] from being kept as a clean head: its output depends on a
+ * child's layout, whose state reads aren't charged to it.
+ */
+internal fun markReadsChildLayout(c: ComponentContext) {
+  if (c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents) {
+    c.nullableScopedComponentInfo?.readsChildLayout = true
+  }
 }

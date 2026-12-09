@@ -695,6 +695,9 @@ open class ComponentContext {
   val scopedComponentInfo: ScopedComponentInfo
     get() = checkNotNull(_scopedComponentInfo)
 
+  internal val nullableScopedComponentInfo: ScopedComponentInfo?
+    get() = _scopedComponentInfo
+
   /**
    * This method determine if transitions are enabled for the user. If the experiment is enabled for
    * the user then they will get cached value else it will be determined using the utility method.

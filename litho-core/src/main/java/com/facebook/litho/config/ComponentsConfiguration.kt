@@ -271,6 +271,13 @@ internal constructor(
     @JvmField val skipUnchangedChildGroups: Boolean = false,
 
     /**
+     * When a state update dirties a component below KComponents whose own inputs are unchanged,
+     * rebuilds the node from the dirty component down and keeps those clean components' last
+     * render.
+     */
+    @JvmField val reuseCleanHeadComponents: Boolean = false,
+
+    /**
      * When true, animated values produced during the `AnimationController` frame callback are
      * published through a same-frame invalidation path (`StateUpdater.applyAnimationFrameUpdates`)
      * instead of the frame-deferred `updateHookStateSync`. When false, animation frames fall back
@@ -930,6 +937,10 @@ internal constructor(
 
     fun skipUnchangedChildGroups(enabled: Boolean): Builder = apply {
       config = config.copy(skipUnchangedChildGroups = enabled)
+    }
+
+    fun reuseCleanHeadComponents(enabled: Boolean): Builder = apply {
+      config = config.copy(reuseCleanHeadComponents = enabled)
     }
 
     fun customLayoutHandlerProvider(provider: RunnableHandlerProvider): Builder = apply {

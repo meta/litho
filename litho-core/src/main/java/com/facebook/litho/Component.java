@@ -180,6 +180,8 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
   private final int mTypeId;
 
   private int mId = sIdGenerator.getAndIncrement();
+  // Unlike mId, this survives the framework's shallow copies for state updates.
+  private final int mOriginalInstanceId = mId;
   private @Nullable String mKey;
   private boolean mHasManualKey;
   private @Nullable Handle mHandle;
@@ -554,6 +556,7 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
       final int widthSpec,
       final int heightSpec,
       final boolean shouldCacheResult) {
+    ScopedComponentInfoKt.markReadsChildLayout(c);
 
     final CalculationContext calculationContext = c.getCalculationStateContext();
     final ComponentsConfiguration.LogicViolationPolicy violationPolicy =
@@ -735,6 +738,7 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
   @Deprecated
   final @Nullable LayoutResult measureMightNotCacheInternalNode(
       ComponentContext c, int widthSpec, int heightSpec) {
+    ScopedComponentInfoKt.markReadsChildLayout(c);
     final CalculationContext prevContext = c.getCalculationStateContext();
 
     if (prevContext != null && !prevContext.isFutureReleased()) {
@@ -896,6 +900,10 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
     return component;
   }
 
+  final int getOriginalInstanceId() {
+    return mOriginalInstanceId;
+  }
+
   // Get an id that is identical across cloned instances, but otherwise unique
   public final int getInstanceId() {
     return mId;
@@ -923,6 +931,8 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
     if (component == null) {
       return false;
     }
+
+    ScopedComponentInfoKt.markReadsChildLayout(c);
 
     final ResolveContext resolveContext = Preconditions.checkNotNull(c.getRenderStateContext());
 
