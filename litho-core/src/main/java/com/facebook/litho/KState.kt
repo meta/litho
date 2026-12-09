@@ -52,6 +52,46 @@ private fun ComponentScope.transientMutate(
       base.mutableForkWith(hookKey, newValue, deps).also { ownedStateContainer = it }
     }
 
+/** Updates a render-cache slot without sharing an initial value across calculations. */
+internal fun <T> ComponentScope.updateRenderCacheSlot(
+    hookKey: HookKey,
+    initialValue: T,
+    update: (T) -> T,
+): T {
+  val treeState = resolveContext.treeState
+  val key = context.globalKey
+  val isLayoutState = context.isContextForLayout
+  @Suppress("UNCHECKED_CAST")
+  val before = treeState.getState(key, isLayoutState) as ComponentState<KStateContainer>?
+  val entry = before?.value?.getByHookKey(hookKey)
+  @Suppress("UNCHECKED_CAST") val previous = if (entry == null) initialValue else entry.value as T
+  recordVisitedHookKey(hookKey)
+  // Marked before update so a throwing updater under an error boundary keeps the committed entry.
+  if (!stateAlreadyMarkedAsUsed) {
+    treeState.markStateInUse(key, isLayoutState)
+    stateAlreadyMarkedAsUsed = true
+  }
+  val next = update(previous)
+
+  // The updater may run other hooks; use the container they left rather than replacing it.
+  @Suppress("UNCHECKED_CAST")
+  val existing = treeState.getState(key, isLayoutState) as ComponentState<KStateContainer>?
+  val updated =
+      if (existing == null) {
+        ComponentState(value = KStateContainer.withNewStateByHookKey(null, hookKey, next)).also {
+          treeState.addState(key, it, isLayoutState)
+        }
+      } else if (entry == null || next !== previous) {
+        val container = transientMutate(existing.value, hookKey, next, NoDeps)
+        if (container === existing.value) existing
+        else existing.copy(value = container).also { treeState.addState(key, it, isLayoutState) }
+      } else {
+        existing
+      }
+  context.scopedComponentInfo.state = updated
+  return next
+}
+
 /** State lookup using the [hookKey] captured by the caller. */
 internal fun <T> ComponentScope.getUpdatedStateByHookKey(
     hookKey: HookKey,

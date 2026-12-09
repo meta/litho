@@ -604,8 +604,14 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
 
     final int layoutVersion = calculationContext.getLayoutVersion();
     final int rootComponentId = calculationContext.getRootComponentId();
-    final MeasuredResultCache resultCache =
-        shouldCacheResult ? calculationContext.getCache() : new MeasuredResultCache();
+    final MeasuredResultCache resultCache;
+    if (shouldCacheResult) {
+      resultCache = calculationContext.getCache();
+    } else if (ComponentContext.getComponentsConfig(c).enableLazyListChildGroups) {
+      resultCache = MeasuredResultCache.forUncachedMeasurement();
+    } else {
+      resultCache = new MeasuredResultCache();
+    }
     final TreeState treeState = calculationContext.getTreeState();
     final ResolveContext mainRsc =
         calculationContext instanceof ResolveContext ? (ResolveContext) calculationContext : null;

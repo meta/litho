@@ -158,6 +158,42 @@ internal class StateReadRecorder private constructor() {
       return current.read(state)
     }
 
+    fun isRecording(): Boolean = current.currentId != NO_ID && current.recordingEnabled
+
+    /**
+     * Runs [scope] and returns the states it read. The reads still count for the enclosing
+     * recording; without one, nothing is recorded and the result is empty.
+     */
+    fun recordWithin(scope: () -> Unit): ScatterSet<StateId> {
+      val recorder = current
+      if (recorder.currentId == NO_ID) {
+        scope()
+        return emptyScatterSet()
+      }
+      val outer = recorder.readSet
+      recorder.readSet = null
+      var inner: MutableScatterSet<StateId>? = null
+      try {
+        scope()
+      } finally {
+        inner = recorder.readSet
+        recorder.readSet = outer
+        inner?.let { addReads(it) }
+      }
+      return inner ?: emptyScatterSet()
+    }
+
+    /** Records [reads] as read by the enclosing recording, if there is one. */
+    fun addReads(reads: ScatterSet<StateId>) {
+      val recorder = current
+      if (recorder.currentId == NO_ID || reads.isEmpty()) {
+        return
+      }
+      (recorder.readSet ?: mutableScatterSetOf<StateId>().also { recorder.readSet = it }).addAll(
+          reads,
+      )
+    }
+
     /**
      * Omits reads in [scope] from the enclosing recorder. Recording scopes started inside [scope]
      * still collect their own reads.

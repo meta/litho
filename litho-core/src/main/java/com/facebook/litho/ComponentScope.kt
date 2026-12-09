@@ -258,17 +258,20 @@ private constructor(
    * times this call site has been entered within its parent hook invocation.
    */
   fun enterHook(callSiteId: Int) {
+    val counters = getOrCreateHookCounters()
+    val index = counters.getOrDefault(callSiteId, 0)
+    counters[callSiteId] = index + 1
+    recordHookCounterAdvance(callSiteId, index)
+    enterHook(callSiteId, index)
+  }
+
+  private fun getOrCreateHookCounters(): MutableIntIntMap {
     val countersByDepth =
         hookIdCountersByDepth ?: ArrayList<MutableIntIntMap>().also { hookIdCountersByDepth = it }
     while (hookDepth >= countersByDepth.size) {
       countersByDepth.add(MutableIntIntMap())
     }
-    val counters = countersByDepth[hookDepth]
-    val index =
-        counters.getOrDefault(callSiteId, 0).also {
-          counters[callSiteId] = it + 1
-        }
-    enterHook(callSiteId, index)
+    return countersByDepth[hookDepth]
   }
 
   /** Called for a hook call site whose [index] the compiler determined statically. */
@@ -341,6 +344,7 @@ private constructor(
     }
     val baseKey = HookKey.createCustom(compilerKey.callSiteId, key, compilerKey.parent)
     val keyCounts = customHookKeyCounts ?: HashMap<HookKey, Int>().also { customHookKeyCounts = it }
+    markSharedKeyCounterAdvance(hookDepth - 1)
     val duplicateIndex = keyCounts[baseKey] ?: 0
     keyCounts[baseKey] = duplicateIndex + 1
     if (duplicateIndex > 0 && !reportedDuplicateCustomHookKey) {
@@ -379,6 +383,72 @@ private constructor(
       check(isBalanced) {
         "Hook identity error: withNewScope() exited with an unbalanced hook scope."
       }
+    }
+  }
+
+  internal fun beginHookOutputRecording(): HookOutputRecording {
+    val state = requireHookState()
+    return HookOutputRecording(hookDepth, state.outputRecording).also { state.outputRecording = it }
+  }
+
+  internal fun endHookOutputRecording(recording: HookOutputRecording) {
+    requireHookState().outputRecording = recording.parent
+  }
+
+  private fun recordHookCounterAdvance(callSiteId: Int, start: Int, count: Int = 1) {
+    var recording = hookState?.outputRecording
+    while (recording != null && recording.depth >= hookDepth) {
+      if (recording.depth == hookDepth) {
+        recording.addCounterAdvance(callSiteId, start, count)
+      }
+      recording = recording.parent
+    }
+  }
+
+  private fun markSharedKeyCounterAdvance(depth: Int) {
+    // A keyed scope increments a separate duplicate-key count owned by its parent.
+    var recording = hookState?.outputRecording
+    while (recording != null && recording.depth >= depth) {
+      if (recording.depth == depth) recording.canReplay = false
+      recording = recording.parent
+    }
+  }
+
+  internal fun canReplayHookCounters(advances: Map<Int, HookCounterAdvance>?): Boolean {
+    if (advances == null) return true
+    val counters = hookIdCountersByDepth?.getOrNull(hookDepth)
+    return advances.all { (site, advance) ->
+      (counters?.getOrDefault(site, 0) ?: 0) == advance.start
+    }
+  }
+
+  internal fun replayHookCounters(advances: Map<Int, HookCounterAdvance>?) {
+    if (advances == null) return
+    val counters = getOrCreateHookCounters()
+    advances.forEach { (site, advance) ->
+      counters[site] = advance.end
+      recordHookCounterAdvance(site, advance.start, advance.end - advance.start)
+    }
+  }
+
+  internal fun markHookOutputRecordingNonReplayable() {
+    var recording = hookState?.outputRecording
+    while (recording != null) {
+      recording.canReplay = false
+      recording = recording.parent
+    }
+  }
+
+  internal fun visitedHookKeyCount(): Int = visitedHookKeys?.size ?: 0
+
+  internal fun visitedHookKeysSince(start: Int): List<HookKey> =
+      visitedHookKeys?.drop(start) ?: emptyList()
+
+  internal fun keepVisitedHookKeys(keys: List<HookKey>) {
+    keys.forEach(::recordVisitedHookKey)
+    if (keys.isNotEmpty() && !stateAlreadyMarkedAsUsed) {
+      resolveContext.treeState.markStateInUse(context.globalKey, context.isContextForLayout)
+      stateAlreadyMarkedAsUsed = true
     }
   }
 
@@ -480,6 +550,23 @@ internal class HookState {
   var hookEnterCalled: Boolean = false
   var customHookKeyCounts: MutableMap<HookKey, Int>? = null
   var reportedDuplicateCustomHookKey: Boolean = false
+  var outputRecording: HookOutputRecording? = null
+}
+
+internal class HookCounterAdvance(val start: Int, var end: Int)
+
+internal class HookOutputRecording(val depth: Int, val parent: HookOutputRecording?) {
+  var canReplay: Boolean = true
+  var counterAdvances: MutableMap<Int, HookCounterAdvance>? = null
+    private set
+
+  fun addCounterAdvance(site: Int, start: Int, count: Int) {
+    val advances =
+        counterAdvances ?: HashMap<Int, HookCounterAdvance>().also { counterAdvances = it }
+    val advance = advances[site]
+    if (advance == null) advances[site] = HookCounterAdvance(start, start + count)
+    else advance.end += count
+  }
 }
 
 /**

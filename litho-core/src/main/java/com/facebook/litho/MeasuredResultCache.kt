@@ -35,6 +35,11 @@ constructor(private val delegateCache: MeasuredResultCache? = null) {
 
   private var nodeToResultCache: MutableScatterMap<LithoNode, LithoLayoutResult>? = null
 
+  // The private cache for an uncached measure follows the calculation through deferred layouts.
+  // Its layouts may be discarded even though their hook slots can survive in the live TreeState.
+  internal var isUncachedMeasurement: Boolean = delegateCache?.isUncachedMeasurement == true
+    private set
+
   private var isFrozen = false
 
   private fun getOrCreateNodeToResultCache(): MutableScatterMap<LithoNode, LithoLayoutResult> =
@@ -136,6 +141,10 @@ constructor(private val delegateCache: MeasuredResultCache? = null) {
   }
 
   companion object {
+    @JvmStatic
+    fun forUncachedMeasurement(): MeasuredResultCache =
+        MeasuredResultCache().apply { isUncachedMeasurement = true }
+
     @JvmField val EMPTY = MeasuredResultCache().apply { freezeCache() }
   }
 }

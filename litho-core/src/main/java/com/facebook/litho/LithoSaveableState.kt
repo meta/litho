@@ -133,6 +133,7 @@ fun <T> ComponentScope.useSaveableState(
     saver: Saver<T> = autoSaver(),
     initializer: () -> T,
 ): State<T> {
+  markHookOutputRecordingNonReplayable()
   val lithoTree = context.lithoTree ?: error("LithoTree is null")
   val hookKey = requireCurrentHookKey()
   val stored = storedHookEntry(hookKey)
