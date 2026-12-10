@@ -610,6 +610,9 @@ internal class LatestCommittedData(
 
   private val lock = Any()
 
+  /** Whether a rebind of the visible items is waiting for RecyclerView to finish its layout. */
+  @Volatile var isSizeRebindPending: Boolean = false
+
   /**
    * Commits [changeset] and returns the items it removed. The caller releases them once the adapter
    * has the new data too.
@@ -1110,14 +1113,7 @@ private class CollectionPrimitiveViewLayoutBehavior(
           previousMeasureVersion != measureVersion ||
               (previousSize.isValid && previousSize != latestSize)
       if (shouldRebindVisibleItems) {
-        val start = latestCommittedData.firstVisiblePosition
-        if (start >= 0) {
-          val range = max(
-              latestCommittedData.lastVisiblePosition - start + 1,
-              1,
-          )
-          adapter.notifyItemRangeChanged(start, range, SizeRebindPayload)
-        }
+        rebindVisibleItems()
       }
 
       onCleanup {
@@ -1197,6 +1193,32 @@ private class CollectionPrimitiveViewLayoutBehavior(
         height = latestSize.height + padding.verticalPadding,
         layoutData = layoutData,
     )
+  }
+
+  private fun rebindVisibleItems() {
+    if (recyclerEventsController.recyclerView?.isComputingLayout == true) {
+      if (latestCommittedData.isSizeRebindPending) {
+        return
+      }
+      // Notifying the adapter during a RecyclerView layout pass throws, so wait for the next frame.
+      latestCommittedData.isSizeRebindPending = true
+      ChoreographerCompatImpl.getInstance()
+          .postFrameCallback(
+              object : ChoreographerCompat.FrameCallback() {
+                override fun doFrame(frameTimeNanos: Long) {
+                  latestCommittedData.isSizeRebindPending = false
+                  rebindVisibleItems()
+                }
+              },
+          )
+      return
+    }
+    val start = latestCommittedData.firstVisiblePosition
+    if (start < 0) {
+      return
+    }
+    val range = max(latestCommittedData.lastVisiblePosition - start + 1, 1)
+    adapter.notifyItemRangeChanged(start, range, SizeRebindPayload)
   }
 
   companion object {
