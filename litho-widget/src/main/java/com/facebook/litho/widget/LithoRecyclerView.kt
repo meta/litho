@@ -18,22 +18,56 @@ package com.facebook.litho.widget
 
 import android.content.Context
 import android.graphics.Canvas
+import android.os.Bundle
 import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RestrictTo
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.BaseMountingView
+import com.facebook.rendercore.AccessibilityActionForwardingCollection
+import com.facebook.rendercore.AncestorAccessibilityActions
+import com.facebook.rendercore.InheritedAccessibilityActionOwner
 import com.facebook.rendercore.extensions.VisibilityChangeReason
 
 /** Extension of [RecyclerView] that allows to add more features needed for [Recycler] */
 open class LithoRecyclerView
 @JvmOverloads
 constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
-    RecyclerView(context, attrs, defStyle), HasPostDispatchDrawListener {
+    RecyclerView(context, attrs, defStyle),
+    HasPostDispatchDrawListener,
+    AccessibilityActionForwardingCollection {
+
+  /**
+   * Carries an ancestor provider's actions on the list node, so the rows below keep their own nodes
+   * unchanged instead of each repeating the list's action. Litho lists mount this view rather than
+   * `RCRecyclerView`, so without the marker every row is an ordinary descendant with no exposed
+   * collection above it.
+   */
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    AncestorAccessibilityActions.onInitializeAccessibilityNodeInfo(this, info, true)
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+    // Captured before the owner runs, so a delegate swapped during dispatch cannot change the
+    // permission this call was judged under. Only a delegate AndroidX reports as this view's
+    // AccessibilityDelegateCompat can own inherited actions.
+    val delegateOffersInheritedActions =
+        ViewCompat.getAccessibilityDelegate(this) is InheritedAccessibilityActionOwner
+    return AncestorAccessibilityActions.performActionAfterOwner(
+        this,
+        action,
+        arguments,
+        super.performAccessibilityAction(action, arguments),
+        !delegateOffersInheritedActions,
+    )
+  }
 
   /**
    * Listener that will be called before RecyclerView and LayoutManager layout is called.
