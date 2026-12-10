@@ -181,6 +181,9 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
    * Sets an InterceptTouchHandler that will be invoked when [HostView#onInterceptTouchEvent] is
    * called.
    *
+   * A true from any handler added with [registerTouchEventHandler] intercepts even when this
+   * handler answers false.
+   *
    * @param interceptTouchEventHandler the handler to be set on this host.
    */
   fun setInterceptTouchEventHandler(interceptTouchEventHandler: InterceptTouchHandler?) {
@@ -191,8 +194,9 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
    * Registers an InterceptTouchHandler that will be invoked when [HostView#onInterceptTouchEvent]
    * is called.
    *
-   * Event would be treated as intercepted if any of the registered handlers, including ones set by
-   * previous [setInterceptTouchEventHandler] returns true.
+   * The host intercepts if any registered handler or the handler set with
+   * [setInterceptTouchEventHandler] returns true; a false or no answer from one never overrides
+   * another's true.
    *
    * @param interceptTouchEventHandler the handler to be registered on this host.
    */
@@ -208,16 +212,21 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
     interceptTouchEventHandlers.remove(interceptTouchEventHandler)
   }
 
+  // Android calls this before offering a touch event to the children, unless a child disallowed
+  // interception. Any handler's true keeps the event for this host; otherwise the single handler's
+  // answer is used, else the ViewGroup default.
   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-    var intercepted: Boolean? = null
+    var anyRegisteredHandlerReturnedTrue = false
     for (handler in interceptTouchEventHandlers) {
       if (handler.onInterceptTouchEvent(this, ev) == true) {
-        intercepted = true
+        anyRegisteredHandlerReturnedTrue = true
       }
     }
-    return onInterceptTouchEventHandler?.onInterceptTouchEvent(this, ev)
-        ?: intercepted
-        ?: super.onInterceptTouchEvent(ev)
+    val singleHandlerAnswer = onInterceptTouchEventHandler?.onInterceptTouchEvent(this, ev)
+    if (singleHandlerAnswer == true || anyRegisteredHandlerReturnedTrue) {
+      return true
+    }
+    return singleHandlerAnswer ?: super.onInterceptTouchEvent(ev)
   }
 
   private fun mountView(mountItem: MountItem) {
