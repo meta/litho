@@ -19,6 +19,7 @@ package com.facebook.litho.testing.testrunner;
 import android.os.Build;
 import androidx.annotation.Nullable;
 import com.facebook.infer.annotation.Nullsafe;
+import com.facebook.litho.AccessibilityUtils;
 import com.facebook.litho.ComponentsSystrace;
 import com.facebook.litho.config.ComponentsConfiguration;
 import com.facebook.rendercore.MountContentPools;
@@ -342,6 +343,7 @@ public class LithoTestRunner extends RobolectricTestRunner {
       // isolated from whatever ran before it, rather than relying on the polluter to clean up.
       MountContentPools.setMountContentPoolFactory(null);
       MountContentPools.clear();
+      AccessibilityUtils.invalidateCachedIsAccessibilityEnabled();
     }
 
     @Override
