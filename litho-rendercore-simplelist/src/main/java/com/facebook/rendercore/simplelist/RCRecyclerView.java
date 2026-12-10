@@ -19,12 +19,14 @@ package com.facebook.rendercore.simplelist;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.util.AttributeSet;
 import android.view.FocusFinder;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.view.AccessibilityDelegateCompat;
@@ -38,11 +40,18 @@ import androidx.recyclerview.widget.RecyclerViewAccessibilityDelegate;
 import androidx.recyclerview.widget.SnapHelper;
 import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 import com.facebook.infer.annotation.Nullsafe;
+import com.facebook.rendercore.AccessibilityActionForwardingCollection;
+import com.facebook.rendercore.AccessibilityDelegateHost;
+import com.facebook.rendercore.AncestorAccessibilityActions;
+import com.facebook.rendercore.InheritedAccessibilityActionOwner;
 import java.util.ArrayList;
 
 /** RenderCore RecyclerView. Adds customisations, like being able to disable scrolling. */
 @Nullsafe(Nullsafe.Mode.LOCAL)
-public class RCRecyclerView extends RecyclerView implements NestedScrollingParent3 {
+public class RCRecyclerView extends RecyclerView
+    implements NestedScrollingParent3,
+        AccessibilityActionForwardingCollection,
+        AccessibilityDelegateHost {
 
   // Parents supporting nested scrolling can set this tag to inform children about the direction of
   // the nested scroll
@@ -75,8 +84,23 @@ public class RCRecyclerView extends RecyclerView implements NestedScrollingParen
 
   private final NestedScrollingParentHelper mParentHelper = new NestedScrollingParentHelper(this);
 
-  /** The accessibility delegate set on the RecyclerView in its default scroll state. */
-  private @Nullable AccessibilityDelegateCompat mOriginalAccessibilityDelegateCompat;
+  /** The delegate to restore when scrolling is re-enabled. */
+  private @Nullable AccessibilityDelegateCompat mBaseAccessibilityDelegate;
+
+  private @Nullable AccessibilityDelegateCompat mRecoverableConfiguredDelegate;
+  private @Nullable AccessibilityDelegateCompat mPendingRecoveryItemDelegate;
+
+  private @Nullable AccessibilityDelegateCompat mPopulatingThrough;
+  private @Nullable AccessibilityDelegateCompat mDispatchingThrough;
+  private @Nullable AccessibilityNodeInfo mForwardedNode;
+  private int mAccessibilityDispatchDepth;
+  private int mForwardingActionDepth = -1;
+  private int mForwardedAction;
+  private boolean mMarkedOwnerInvoked;
+  private boolean mInheritedActionDeferred;
+
+  private static final AccessibilityDelegateCompat DEFAULT_ACCESSIBILITY_DELEGATE =
+      new AccessibilityDelegateCompat();
 
   private boolean mOverrideStateToIsDragging;
   private @Nullable ArrayList<OnScrollListener> mScrollListeners;
@@ -102,28 +126,169 @@ public class RCRecyclerView extends RecyclerView implements NestedScrollingParen
     super(context, attrs, defStyleAttr);
   }
 
+  @Override
+  public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+    super.onInitializeAccessibilityNodeInfo(info);
+    AncestorAccessibilityActions.onInitializeAccessibilityNodeInfo(this, info, true);
+  }
+
+  @Override
+  public boolean performAccessibilityAction(int action, @Nullable Bundle arguments) {
+    // Only a delegate AndroidX reports as the view's AccessibilityDelegateCompat can be
+    // recognised; a raw View.AccessibilityDelegate is hidden inside a fresh unmarked wrapper, so
+    // its marker is unreadable here and ownership is not claimed. See
+    // InheritedAccessibilityActionOwner.
+    final boolean delegateOffersInheritedActions =
+        getBaseAccessibilityDelegate() instanceof InheritedAccessibilityActionOwner;
+    final boolean previousMarkedOwnerInvoked = mMarkedOwnerInvoked;
+    final boolean previousInheritedActionDeferred = mInheritedActionDeferred;
+    mMarkedOwnerInvoked = false;
+    mInheritedActionDeferred = false;
+    mAccessibilityDispatchDepth++;
+    try {
+      final boolean handled = super.performAccessibilityAction(action, arguments);
+      return AncestorAccessibilityActions.performActionAfterOwner(
+          this,
+          action,
+          arguments,
+          handled,
+          mInheritedActionDeferred || (!delegateOffersInheritedActions && !mMarkedOwnerInvoked));
+    } finally {
+      mAccessibilityDispatchDepth--;
+      mMarkedOwnerInvoked = previousMarkedOwnerInvoked;
+      mInheritedActionDeferred = previousInheritedActionDeferred;
+    }
+  }
+
+  @Override
+  public boolean isPopulatingAccessibilityNodeThrough(
+      @NonNull AccessibilityDelegateCompat delegate, @NonNull AccessibilityNodeInfoCompat node) {
+    return mPopulatingThrough == delegate && mForwardedNode == node.unwrap();
+  }
+
+  @Override
+  public boolean isDispatchingAccessibilityActionThrough(
+      @NonNull AccessibilityDelegateCompat delegate, int action) {
+    return mDispatchingThrough == delegate && isForwardingAction(action);
+  }
+
+  @Override
+  public boolean deferInheritedAccessibilityAction(int action) {
+    if (mAccessibilityDispatchDepth == 0
+        || mDispatchingThrough == null
+        || !isForwardingAction(action)) {
+      return false;
+    }
+    mInheritedActionDeferred = true;
+    return true;
+  }
+
+  private boolean isForwardingAction(int action) {
+    return mForwardingActionDepth == mAccessibilityDispatchDepth && mForwardedAction == action;
+  }
+
+  private static @Nullable AccessibilityDelegateCompat installedStockItemDelegate(View host) {
+    final AccessibilityDelegateCompat installed = ViewCompat.getAccessibilityDelegate(host);
+    return installed != null
+            && installed.getClass() == RecyclerViewAccessibilityDelegate.ItemDelegate.class
+        ? installed
+        : null;
+  }
+
   public void setIsScrollEnabled(final boolean isScrollEnabled) {
     if (mIsScrollEnabled == isScrollEnabled) {
       return;
     }
 
-    final boolean wasScrollEnabled = mIsScrollEnabled;
     mIsScrollEnabled = isScrollEnabled;
-
-    if (wasScrollEnabled) {
-      // Going from scrollable to non-scrollable. Save the accessibility delegate so we can restore
-      // later.
-      //
-      // Due to a weird quirk with the Android AX apis, getAccessibilityDelegate can return a new
-      // instance with each call, so we need to do this everytime state changes to non-scrollable.
-      mOriginalAccessibilityDelegateCompat = ViewCompat.getAccessibilityDelegate(this);
-    }
-
     if (mIsScrollEnabled) {
-      // Scrollability is being restored, so we restore the original delegate.
-      ViewCompat.setAccessibilityDelegate(this, mOriginalAccessibilityDelegateCompat);
-      mOriginalAccessibilityDelegateCompat = null;
+      if (mPendingRecoveryItemDelegate != null) {
+        if (mPendingRecoveryItemDelegate != currentParentItemDelegate()) {
+          mRecoverableConfiguredDelegate = null;
+        }
+        mPendingRecoveryItemDelegate = null;
+      }
+      ViewCompat.setAccessibilityDelegate(this, mBaseAccessibilityDelegate);
+      mBaseAccessibilityDelegate = null;
     } else {
+      setBaseAccessibilityDelegate(ViewCompat.getAccessibilityDelegate(this));
+    }
+  }
+
+  private boolean isOwnScrollDisablingDelegate(@Nullable AccessibilityDelegateCompat delegate) {
+    return delegate instanceof ScrollDisablingDelegate
+        && ((ScrollDisablingDelegate) delegate).isOwnedBy(this);
+  }
+
+  @Override
+  public @Nullable AccessibilityDelegateCompat getBaseAccessibilityDelegate() {
+    final AccessibilityDelegateCompat installed = ViewCompat.getAccessibilityDelegate(this);
+    return isOwnScrollDisablingDelegate(installed) ? mBaseAccessibilityDelegate : installed;
+  }
+
+  private @Nullable AccessibilityDelegateCompat currentParentItemDelegate() {
+    final ViewParent parent = getParent();
+    if (!(parent instanceof RecyclerView)) {
+      return null;
+    }
+    final RecyclerViewAccessibilityDelegate delegate =
+        ((RecyclerView) parent).getCompatAccessibilityDelegate();
+    return delegate == null ? null : delegate.getItemDelegate();
+  }
+
+  @Override
+  public void setAccessibilityDelegate(@Nullable View.AccessibilityDelegate delegate) {
+    final AccessibilityDelegateCompat previous =
+        mRecoverableConfiguredDelegate == null ? null : ViewCompat.getAccessibilityDelegate(this);
+    super.setAccessibilityDelegate(delegate);
+    if (mRecoverableConfiguredDelegate == null) {
+      return;
+    }
+    final AccessibilityDelegateCompat installed = ViewCompat.getAccessibilityDelegate(this);
+    if (isOwnScrollDisablingDelegate(installed)) {
+      mPendingRecoveryItemDelegate = null;
+      return;
+    }
+    if (installed == mRecoverableConfiguredDelegate) {
+      return;
+    }
+    if (installed != null
+        && installed.getClass() == RecyclerViewAccessibilityDelegate.ItemDelegate.class) {
+      if (installed == currentParentItemDelegate()) {
+        mPendingRecoveryItemDelegate = null;
+        return;
+      }
+      // AndroidX may install its item delegate before adding the child to the RecyclerView.
+      if (!mIsScrollEnabled
+          && getParent() == null
+          && (isOwnScrollDisablingDelegate(previous)
+              || installed == mPendingRecoveryItemDelegate)) {
+        mPendingRecoveryItemDelegate = installed;
+        return;
+      }
+    }
+    mRecoverableConfiguredDelegate = null;
+    mPendingRecoveryItemDelegate = null;
+  }
+
+  @Override
+  public void setBaseAccessibilityDelegate(@Nullable AccessibilityDelegateCompat delegate) {
+    if (isOwnScrollDisablingDelegate(delegate)) {
+      delegate = mBaseAccessibilityDelegate;
+      if (delegate == null
+          && !mIsScrollEnabled
+          && mRecoverableConfiguredDelegate == getCompatAccessibilityDelegate()) {
+        delegate = mRecoverableConfiguredDelegate;
+      }
+    } else {
+      mPendingRecoveryItemDelegate = null;
+      mRecoverableConfiguredDelegate =
+          !mIsScrollEnabled && delegate == getCompatAccessibilityDelegate() ? delegate : null;
+    }
+    if (mIsScrollEnabled) {
+      ViewCompat.setAccessibilityDelegate(this, delegate);
+    } else {
+      mBaseAccessibilityDelegate = delegate;
       ViewCompat.setAccessibilityDelegate(this, createScrollDisablingAccessibilityDelegate());
     }
   }
@@ -170,25 +335,127 @@ public class RCRecyclerView extends RecyclerView implements NestedScrollingParen
    * @return RecyclerViewAccessibilityDelegate instance
    */
   private RecyclerViewAccessibilityDelegate createScrollDisablingAccessibilityDelegate() {
-    return new RecyclerViewAccessibilityDelegate(this) {
-      @Override
-      public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfoCompat info) {
-        if (mOriginalAccessibilityDelegateCompat != null) {
-          mOriginalAccessibilityDelegateCompat.onInitializeAccessibilityNodeInfo(host, info);
+    // Keep the marker for code that inspects the installed wrapper. Our own dispatch uses the
+    // current base: RecyclerView can restore a wrapper built for an older base from its item map.
+    return mBaseAccessibilityDelegate instanceof InheritedAccessibilityActionOwner
+        ? new MarkedScrollDisablingDelegate()
+        : new ScrollDisablingDelegate();
+  }
+
+  /**
+   * The scrolling actions a disabled window suppresses. One list, used both to strip them from the
+   * node and to decide what is never dispatched onward, so the two cannot drift apart.
+   */
+  private static final AccessibilityNodeInfoCompat.AccessibilityActionCompat[]
+      SUPPRESSED_SCROLL_ACTIONS =
+          new AccessibilityNodeInfoCompat.AccessibilityActionCompat[] {
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_UP,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_DOWN,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_LEFT,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_RIGHT,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_FORWARD,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_BACKWARD,
+          };
+
+  private static boolean isSuppressedScrollAction(int action) {
+    for (AccessibilityNodeInfoCompat.AccessibilityActionCompat suppressed :
+        SUPPRESSED_SCROLL_ACTIONS) {
+      if (suppressed.getId() == action) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Suppresses the scrolling actions while scrolling is disabled, and keeps the saved original
+   * reachable for everything else. The window replaces the view's delegate, so without this the
+   * original is not consulted at all for its duration: an owner that would have handled an action
+   * is skipped and the action falls through to the ancestor provider instead.
+   *
+   * <p>A suppressed scrolling action keeps the old path and is never offered to the original.
+   */
+  private class ScrollDisablingDelegate extends RecyclerViewAccessibilityDelegate {
+    ScrollDisablingDelegate() {
+      super(RCRecyclerView.this);
+    }
+
+    boolean isOwnedBy(RCRecyclerView view) {
+      return RCRecyclerView.this == view;
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfoCompat info) {
+      final AccessibilityNodeInfo platformNode = info.unwrap();
+      if (mForwardedNode == platformNode) {
+        DEFAULT_ACCESSIBILITY_DELEGATE.onInitializeAccessibilityNodeInfo(host, info);
+        return;
+      }
+      final AccessibilityDelegateCompat base = mBaseAccessibilityDelegate;
+      if (base != null) {
+        final AccessibilityDelegateCompat previous = mPopulatingThrough;
+        final AccessibilityNodeInfo previousNode = mForwardedNode;
+        mPopulatingThrough = installedStockItemDelegate(host);
+        mForwardedNode = platformNode;
+        try {
+          // A stock item delegate can re-install itself above this wrapper on a rebind.
+          if (base == mPopulatingThrough) {
+            DEFAULT_ACCESSIBILITY_DELEGATE.onInitializeAccessibilityNodeInfo(host, info);
+          } else {
+            base.onInitializeAccessibilityNodeInfo(host, info);
+          }
+        } finally {
+          mForwardedNode = previousNode;
+          mPopulatingThrough = previous;
         }
-        info.removeAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_UP);
-        info.removeAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_DOWN);
-        info.removeAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_LEFT);
-        info.removeAction(
-            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_RIGHT);
-        info.removeAction(
-            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_FORWARD);
-        info.removeAction(
-            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_BACKWARD);
+      }
+      if (!mIsScrollEnabled) {
+        for (AccessibilityNodeInfoCompat.AccessibilityActionCompat suppressed :
+            SUPPRESSED_SCROLL_ACTIONS) {
+          info.removeAction(suppressed);
+        }
         info.setScrollable(false);
       }
-    };
+    }
+
+    @Override
+    public boolean performAccessibilityAction(View host, int action, @Nullable Bundle args) {
+      if (mForwardingActionDepth == mAccessibilityDispatchDepth && mForwardedAction == action) {
+        return DEFAULT_ACCESSIBILITY_DELEGATE.performAccessibilityAction(host, action, args);
+      }
+      final AccessibilityDelegateCompat original = mBaseAccessibilityDelegate;
+      if (original == null || (!mIsScrollEnabled && isSuppressedScrollAction(action))) {
+        return super.performAccessibilityAction(host, action, args);
+      }
+      final AccessibilityDelegateCompat previous = mDispatchingThrough;
+      final int previousDepth = mForwardingActionDepth;
+      final int previousAction = mForwardedAction;
+      mDispatchingThrough = installedStockItemDelegate(host);
+      mForwardingActionDepth = mAccessibilityDispatchDepth;
+      mForwardedAction = action;
+      try {
+        if (original == mDispatchingThrough) {
+          return DEFAULT_ACCESSIBILITY_DELEGATE.performAccessibilityAction(host, action, args);
+        }
+        if (original instanceof InheritedAccessibilityActionOwner) {
+          mMarkedOwnerInvoked = true;
+        }
+        return original.performAccessibilityAction(host, action, args);
+      } finally {
+        mForwardingActionDepth = previousDepth;
+        mForwardedAction = previousAction;
+        mDispatchingThrough = previous;
+      }
+    }
   }
+
+  /**
+   * Stands in for a saved original that owns inherited actions. It adds the marker and nothing
+   * else: the dispatch protocol above is shared, and this type exists so the view reads ownership
+   * from the delegate actually installed during the window.
+   */
+  private class MarkedScrollDisablingDelegate extends ScrollDisablingDelegate
+      implements InheritedAccessibilityActionOwner {}
 
   @Override
   public boolean onStartNestedScroll(

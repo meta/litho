@@ -30,6 +30,9 @@ import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
 import com.facebook.litho.LithoRenderUnit.Companion.getComponentContext
 import com.facebook.litho.LithoRenderUnit.Companion.getRenderUnit
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.rendercore.AccessibilityDelegateHost
+import com.facebook.rendercore.AncestorAccessibilityActions
+import com.facebook.rendercore.InheritedAccessibilityActionOwner
 import com.facebook.rendercore.MountItem
 
 private val invalidVirtualViewBounds: Rect = Rect(0, 0, 1, 1)
@@ -91,9 +94,12 @@ constructor(
     originalFocus: Int,
     originalImportantForAccessibility: Int,
     private var wrappedDelegate: AccessibilityDelegateCompat? = null,
-) : NullTolerantExploreByTouchHelper(view) {
+) : NullTolerantExploreByTouchHelper(view), InheritedAccessibilityActionOwner {
 
   private val superDelegate: AccessibilityDelegateCompat = SuperDelegate()
+
+  private var wrappedDelegateOfferedInheritedAction = false
+  private var skippedActiveWrappedDelegate = false
 
   init {
     // We need to reset these two properties, as ExploreByTouchHelper sets focusable to "true" and
@@ -152,8 +158,18 @@ constructor(
       host: View,
       node: AccessibilityNodeInfoCompat,
   ) {
-    wrappedDelegate?.onInitializeAccessibilityNodeInfo(host, node)
-        ?: super.onInitializeAccessibilityNodeInfo(host, node)
+    val wrapped = wrappedDelegate
+    if (
+        wrapped != null &&
+            (host as? AccessibilityDelegateHost)?.isPopulatingAccessibilityNodeThrough(
+                wrapped,
+                node,
+            ) != true
+    ) {
+      wrapped.onInitializeAccessibilityNodeInfo(host, node)
+    } else {
+      super.onInitializeAccessibilityNodeInfo(host, node)
+    }
   }
 
   private fun defaultOnPopulateAccessibilityEvent(host: View, event: AccessibilityEvent) {
@@ -173,9 +189,20 @@ constructor(
       host: View,
       action: Int,
       args: Bundle?,
-  ): Boolean =
-      wrappedDelegate?.performAccessibilityAction(host, action, args)
-          ?: super.performAccessibilityAction(host, action, args)
+  ): Boolean {
+    val wrapped = wrappedDelegate ?: return super.performAccessibilityAction(host, action, args)
+    if (
+        (host as? AccessibilityDelegateHost)?.isDispatchingAccessibilityActionThrough(
+            wrapped,
+            action,
+        ) == true
+    ) {
+      skippedActiveWrappedDelegate = true
+      return super.performAccessibilityAction(host, action, args)
+    }
+    wrappedDelegateOfferedInheritedAction = wrapped is InheritedAccessibilityActionOwner
+    return wrapped.performAccessibilityAction(host, action, args)
+  }
 
   private fun defaultSendAccessibilityEvent(host: View, eventType: Int) {
     wrappedDelegate?.sendAccessibilityEvent(host, eventType)
@@ -306,6 +333,7 @@ constructor(
     if (nodeInfoForFlags != null) {
       node.setContainerTitle(nodeInfoForFlags.containerTitle)
     }
+    AncestorAccessibilityActions.onInitializeAccessibilityNodeInfo(host, node.unwrap())
   }
 
   private fun dispatchOnPopulateAccessibilityNodeEvent(
@@ -435,11 +463,12 @@ constructor(
 
     try {
       if (
-          virtualViewId >=
-              component.getExtraAccessibilityNodesCount(
-                  scopedContext,
-                  getInterStageProps(mountItem),
-              )
+          virtualViewId < 0 ||
+              virtualViewId >=
+                  component.getExtraAccessibilityNodesCount(
+                      scopedContext,
+                      getInterStageProps(mountItem),
+                  )
       ) {
         // ExploreByTouchHelper insists that we set something.
         populateInvalidVirtualViewNode(node)
@@ -454,6 +483,9 @@ constructor(
           bounds.top,
           getInterStageProps(mountItem),
       )
+      if (isPopulatedVirtualNode(node) && node.isEnabled) {
+        AncestorAccessibilityActions.onInitializeVirtualAccessibilityNodeInfo(view, node.unwrap())
+      }
     } catch (e: Exception) {
       if (scopedContext != null) {
         ComponentUtils.handle(scopedContext, e)
@@ -558,20 +590,45 @@ constructor(
       action: Int,
       arguments: Bundle?,
   ): Boolean {
+    val inheritedAction = AncestorAccessibilityActions.supportsAction(view, action)
+    if (inheritedAction) {
+      val visibleIds = ArrayList<Int>()
+      getVisibleVirtualViews(visibleIds)
+      if (virtualViewId !in visibleIds) {
+        return false
+      }
+    }
     val nodeProvider = this.getAccessibilityNodeProvider(view) ?: return false
-
-    val node = nodeProvider.findFocus(AccessibilityNodeInfoCompat.FOCUS_INPUT) ?: return false
-
+    val node =
+        if (inheritedAction) {
+          nodeProvider.createAccessibilityNodeInfo(virtualViewId)
+        } else {
+          nodeProvider.findFocus(AccessibilityNodeInfoCompat.FOCUS_INPUT)
+        }
+    if (node == null) {
+      return false
+    }
+    if (
+        inheritedAction &&
+            (!isPopulatedVirtualNode(node) || !node.isVisibleToUser || !node.isEnabled)
+    ) {
+      return false
+    }
     val mountItem = getAccessibleMountItem(view) ?: return false
-
     val renderUnit = getRenderUnit(mountItem)
     if (renderUnit.component !is SpecGeneratedComponent) {
-      return dispatchOnPerformActionForVirtualViewEvent(
+      return AncestorAccessibilityActions.performActionAfterOwner(
           view,
-          node,
-          virtualViewId,
           action,
           arguments,
+          dispatchOnPerformActionForVirtualViewEvent(
+              view,
+              node,
+              virtualViewId,
+              action,
+              arguments,
+          ),
+          inheritedAction,
       )
     }
     @Suppress("USELESS_CAST") val component = renderUnit.component as SpecGeneratedComponent
@@ -587,24 +644,29 @@ constructor(
       ) {
         return false
       }
-
-      if (component.implementsOnPerformActionForVirtualView()) {
-        return component.onPerformActionForVirtualView(
-            scopedContext,
-            view,
-            node,
-            virtualViewId,
-            action,
-            arguments,
-            getInterStageProps(mountItem),
-        )
+      if (
+          component.implementsOnPerformActionForVirtualView() &&
+              component.onPerformActionForVirtualView(
+                  scopedContext,
+                  view,
+                  node,
+                  virtualViewId,
+                  action,
+                  arguments,
+                  getInterStageProps(mountItem),
+              )
+      ) {
+        return true
       }
     } catch (e: Exception) {
       ComponentUtils.handle(scopedContext, e)
+      return false
     }
-
-    return false
+    return inheritedAction && AncestorAccessibilityActions.performAction(view, action, arguments)
   }
+
+  private fun isPopulatedVirtualNode(node: AccessibilityNodeInfoCompat): Boolean =
+      !node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty()
 
   /**
    * Returns a [AccessibilityNodeProviderCompat] if the host contains a component that implements
@@ -714,18 +776,46 @@ constructor(
   }
 
   override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-    val handler = nodeInfo?.performAccessibilityActionHandler
-    if (handler != null) {
-      return EventDispatcherUtils.dispatchPerformAccessibilityActionEvent(
-          handler,
+    // Saved and restored so that a synchronous re-entrant call on this same instance cannot
+    // clobber the flag the outer call is about to read.
+    val previousWrappedDelegateOfferedInheritedAction = wrappedDelegateOfferedInheritedAction
+    val previousSkippedActiveWrappedDelegate = skippedActiveWrappedDelegate
+    wrappedDelegateOfferedInheritedAction = false
+    skippedActiveWrappedDelegate = false
+    try {
+      val handler = nodeInfo?.performAccessibilityActionHandler
+      val handled =
+          if (handler != null) {
+            EventDispatcherUtils.dispatchPerformAccessibilityActionEvent(
+                handler,
+                host,
+                action,
+                args,
+                superDelegate,
+            )
+          } else {
+            defaultPerformAccessibilityAction(host, action, args)
+          }
+      if (
+          !handled &&
+              !wrappedDelegateOfferedInheritedAction &&
+              skippedActiveWrappedDelegate &&
+              (host as? AccessibilityDelegateHost)?.deferInheritedAccessibilityAction(action) ==
+                  true
+      ) {
+        return false
+      }
+      return AncestorAccessibilityActions.performActionAfterOwner(
           host,
           action,
           args,
-          superDelegate,
+          handled,
+          !wrappedDelegateOfferedInheritedAction,
       )
+    } finally {
+      skippedActiveWrappedDelegate = previousSkippedActiveWrappedDelegate
+      wrappedDelegateOfferedInheritedAction = previousWrappedDelegateOfferedInheritedAction
     }
-
-    return defaultPerformAccessibilityAction(host, action, args)
   }
 
   private inner class SuperDelegate : AccessibilityDelegateCompat() {

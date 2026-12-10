@@ -60,6 +60,7 @@ import com.facebook.litho.ThreadUtils.assertMainThread
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.debug.LithoDebugEvent
 import com.facebook.proguard.annotations.DoNotStrip
+import com.facebook.rendercore.AccessibilityDelegateHost
 import com.facebook.rendercore.ErrorReporter
 import com.facebook.rendercore.Host
 import com.facebook.rendercore.LogLevel
@@ -1730,10 +1731,23 @@ open class ComponentHost(
     // Maps to the private View.NOT_FOCUSABLE
     private const val VIEW_NOT_FOCUSABLE: Int = 0
 
+    // Mount code sees the delegate a view will restore, rather than its temporary outer layer.
+    private fun getDelegateForRegistration(view: View): AccessibilityDelegateCompat? =
+        if (view is AccessibilityDelegateHost) view.baseAccessibilityDelegate
+        else ViewCompat.getAccessibilityDelegate(view)
+
+    private fun setDelegateForRegistration(view: View, delegate: AccessibilityDelegateCompat?) {
+      if (view is AccessibilityDelegateHost) {
+        view.baseAccessibilityDelegate = delegate
+      } else {
+        ViewCompat.setAccessibilityDelegate(view, delegate)
+      }
+    }
+
     internal fun registerAccessibilityDelegateOnView(view: View, nodeInfo: NodeInfo) {
       val existingRegistration =
           view.getTag(COMPONENT_ACCESSIBILITY_DELEGATE_ID) as? AccessibilityDelegateRegistration
-      val currentDelegate = ViewCompat.getAccessibilityDelegate(view)
+      val currentDelegate = getDelegateForRegistration(view)
       if (
           existingRegistration?.isInstalled == true &&
               (currentDelegate === existingRegistration.lithoDelegate ||
@@ -1788,9 +1802,9 @@ open class ComponentHost(
         lithoDelegate.setNodeInfo(nodeInfo)
         lithoDelegate.setWrappedDelegate(currentDelegate)
       }
-      ViewCompat.setAccessibilityDelegate(view, lithoDelegate)
+      setDelegateForRegistration(view, lithoDelegate)
 
-      val delegateAfterRegistration = ViewCompat.getAccessibilityDelegate(view)
+      val delegateAfterRegistration = getDelegateForRegistration(view)
       val viewRewrappedLithoDelegate = delegateAfterRegistration !== lithoDelegate
       if (viewRewrappedLithoDelegate) {
         // RCTextView and similar Views immediately put their own delegate back around ours. Keeping
@@ -1811,15 +1825,15 @@ open class ComponentHost(
         return
       }
 
-      val currentDelegate = ViewCompat.getAccessibilityDelegate(view)
+      val currentDelegate = getDelegateForRegistration(view)
       when {
         currentDelegate === registration.lithoDelegate ->
-            ViewCompat.setAccessibilityDelegate(view, registration.originalDelegate)
+            setDelegateForRegistration(view, registration.originalDelegate)
         registration.viewRewrappedLithoDelegate &&
             currentDelegate === registration.originalDelegate ->
             // The View put its own delegate back around Litho. Setting null lets the View remove
             // Litho from that chain and reinstall its own delegate, as RCTextView does.
-            ViewCompat.setAccessibilityDelegate(view, null)
+            setDelegateForRegistration(view, null)
       }
 
       registration.lithoDelegate.clearNodeInfo()

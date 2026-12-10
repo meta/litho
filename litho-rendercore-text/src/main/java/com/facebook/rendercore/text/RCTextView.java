@@ -69,7 +69,9 @@ import androidx.customview.widget.ExploreByTouchHelper;
 import com.facebook.infer.annotation.FalseOnNull;
 import com.facebook.infer.annotation.Nullsafe;
 import com.facebook.proguard.annotations.DoNotStrip;
+import com.facebook.rendercore.AncestorAccessibilityActions;
 import com.facebook.rendercore.ErrorReporter;
+import com.facebook.rendercore.InheritedAccessibilityActionOwner;
 import com.facebook.rendercore.LogLevel;
 import com.facebook.rendercore.RenderCoreConfig;
 import com.facebook.rendercore.text.TextMeasurementUtils.TextLayout;
@@ -1813,7 +1815,8 @@ public class RCTextView extends ViewGroup {
         && mAccessibilityManager.isTouchExplorationEnabled();
   }
 
-  private class RCTextAccessibilityDelegate extends ExploreByTouchHelper {
+  private class RCTextAccessibilityDelegate extends ExploreByTouchHelper
+      implements InheritedAccessibilityActionOwner {
 
     @Nullable private AccessibilityDelegateCompat mWrappedAccessibilityDelegate;
 
@@ -2026,11 +2029,15 @@ public class RCTextView extends ViewGroup {
 
       if (mClickableSpanAccessibilityProvider != null
           && mClickableSpanAccessibilityProvider.onPopulateSpanNode(span, node)) {
+        AncestorAccessibilityActions.onInitializeVirtualAccessibilityNodeInfo(
+            RCTextView.this, node.unwrap());
         return;
       }
       if (span instanceof RCAccessibleClickableSpan) {
         populateNodeAccessibilityInfo((RCAccessibleClickableSpan) span, node);
       }
+      AncestorAccessibilityActions.onInitializeVirtualAccessibilityNodeInfo(
+          RCTextView.this, node.unwrap());
     }
 
     private void populateNodeAccessibilityInfo(
@@ -2070,7 +2077,9 @@ public class RCTextView extends ViewGroup {
                 && mClickableSpanListener.onLongClick(longClickableSpan, RCTextView.this))
             || longClickableSpan.onLongClick(RCTextView.this);
       }
-      return false;
+      return AncestorAccessibilityActions.supportsAction(RCTextView.this, action)
+          && isSpanOnScreen(virtualViewId)
+          && AncestorAccessibilityActions.performAction(RCTextView.this, action, arguments);
     }
 
     /** A long press only reaches the span when the text isn't selectable, as in onTouchEvent. */
@@ -2125,7 +2134,25 @@ public class RCTextView extends ViewGroup {
           return true;
         }
       }
-      return super.performAccessibilityAction(host, action, args);
+      final boolean inheritedAction = AncestorAccessibilityActions.supportsAction(host, action);
+      final AccessibilityDelegateCompat wrappedAccessibilityDelegate =
+          mWrappedAccessibilityDelegate;
+      final boolean wrappedOwnsInheritedAction =
+          wrappedAccessibilityDelegate instanceof InheritedAccessibilityActionOwner;
+      if (inheritedAction && wrappedAccessibilityDelegate != null) {
+        if (wrappedAccessibilityDelegate.performAccessibilityAction(host, action, args)) {
+          return true;
+        }
+        if (wrappedOwnsInheritedAction) {
+          return false;
+        }
+      }
+      return AncestorAccessibilityActions.performActionAfterOwner(
+          host,
+          action,
+          args,
+          super.performAccessibilityAction(host, action, args),
+          inheritedAction);
     }
 
     @Override
@@ -2221,6 +2248,7 @@ public class RCTextView extends ViewGroup {
       if (mWrappedAccessibilityDelegate != null) {
         mWrappedAccessibilityDelegate.onInitializeAccessibilityNodeInfo(host, info);
       }
+      AncestorAccessibilityActions.onInitializeAccessibilityNodeInfo(host, info.unwrap());
     }
   }
 
