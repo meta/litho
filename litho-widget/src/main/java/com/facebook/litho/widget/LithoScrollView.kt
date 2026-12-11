@@ -22,6 +22,7 @@ import android.util.AttributeSet
 import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.ViewTreeObserver
+import androidx.annotation.AttrRes
 import androidx.annotation.ColorInt
 import androidx.core.view.OneShotPreDrawListener
 import androidx.core.widget.NestedScrollView
@@ -46,7 +47,7 @@ constructor(
     context: Context,
     val renderTreeView: BaseMountingView = LithoView(context),
     attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0,
+    @AttrRes defStyleAttr: Int = 0,
 ) :
     NestedScrollView(ContextThemeWrapper(context, R.style.LithoScrollView), attrs, defStyleAttr),
     HasLithoViewChildren {
@@ -68,7 +69,7 @@ constructor(
   constructor(
       context: Context,
       attrs: AttributeSet?,
-      defStyleAttr: Int = 0,
+      @AttrRes defStyleAttr: Int = 0,
   ) : this(context, LithoView(context), attrs, defStyleAttr)
 
   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {

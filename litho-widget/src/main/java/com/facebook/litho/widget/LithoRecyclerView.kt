@@ -26,6 +26,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.annotation.AttrRes
 import androidx.annotation.RestrictTo
 import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -38,8 +39,8 @@ import com.facebook.rendercore.extensions.VisibilityChangeReason
 /** Extension of [RecyclerView] that allows to add more features needed for [Recycler] */
 open class LithoRecyclerView
 @JvmOverloads
-constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
-    RecyclerView(context, attrs, defStyle),
+constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr: Int = 0) :
+    RecyclerView(context, attrs, defStyleAttr),
     HasPostDispatchDrawListener,
     AccessibilityActionForwardingCollection {
 

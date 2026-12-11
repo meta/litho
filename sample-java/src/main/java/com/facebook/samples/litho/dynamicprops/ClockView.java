@@ -24,7 +24,9 @@ import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.View;
+import androidx.annotation.AttrRes;
 import androidx.annotation.Nullable;
+import androidx.annotation.StyleRes;
 
 public class ClockView extends View {
   private static final String TAG = ClockView.class.getSimpleName();
@@ -71,14 +73,17 @@ public class ClockView extends View {
   }
 
   @SuppressWarnings("this-escape")
-  public ClockView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
+  public ClockView(Context context, @Nullable AttributeSet attrs, @AttrRes int defStyleAttr) {
     super(context, attrs, defStyleAttr);
     init();
   }
 
   @SuppressWarnings("this-escape")
   public ClockView(
-      Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
+      Context context,
+      @Nullable AttributeSet attrs,
+      @AttrRes int defStyleAttr,
+      @StyleRes int defStyleRes) {
     super(context, attrs, defStyleAttr, defStyleRes);
     init();
   }
