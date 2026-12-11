@@ -30,6 +30,7 @@ android {
 
     defaultConfig {
         minSdkVersion rootProject.minSdkVersion
+        consumerProguardFiles 'src/main/java/com/facebook/litho/widget/keyboard_refresh.pro'
     }
     sourceSets {
         // src/main/kotlin is built by :litho-widget-kotlin.

@@ -18,12 +18,16 @@ package com.facebook.litho.widget
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
@@ -54,6 +58,7 @@ import com.facebook.litho.widget.collection.LazyList
 import com.facebook.litho.widget.collection.useLazyCollectionController
 import com.facebook.rendercore.MountContentPools
 import com.facebook.rendercore.px
+import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Rule
@@ -63,6 +68,8 @@ import org.robolectric.Robolectric
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
@@ -128,15 +135,24 @@ class KeyboardPullToRefreshTest {
   }
 
   @Test
-  fun `an unowned refresh key release without a focused child is unhandled`() {
+  fun `an unowned refresh key release is left alone while the list cannot refresh and otherwise follows the stock contract`() {
     val list = SectionsRecyclerView(activity, RecyclerView(activity))
     var refreshes = 0
     list.onKeyboardRefresh = { refreshes++ }
+    val release = { key(KeyEvent.ACTION_UP, code = KeyEvent.KEYCODE_REFRESH) }
 
-    assertThat(list.dispatchKeyEvent(key(KeyEvent.ACTION_UP, code = KeyEvent.KEYCODE_REFRESH)))
-        .isFalse()
-    assertThat(refreshes).isZero()
+    list.isEnabled = false
+    assertThat(list.dispatchKeyEvent(release())).isFalse()
+    list.isEnabled = true
+    list.recyclerView.isEnabled = false
+    assertThat(list.dispatchKeyEvent(release())).isFalse()
     assertThat(list.isRefreshing).isFalse()
+
+    list.recyclerView.isEnabled = true
+    // AndroidX SwipeRefreshLayout 1.1.0 leaves it unhandled for the Activity instead.
+    assertThat(list.dispatchKeyEvent(release())).isEqualTo(stockTakesRefreshKeyUp)
+    assertThat(list.isRefreshing).isEqualTo(stockTakesRefreshKeyUp)
+    assertThat(refreshes).isZero()
   }
 
   @Test
@@ -314,7 +330,7 @@ class KeyboardPullToRefreshTest {
   }
 
   @Test
-  fun `default off keeps refresh shortcuts unhandled on every backend`() {
+  fun `default off leaves refresh shortcuts to the Activity and SwipeRefreshLayout on every backend`() {
     assertThat(ComponentsConfiguration.defaultInstance.enableKeyboardPullToRefresh).isFalse()
     for (backend in Backend.entries) {
       var refreshes = 0
@@ -330,10 +346,88 @@ class KeyboardPullToRefreshTest {
         assertThat(activity.dispatchKeyEvent(down)).isTrue()
         assertThat(activity.dispatchKeyEvent(up)).isTrue()
         assertThat(activity.keyDowns).describedAs("$backend/$code").containsExactly(down)
-        assertThat(activity.keyUps).describedAs("$backend/$code").containsExactly(up)
+        // SwipeRefreshLayout 1.2.0 takes the Refresh key-up and starts its own refresh.
+        val stockRefresh = code == KeyEvent.KEYCODE_REFRESH && stockTakesRefreshKeyUp
+        assertThat(activity.keyUps)
+            .describedAs("$backend/$code")
+            .containsExactlyElementsOf(if (stockRefresh) emptyList() else listOf(up))
+        assertThat(list.isRefreshing).describedAs("$backend/$code").isEqualTo(stockRefresh)
+        list.isRefreshing = false
       }
       assertThat(refreshes).describedAs("$backend").isZero()
       assertThat(list.isRefreshing).describedAs("$backend").isFalse()
+      view.release()
+    }
+  }
+
+  @Test
+  fun `default off completes a stock Refresh key refresh through onRefresh once on every backend`() {
+    for (backend in Backend.entries) {
+      var refreshes = 0
+      val view = render(backend, gate = false) { refreshes++ }
+      val list = view.list()
+      focus(list)
+      activity.keyUps.clear()
+      val down = key(KeyEvent.ACTION_DOWN, code = KeyEvent.KEYCODE_REFRESH, modifiers = 0)
+      val up = key(KeyEvent.ACTION_UP, code = KeyEvent.KEYCODE_REFRESH, modifiers = 0)
+
+      assertThat(activity.dispatchKeyEvent(down)).isTrue()
+      assertThat(activity.dispatchKeyEvent(up)).isTrue()
+      assertThat(list.isRefreshing).describedAs("$backend").isEqualTo(stockTakesRefreshKeyUp)
+      assertThat(refreshes).describedAs("$backend").isZero()
+
+      // SwipeRefreshLayout notifies its listener when the indicator's scale-up animation ends.
+      // 120 frames of 16 ms is well past that animation (config_mediumAnimTime); the 30 after
+      // give a second notification time to show.
+      var frames = 0
+      while (refreshes == 0 && frames++ < 120) {
+        drawFrame(list)
+      }
+      repeat(30) { drawFrame(list) }
+      // Runs the main-looper work due now without moving the clock, so a second notification would
+      // show; rule.idle() would also drain Litho's layout threads, which this doesn't involve.
+      ShadowLooper.idleMainLooper()
+
+      assertThat(refreshes).describedAs("$backend").isEqualTo(if (stockTakesRefreshKeyUp) 1 else 0)
+      assertThat(activity.keyUps)
+          .describedAs("$backend")
+          .containsExactlyElementsOf(if (stockTakesRefreshKeyUp) emptyList() else listOf(up))
+      list.isRefreshing = false
+      drawUntilNoAnimation(list)
+      assertThat(list.indicator().visibility).describedAs("$backend").isEqualTo(View.GONE)
+      assertThat(refreshes).describedAs("$backend").isEqualTo(if (stockTakesRefreshKeyUp) 1 else 0)
+      view.release()
+    }
+  }
+
+  @Test
+  fun `a keyboard refresh does not also call the stock onRefresh when its indicator settles`() {
+    for (backend in Backend.entries) {
+      var refreshes = 0
+      val view = render(backend) { refreshes++ }
+      val list = view.list()
+      focus(list)
+      for ((code, modifiers) in shortcuts) {
+        val before = refreshes
+
+        press(list, code, modifiers)
+        assertThat(refreshes).describedAs("$backend/$code").isEqualTo(before + 1)
+        assertThat(list.isRefreshing).describedAs("$backend/$code").isTrue()
+        assertThat(list.hasAnimatingChild()).describedAs("$backend/$code").isTrue()
+
+        drawUntilNoAnimation(list)
+        repeat(30) { drawFrame(list) }
+        ShadowLooper.idleMainLooper()
+
+        assertThat(list.indicator().visibility)
+            .describedAs("$backend/$code")
+            .isEqualTo(View.VISIBLE)
+        assertThat(list.isRefreshing).describedAs("$backend/$code").isTrue()
+        assertThat(refreshes).describedAs("$backend/$code").isEqualTo(before + 1)
+        list.isRefreshing = false
+        drawUntilNoAnimation(list)
+        assertThat(list.indicator().visibility).describedAs("$backend/$code").isEqualTo(View.GONE)
+      }
       view.release()
     }
   }
@@ -588,6 +682,45 @@ class KeyboardPullToRefreshTest {
   }
 
   @Test
+  fun `a mounted list without onRefresh leaves the Refresh key to its enclosing list`() {
+    for (backend in lazyBackends) {
+      for (gate in listOf(true, false)) {
+        var refreshes = 0
+        val view = renderNested(backend, RecyclerView.VERTICAL, null, gate) { refreshes++ }
+        val outer = view.list()
+        val inner = view.innerList()
+        assertThat(inner.isEnabled).isFalse()
+        focus(inner)
+        activity.keyUps.clear()
+        val up = key(KeyEvent.ACTION_UP, code = KeyEvent.KEYCODE_REFRESH, modifiers = 0)
+
+        activity.dispatchKeyEvent(
+            key(KeyEvent.ACTION_DOWN, code = KeyEvent.KEYCODE_REFRESH, modifiers = 0),
+        )
+        assertThat(activity.dispatchKeyEvent(up)).isTrue()
+        drawUntilNoAnimation(outer)
+        repeat(30) { drawFrame(outer) }
+        ShadowLooper.idleMainLooper()
+
+        // With the gate on the outer list owns the press; with it off, stock SwipeRefreshLayout
+        // 1.2.0 refreshes the outer list on the key-up that the disabled inner list left alone.
+        val outerRefreshes = gate || stockTakesRefreshKeyUp
+        assertThat(refreshes)
+            .describedAs("$backend/gate $gate")
+            .isEqualTo(if (outerRefreshes) 1 else 0)
+        assertThat(outer.isRefreshing).describedAs("$backend/gate $gate").isEqualTo(outerRefreshes)
+        assertThat(inner.isRefreshing).describedAs("$backend/gate $gate").isFalse()
+        assertThat(activity.keyUps)
+            .describedAs("$backend/gate $gate")
+            .containsExactlyElementsOf(if (outerRefreshes) emptyList() else listOf(up))
+        outer.isRefreshing = false
+        drawUntilNoAnimation(outer)
+        view.release()
+      }
+    }
+  }
+
+  @Test
   fun `mounted Litho rows keep directional navigation and refresh focus`() {
     for (backend in lazyBackends) {
       var refreshes = 0
@@ -663,7 +796,7 @@ class KeyboardPullToRefreshTest {
   }
 
   @Test
-  fun `mounted Litho TextInput keeps editor input and shortcut key up handling`() {
+  fun `mounted Litho TextInput keeps Ctrl+R and F5 and an unclaimed Refresh key up falls back to stock`() {
     for (backend in lazyBackends) {
       var refreshes = 0
       val received = mutableListOf<KeyEvent>()
@@ -701,6 +834,9 @@ class KeyboardPullToRefreshTest {
         val fallbackDowns = activity.keyDowns.toList()
         val fallbackUps = activity.keyUps.toList()
         list.onKeyboardRefresh = callback
+        list.isRefreshing = false
+        drawUntilNoAnimation(list)
+        val beforeRefreshes = refreshes
         editor.setText("")
         received.clear()
         activity.keyDowns.clear()
@@ -712,8 +848,22 @@ class KeyboardPullToRefreshTest {
         assertThat(editor.text.toString()).isEqualTo(baselineText)
         assertThat(activity.keyDowns).containsExactlyElementsOf(fallbackDowns)
         assertThat(activity.keyUps).containsExactlyElementsOf(fallbackUps)
+        // The editor declines the Refresh key-up, so SwipeRefreshLayout 1.2.0 refreshes on it and
+        // calls onRefresh once its indicator settles. Ctrl+R and F5 stay with the editor.
+        val stockRefresh = code == KeyEvent.KEYCODE_REFRESH && stockTakesRefreshKeyUp
+        assertThat(list.isRefreshing).describedAs("$backend/$code").isEqualTo(stockRefresh)
+        drawUntilNoAnimation(list)
+        repeat(30) { drawFrame(list) }
+        ShadowLooper.idleMainLooper()
+        assertThat(refreshes - beforeRefreshes)
+            .describedAs("$backend/$code")
+            .isEqualTo(if (stockRefresh) 1 else 0)
+        assertThat(editor.text.toString()).describedAs("$backend/$code").isEqualTo(baselineText)
+        assertThat(activity.window.decorView.findFocus()).isSameAs(editor)
+        list.isRefreshing = false
+        drawUntilNoAnimation(list)
       }
-      assertThat(refreshes).describedAs("$backend").isZero()
+      assertThat(refreshes).describedAs("$backend").isEqualTo(if (stockTakesRefreshKeyUp) 1 else 0)
       assertThat(list.isRefreshing).isFalse()
       assertThat(activity.window.decorView.findFocus()).isSameAs(editor)
       view.release()
@@ -762,6 +912,41 @@ class KeyboardPullToRefreshTest {
     rule.idle()
   }
 
+  // Robolectric doesn't draw, and its animation runner clears a finished view animation without
+  // calling View.onAnimationEnd, which only a draw delivers. So advance the clock without running
+  // the looper and draw each animating child as the next frame would.
+  private fun drawFrame(parent: ViewGroup) {
+    ShadowSystemClock.advanceBy(16, TimeUnit.MILLISECONDS)
+    val canvas = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+    for (i in 0 until parent.childCount) {
+      val child = parent.getChildAt(i)
+      if (child.animation != null) {
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            parent,
+            "drawChild",
+            ClassParameter.from(Canvas::class.java, canvas),
+            ClassParameter.from(View::class.java, child),
+            ClassParameter.from(java.lang.Long.TYPE, SystemClock.uptimeMillis()),
+        )
+      }
+    }
+  }
+
+  private fun drawUntilNoAnimation(list: SectionsRecyclerView) {
+    // 120 frames of 16 ms is well past SwipeRefreshLayout's scale animations.
+    var frames = 0
+    while (list.hasAnimatingChild() && frames++ < 120) {
+      drawFrame(list)
+    }
+    assertThat(list.hasAnimatingChild()).isFalse()
+  }
+
+  private fun ViewGroup.hasAnimatingChild(): Boolean =
+      (0 until childCount).any { getChildAt(it).animation != null }
+
+  private fun SectionsRecyclerView.indicator(): View =
+      (0 until childCount).map { getChildAt(it) }.single { it is ImageView }
+
   private fun renderFocusList(
       backend: Backend,
       onChildKey: (KeyEvent) -> Boolean,
@@ -782,10 +967,11 @@ class KeyboardPullToRefreshTest {
       backend: Backend,
       innerOrientation: Int,
       innerRefresh: (() -> Unit)?,
+      gate: Boolean = true,
       outerRefresh: () -> Unit,
   ): TestLithoView {
     val view =
-        rule.render(componentTree = tree(backend), widthPx = 200, heightPx = 200) {
+        rule.render(componentTree = tree(backend, gate), widthPx = 200, heightPx = 200) {
           NestedLists(innerOrientation, innerRefresh, outerRefresh)
         }
     repeat(3) {

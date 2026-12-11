@@ -18,13 +18,16 @@ package com.facebook.litho.widget
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.SoftAssertions
@@ -375,7 +378,12 @@ class SectionsRecyclerViewKeyboardRefreshTest {
     }
     ups.forEach { activity.dispatchKeyEvent(it) }
     assertThat(received).containsExactlyElementsOf(ups)
-    assertThat(activity.keyUps).containsExactlyElementsOf(ups)
+    // An unowned Refresh key-up goes on to SwipeRefreshLayout, which takes it from 1.2.0.
+    assertThat(activity.keyUps)
+        .containsExactlyElementsOf(
+            if (stockTakesRefreshKeyUp) ups.filter { it.keyCode != KeyEvent.KEYCODE_REFRESH }
+            else ups,
+        )
 
     received.clear()
     activity.keyUps.clear()
@@ -498,7 +506,7 @@ class SectionsRecyclerViewKeyboardRefreshTest {
   }
 
   @Test
-  fun `text editors keep refresh shortcuts`() {
+  fun `text editors keep Ctrl+R and F5 and an unclaimed Refresh key up falls back to stock`() {
     val editor = EditText(activity)
     recyclerView.addView(editor)
     focus(editor)
@@ -522,6 +530,7 @@ class SectionsRecyclerViewKeyboardRefreshTest {
       val fallbackUps = activity.keyUps.toList()
 
       list.onKeyboardRefresh = { refreshes++ }
+      list.isRefreshing = false
       editor.setText("")
       received.clear()
       activity.keyDowns.clear()
@@ -532,10 +541,14 @@ class SectionsRecyclerViewKeyboardRefreshTest {
       assertThat(editor.text.toString()).isEqualTo(baselineText)
       assertThat(activity.keyDowns).containsExactlyElementsOf(fallbackDowns)
       assertThat(activity.keyUps).containsExactlyElementsOf(fallbackUps)
+      // The editor declines the Refresh key-up, so SwipeRefreshLayout 1.2.0 starts its own refresh.
+      assertThat(list.isRefreshing)
+          .describedAs("$code")
+          .isEqualTo(code == KeyEvent.KEYCODE_REFRESH && stockTakesRefreshKeyUp)
+      list.isRefreshing = false
     }
 
     assertThat(refreshes).isZero()
-    assertThat(list.isRefreshing).isFalse()
     assertThat(editor.isFocused).isTrue()
   }
 
@@ -577,6 +590,159 @@ class SectionsRecyclerViewKeyboardRefreshTest {
 
     assertThat(refreshes).isEqualTo(1)
     assertThat(list.isRefreshing).isFalse()
+  }
+
+  @Test
+  fun `the Refresh key up of an inner list's press does not refresh the outer list`() {
+    val innerRecycler =
+        RecyclerView(activity).apply { layoutManager = LinearLayoutManager(activity) }
+    val inner = SectionsRecyclerView(activity, innerRecycler)
+    var innerRefreshes = 0
+    recyclerView.addView(inner)
+    inner.layout(0, 0, 100, 100)
+    focus(innerRecycler)
+
+    for (gate in listOf(true, false)) {
+      list.onKeyboardRefresh = if (gate) ({ refreshes++ }) else null
+      inner.onKeyboardRefresh = if (gate) ({ innerRefreshes++ }) else null
+      inner.isRefreshing = false
+      innerRefreshes = 0
+      activity.keyUps.clear()
+
+      activity.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_REFRESH, 0))
+      val up = key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0)
+      assertThat(activity.dispatchKeyEvent(up)).isTrue()
+
+      // With the gate off, the inner list's SwipeRefreshLayout 1.2.0 refreshes it from the key-up;
+      // 1.1.0 leaves it to the Activity.
+      val innerTakesUp = gate || stockTakesRefreshKeyUp
+      assertThat(innerRefreshes).describedAs("gate $gate").isEqualTo(if (gate) 1 else 0)
+      assertThat(inner.isRefreshing).describedAs("gate $gate").isEqualTo(innerTakesUp)
+      assertThat(refreshes).describedAs("gate $gate").isZero()
+      assertThat(list.isRefreshing).describedAs("gate $gate").isFalse()
+      assertThat(activity.keyUps)
+          .describedAs("gate $gate")
+          .containsExactlyElementsOf(if (innerTakesUp) emptyList() else listOf(up))
+    }
+  }
+
+  @Test
+  fun `a disabled inner list leaves the press and an unclaimed key up to the outer list`() {
+    val innerRecycler =
+        RecyclerView(activity).apply { layoutManager = LinearLayoutManager(activity) }
+    val inner = SectionsRecyclerView(activity, innerRecycler)
+    inner.onKeyboardRefresh = { error("a disabled list refreshed") }
+    inner.isEnabled = false
+    recyclerView.addView(inner)
+    inner.layout(0, 0, 100, 100)
+    focus(innerRecycler)
+
+    for (gate in listOf(true, false)) {
+      list.onKeyboardRefresh = if (gate) ({ refreshes++ }) else null
+      refreshes = 0
+      list.isRefreshing = false
+      activity.keyUps.clear()
+
+      activity.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_REFRESH, 0))
+      val up = key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0)
+      assertThat(activity.dispatchKeyEvent(up)).isTrue()
+
+      // With the gate on the outer list owns the press; with it off, stock SwipeRefreshLayout 1.2.0
+      // refreshes the outer list on the key-up that the disabled inner list left alone.
+      val outerRefreshes = gate || stockTakesRefreshKeyUp
+      assertThat(refreshes).describedAs("gate $gate").isEqualTo(if (gate) 1 else 0)
+      assertThat(list.isRefreshing).describedAs("gate $gate").isEqualTo(outerRefreshes)
+      assertThat(inner.isRefreshing).describedAs("gate $gate").isFalse()
+      assertThat(activity.keyUps)
+          .describedAs("gate $gate")
+          .containsExactlyElementsOf(if (outerRefreshes) emptyList() else listOf(up))
+    }
+  }
+
+  @Test
+  fun `a disabled list returns an unclaimed Refresh key up to a child-first parent`() {
+    val parent = ChildFirstRefreshLayout(activity)
+    val innerRecycler =
+        RecyclerView(activity).apply { layoutManager = LinearLayoutManager(activity) }
+    val disabled = SectionsRecyclerView(activity, innerRecycler)
+    disabled.isEnabled = false
+    parent.addView(disabled)
+    activity.setContentView(parent)
+    focus(innerRecycler)
+
+    for (gate in listOf(true, false)) {
+      disabled.onKeyboardRefresh = if (gate) ({ error("a disabled list refreshed") }) else null
+      parent.childResults.clear()
+      activity.keyUps.clear()
+
+      activity.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_REFRESH, 0))
+      assertThat(activity.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0)))
+          .isTrue()
+
+      assertThat(parent.childResults).describedAs("gate $gate").containsExactly(false)
+      assertThat(disabled.isRefreshing).describedAs("gate $gate").isFalse()
+      assertThat(activity.keyUps).describedAs("gate $gate").isEmpty()
+    }
+    assertThat(parent.refreshes).isEqualTo(2)
+  }
+
+  @Test
+  fun `a focused child that declines an unowned Refresh key up receives it once`() {
+    val received = mutableListOf<KeyEvent>()
+    focus(recordingChild(received))
+
+    for (gate in listOf(true, false)) {
+      list.onKeyboardRefresh = if (gate) ({ refreshes++ }) else null
+      list.isRefreshing = false
+      received.clear()
+
+      list.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0))
+
+      assertThat(received.filter { it.keyCode == KeyEvent.KEYCODE_REFRESH })
+          .describedAs("gate $gate")
+          .hasSize(1)
+    }
+  }
+
+  @Test
+  fun `a focused child's key listener can consume an unowned Refresh key up`() {
+    val received = mutableListOf<KeyEvent>()
+    val child = View(activity)
+    recyclerView.addView(child)
+    focus(child)
+    child.setOnKeyListener { _, _, event ->
+      received.add(event)
+      event.action == KeyEvent.ACTION_UP
+    }
+
+    for (gate in listOf(true, false)) {
+      list.onKeyboardRefresh = if (gate) ({ refreshes++ }) else null
+      list.isRefreshing = false
+      received.clear()
+      activity.keyDowns.clear()
+      activity.keyUps.clear()
+      val down = key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_REFRESH, 0)
+      val up = key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0)
+      // With the gate on the list owns a whole press, so only an orphan key-up is unowned.
+      val events = if (gate) listOf(up) else listOf(down, up)
+
+      events.forEach { assertThat(activity.dispatchKeyEvent(it)).isTrue() }
+
+      assertThat(received).describedAs("gate $gate").containsExactlyElementsOf(events)
+      assertThat(list.isRefreshing).describedAs("gate $gate").isFalse()
+      assertThat(activity.keyDowns).describedAs("gate $gate").containsExactlyElementsOf(events - up)
+      assertThat(activity.keyUps).describedAs("gate $gate").isEmpty()
+    }
+    assertThat(refreshes).isZero()
+  }
+
+  @Test
+  fun `the derived stock Refresh key up contract matches SwipeRefreshLayout`() {
+    val stock = SwipeRefreshLayout(activity)
+
+    assertThat(stock.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_REFRESH, 0)))
+        .isEqualTo(stockTakesRefreshKeyUp)
+    assertThat(stock.isRefreshing).isEqualTo(stockTakesRefreshKeyUp)
   }
 
   @Test
@@ -841,6 +1007,25 @@ class SectionsRecyclerViewKeyboardRefreshTest {
       KeyEvent.KEYCODE_F5 to 0,
       KeyEvent.KEYCODE_REFRESH to 0,
   )
+}
+
+// Like FbSwipeRefreshLayout: refreshes on a Refresh key-up only when its focused child returns
+// false.
+private class ChildFirstRefreshLayout(context: Context) : FrameLayout(context) {
+  val childResults = mutableListOf<Boolean>()
+  var refreshes = 0
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_REFRESH) {
+      val handled = focusedChild?.dispatchKeyEvent(event) == true
+      childResults += handled
+      if (!handled) {
+        refreshes++
+      }
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
 }
 
 class KeyRecordingActivity : Activity() {

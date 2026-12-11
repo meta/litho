@@ -239,8 +239,16 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     if (consumeKeyboardRefreshPress(event)) {
       return true
     }
+    // An unclaimed Refresh key-up goes to the focused child first. A list that can't refresh then
+    // returns false, leaving it to an enclosing refresh layout or the Activity. Otherwise AndroidX
+    // SwipeRefreshLayout 1.2.0 refreshes on it; older versions only pass it to the focused child
+    // again, so they skip super.
     if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_REFRESH) {
-      return focusedChild?.dispatchKeyEvent(event) ?: false
+      return focusedChild?.dispatchKeyEvent(event) == true ||
+          (isEnabled &&
+              recyclerView.isEnabled &&
+              stockHandlesRefreshKey &&
+              super.dispatchKeyEvent(event))
     }
     if (super.dispatchKeyEvent(event)) {
       return true
@@ -342,6 +350,17 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
   }
 
   companion object {
+    // Kept by keyboard_refresh.pro, so optimization can't merge SwipeRefreshLayout into a subclass
+    // that declares dispatchKeyEvent. Read on the main thread, on the first unclaimed Refresh
+    // key-up an enabled list gets.
+    private val stockHandlesRefreshKey: Boolean by
+        lazy(LazyThreadSafetyMode.NONE) {
+          SwipeRefreshLayout::class
+              .java
+              .getMethod("dispatchKeyEvent", KeyEvent::class.java)
+              .declaringClass == SwipeRefreshLayout::class.java
+        }
+
     @JvmStatic
     fun getParentRecycler(recyclerView: RecyclerView): SectionsRecyclerView? {
       if (recyclerView.parent is SectionsRecyclerView) {
