@@ -1682,11 +1682,7 @@ internal object LithoYogaLayoutFunction {
     )
   }
 
-  /**
-   * Companion to [measureContentLayout] for the min-content intrinsic-size probe. The probe bounds
-   * exactly one axis to AtMost 0 and leaves the cross axis unbounded; only the bounded axis is read
-   * back, so only that one is computed. Writes nothing persistent — the caller owns that.
-   */
+  /** Measures the dimensions Yoga may read from a min-content probe without committing layout. */
   private fun measureMinContentLayout(
       context: LayoutContext<LithoLayoutContext>,
       lithoLayoutResult: LithoLayoutResult,
@@ -1701,33 +1697,56 @@ internal object LithoYogaLayoutFunction {
     val primitive = node.primitive
     val sizeConstraints = SizeConstraints.fromMeasureSpecs(widthSpec, heightSpec)
 
+    val widthMode = SizeSpec.getMode(widthSpec)
+    val heightMode = SizeSpec.getMode(heightSpec)
+    // A width probe and a height probe with zero available width have identical specs.
+    // Return both answers in that case; Yoga reads only the dimension it requested.
+    val measureWidth =
+        widthMode == SizeSpec.AT_MOST &&
+            SizeSpec.getSize(widthSpec) == 0 &&
+            heightMode == SizeSpec.UNSPECIFIED
+    val measureHeight =
+        when (heightMode) {
+          SizeSpec.UNSPECIFIED -> widthMode == SizeSpec.UNSPECIFIED || widthMode == SizeSpec.AT_MOST
+          SizeSpec.AT_MOST -> widthMode == SizeSpec.UNSPECIFIED && SizeSpec.getSize(heightSpec) == 0
+          else -> false
+        }
+    require(measureWidth || measureHeight) {
+      "Unexpected min-content intrinsic-size probe: $sizeConstraints"
+    }
+
     if (primitive != null) {
-      val contextForLayoutScope = LithoExtraContextForLayoutScope(
-          componentContext = componentScopedContext,
-          layoutDirection = lithoLayoutResult.layoutDirection,
-          layoutVersion = renderContext.layoutVersion,
-      )
-      context.setPreviousLayoutDataForCurrentNode(lithoLayoutResult.layoutData)
-      context.setExtraContextForCurrentNode(contextForLayoutScope)
+      fun prepareLayoutScope() {
+        context.setPreviousLayoutDataForCurrentNode(lithoLayoutResult.layoutData)
+        context.setExtraContextForCurrentNode(
+            LithoExtraContextForLayoutScope(
+                componentContext = componentScopedContext,
+                layoutDirection = lithoLayoutResult.layoutDirection,
+                layoutVersion = renderContext.layoutVersion,
+            ),
+        )
+      }
 
       @Suppress("UNCHECKED_CAST") val layoutContext = context as LayoutContext<Any?>
       // Transient probe; scope isMinContentMeasure (restored after) so nested layout detects it.
       val prevMinContent = context.isMinContentMeasure
       context.isMinContentMeasure = true
       try {
-        return when {
-          SizeSpec.getMode(widthSpec) == SizeSpec.AT_MOST ->
-              LeafMeasureResult(
-                  width = primitive.calculateMinIntrinsicWidth(layoutContext, sizeConstraints),
-                  height = 0,
-              )
-          SizeSpec.getMode(heightSpec) == SizeSpec.AT_MOST ->
-              LeafMeasureResult(
-                  width = 0,
-                  height = primitive.calculateMinIntrinsicHeight(layoutContext, sizeConstraints),
-              )
-          else -> throw IllegalArgumentException(minContentAxisError(sizeConstraints))
-        }
+        val width =
+            if (measureWidth) {
+              prepareLayoutScope()
+              primitive.calculateMinIntrinsicWidth(layoutContext, sizeConstraints)
+            } else {
+              0
+            }
+        val height =
+            if (measureHeight) {
+              prepareLayoutScope()
+              primitive.calculateMinIntrinsicHeight(layoutContext, sizeConstraints)
+            } else {
+              0
+            }
+        return LeafMeasureResult(width, height)
       } finally {
         context.isMinContentMeasure = prevMinContent
       }
@@ -1744,35 +1763,31 @@ internal object LithoYogaLayoutFunction {
         paddingSet = lithoLayoutResult.node.isPaddingSet,
         backgroundDrawable = lithoLayoutResult.node.background,
     )
-    return when {
-      SizeSpec.getMode(widthSpec) == SizeSpec.AT_MOST ->
-          LeafMeasureResult(
-              width =
-                  specComponent.onMeasureIntrinsicWidth(
-                      componentScopedContext,
-                      specLayout,
-                      widthSpec,
-                      heightSpec,
-                  ),
-              height = 0,
-          )
-      SizeSpec.getMode(heightSpec) == SizeSpec.AT_MOST ->
-          LeafMeasureResult(
-              width = 0,
-              height =
-                  specComponent.onMeasureIntrinsicHeight(
-                      componentScopedContext,
-                      specLayout,
-                      widthSpec,
-                      heightSpec,
-                  ),
-          )
-      else -> throw IllegalArgumentException(minContentAxisError(sizeConstraints))
-    }
+    return LeafMeasureResult(
+        width =
+            if (measureWidth) {
+              specComponent.onMeasureIntrinsicWidth(
+                  componentScopedContext,
+                  specLayout,
+                  widthSpec,
+                  heightSpec,
+              )
+            } else {
+              0
+            },
+        height =
+            if (measureHeight) {
+              specComponent.onMeasureIntrinsicHeight(
+                  componentScopedContext,
+                  specLayout,
+                  widthSpec,
+                  heightSpec,
+              )
+            } else {
+              0
+            },
+    )
   }
-
-  private fun minContentAxisError(sizeConstraints: SizeConstraints): String =
-      "Min-content intrinsic-size probe expects exactly one axis bounded to AtMost: $sizeConstraints"
 
   private fun measureDeferredNode(
       context: LayoutContext<LithoLayoutContext>,

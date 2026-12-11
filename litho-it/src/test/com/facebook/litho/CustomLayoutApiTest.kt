@@ -1247,12 +1247,82 @@ class CustomLayoutApiTest {
     return runs.get()
   }
 
+  @Test
+  fun `min-content height reaches the primitive with a given width`() {
+    assertMinContentHeightProbe(width = 50)
+  }
+
+  @Test
+  fun `min-content height reaches the primitive without a given width`() {
+    assertMinContentHeightProbe(width = null)
+  }
+
+  @Test
+  fun `min-content height reaches the primitive with zero available width`() {
+    assertMinContentHeightProbe(width = 0)
+  }
+
+  private fun assertMinContentHeightProbe(width: Int?) {
+    val heightProbes = CopyOnWriteArrayList<SizeConstraints>()
+    val leaf =
+        object : PrimitiveComponent() {
+          override fun PrimitiveComponentScope.render(): LithoPrimitive = LithoPrimitive(
+              layoutBehavior =
+                  object : LayoutBehavior {
+                    override val hasIntrinsicSize: Boolean = true
+
+                    override fun PrimitiveLayoutScope.layout(
+                        sizeConstraints: SizeConstraints,
+                    ): PrimitiveLayoutResult = PrimitiveLayoutResult(
+                        width =
+                            if (sizeConstraints.hasBoundedWidth) sizeConstraints.maxWidth else 40,
+                        height =
+                            if (sizeConstraints.hasBoundedHeight) sizeConstraints.maxHeight else 60,
+                    )
+
+                    override fun PrimitiveLayoutScope.minIntrinsicWidth(
+                        sizeConstraints: SizeConstraints,
+                    ): Int = 40
+
+                    override fun PrimitiveLayoutScope.minIntrinsicHeight(
+                        sizeConstraints: SizeConstraints,
+                    ): Int {
+                      heightProbes.add(sizeConstraints)
+                      return 40
+                    }
+                  },
+              mountBehavior = MountBehavior(ViewAllocator { context -> View(context) }) {},
+              style = Style.flex(shrink = 1f, basis = 80.px),
+          )
+        }
+    withAutoMinSize(useHeightAtGivenWidth = true) {
+      val view =
+          lithoTestRule.render(
+              widthPx = width,
+              widthSpec = SizeSpec.makeSizeSpec(0, SizeSpec.UNSPECIFIED),
+              heightPx = 20,
+          ) {
+            Column { child(leaf) }
+          }
+      assertThat(heightProbes)
+          .contains(
+              SizeConstraints(maxWidth = width ?: SizeConstraints.Infinity),
+          )
+      val root = checkNotNull(view.componentTree.mainThreadLayoutState?.rootLayoutResult)
+      assertThat(root.getChildAt(0).height).isEqualTo(40)
+    }
+  }
+
   /** Enables CSS Flexbox §4.5 auto-min, which [NodeConfig.yogaConfig] latches at class load. */
-  private fun <T> withAutoMinSize(body: () -> T): T {
+  private fun <T> withAutoMinSize(useHeightAtGivenWidth: Boolean = false, body: () -> T): T {
     val config =
         YogaConfigFactory.create().apply {
           setUseWebDefaults(true)
           setExperimentalFeatureEnabled(YogaExperimentalFeature.WEB_FLEX_BASIS, true)
+          // Yoga #2161 removes the flag and uses width-aware height probes unconditionally.
+          YogaExperimentalFeature.entries
+              .firstOrNull { it.name == "MIN_CONTENT_HEIGHT_AT_GIVEN_WIDTH" }
+              ?.let { setExperimentalFeatureEnabled(it, useHeightAtGivenWidth) }
           setErrata(
               YogaErrata.CLASSIC.intValue() and
                   YogaErrata.MIN_SIZE_UNDEFINED_INSTEAD_OF_AUTO.intValue().inv(),
