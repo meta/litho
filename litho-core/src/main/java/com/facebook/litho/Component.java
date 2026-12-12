@@ -98,6 +98,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function2;
 
 /**
  * Represents a unique instance of a component. To create new {@link Component} instances, use the
@@ -484,7 +485,15 @@ public abstract class Component implements Cloneable, Equivalence<Component>, At
 
   public Component makeShallowCopy() {
     try {
-      return (Component) super.clone();
+      final Component copy = (Component) super.clone();
+      if (BuildConfig.IS_INTERNAL_BUILD) {
+        final Function2<? super Component, ? super Component, Unit> listener =
+            LithoDebugConfigurations.shallowCopyListener;
+        if (listener != null) {
+          listener.invoke(this, copy);
+        }
+      }
+      return copy;
     } catch (CloneNotSupportedException e) {
       // This class implements Cloneable, so this is impossible
       throw new RuntimeException(e);

@@ -17,6 +17,7 @@
 package com.facebook.litho.config
 
 import com.facebook.litho.BuildConfig
+import com.facebook.litho.Component
 
 /** Holds configurations related with debugging utilities for Litho. */
 object LithoDebugConfigurations {
@@ -68,4 +69,11 @@ object LithoDebugConfigurations {
    * accessibility host view creation.
    */
   @JvmField var enableFrameworkA11yClientDetection: Boolean = true
+
+  /**
+   * Debug-only listener invoked right after [Component.makeShallowCopy] clones a component,
+   * receiving `(original, copy)`. Used by hot-reload tooling such as ZAP to copy side-tabled
+   * instance fields onto the shallow clone.
+   */
+  @JvmField @Volatile var shallowCopyListener: ((Component, Component) -> Unit)? = null
 }

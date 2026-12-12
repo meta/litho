@@ -19,11 +19,13 @@ package com.facebook.litho
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.facebook.litho.LithoTree.Companion.create
+import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.widget.SimpleMountSpecTester
 import com.facebook.litho.widget.Text
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +86,36 @@ class ComponentShallowCopyTest {
     val shallowCopy = component.makeShallowCopy()
     assertThat(shallowCopy.key).isEqualTo("manual_key")
     assertThat(shallowCopy.hasManualKey()).isTrue
+  }
+
+  @Test
+  fun shallowCopy_invokesDebugListenerAndPropagatesExceptions() {
+    val calls = mutableListOf<Pair<Component, Component>>()
+    val previous = LithoDebugConfigurations.shallowCopyListener
+    try {
+      LithoDebugConfigurations.shallowCopyListener = { original, copy ->
+        calls.add(original to copy)
+      }
+      val component = SimpleMountSpecTester()
+      val copy = component.makeShallowCopy()
+      assertThat(copy).isNotSameAs(component)
+      assertThat(calls).containsExactly(component to copy)
+
+      val copyWithNewId = component.makeShallowCopyWithNewId()
+      assertThat(copyWithNewId).isNotSameAs(component)
+      assertThat(calls).hasSize(2)
+      assertThat(calls[1].first).isSameAs(component)
+      assertThat(calls[1].second).isSameAs(copyWithNewId)
+
+      LithoDebugConfigurations.shallowCopyListener = { _, _ -> error("boom") }
+      assertThatThrownBy { component.makeShallowCopy() }
+          .isInstanceOf(IllegalStateException::class.java)
+          .hasMessage("boom")
+    } finally {
+      LithoDebugConfigurations.shallowCopyListener = previous
+    }
+    SimpleMountSpecTester().makeShallowCopy()
+    assertThat(calls).hasSize(2)
   }
 
   private fun fromComponentTree(componentTree: ComponentTree): ComponentContext {
