@@ -92,7 +92,7 @@ class AnimatedPropertyNode(
       return
     }
     for (i in 0 until mountContentGroup.size()) {
-      val mountContentRef = WeakReference(mountContentGroup.getAt(i))
+      val mountContentRef = WeakReference<Any?>(mountContentGroup.getAt(i))
       this.mountContentGroup.add(mountContentGroup.typeAt(i), mountContentRef)
     }
   }

@@ -231,7 +231,7 @@ class SelectableTextView(context: Context) : TextView(context) {
     customSelectionActionModeCallback = null
     (text as? Spannable)?.let { Selection.removeSelection(it) }
     clearFocus()
-    text = null
+    setText(null)
 
     // Reset text color
     setTextColor(Color.BLACK)

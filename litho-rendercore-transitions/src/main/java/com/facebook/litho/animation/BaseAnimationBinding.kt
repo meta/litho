@@ -48,7 +48,7 @@ abstract class BaseAnimationBinding : AnimationBinding {
    */
   fun shouldStart(): Boolean {
     for (index in listeners.indices.reversed()) {
-      val listener = listeners[index]
+      val listener = listeners[index] ?: continue
       if (!listener.shouldStart(this)) {
         return false
       }
@@ -59,28 +59,28 @@ abstract class BaseAnimationBinding : AnimationBinding {
   /** Notifies all the added [AnimationBindingListener]s that has been canceled before start. */
   fun notifyCanceledBeforeStart() {
     for (index in listeners.indices.reversed()) {
-      listeners[index].onCanceledBeforeStart(this)
+      listeners[index]?.onCanceledBeforeStart(this)
     }
   }
 
   /** Notifies all the added [AnimationBindingListener]s that will start. */
   fun notifyWillStart() {
     for (index in listeners.indices.reversed()) {
-      listeners[index].onWillStart(this)
+      listeners[index]?.onWillStart(this)
     }
   }
 
   /** Notifies all the added [AnimationBindingListener]s that has finished. */
   fun notifyFinished() {
     for (index in listeners.indices.reversed()) {
-      listeners[index].onFinish(this)
+      listeners[index]?.onFinish(this)
     }
   }
 
   /** Notifies the added [AnimationBindingListener]s that has been scheduled to start later. */
   fun notifyScheduledToStartLater() {
     for (index in listeners.indices.reversed()) {
-      listeners[index].onScheduledToStartLater(this)
+      listeners[index]?.onScheduledToStartLater(this)
     }
   }
 }

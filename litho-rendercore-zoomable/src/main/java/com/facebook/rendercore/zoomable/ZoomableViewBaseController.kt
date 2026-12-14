@@ -528,9 +528,9 @@ abstract class ZoomableViewBaseController<Content : ZoomableContainerView>(
     rootView.invalidate()
     this.contentView = contentView
 
-    rootView.parent.requestDisallowInterceptTouchEvent(true)
+    rootView.parent?.requestDisallowInterceptTouchEvent(true)
     rootView.requestDisallowInterceptTouchEvent(true)
-    remoteContainer.parent.requestDisallowInterceptTouchEvent(true)
+    remoteContainer.parent?.requestDisallowInterceptTouchEvent(true)
   }
 
   fun finishMovement() {
