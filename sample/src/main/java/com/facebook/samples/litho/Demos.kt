@@ -31,6 +31,7 @@ import com.facebook.samples.litho.documentation.customlayout.BadgeOverlayLayoutE
 import com.facebook.samples.litho.documentation.customlayout.CollageLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.CommentLength
 import com.facebook.samples.litho.documentation.customlayout.CommentReactionLayoutExample
+import com.facebook.samples.litho.documentation.customlayout.CustomLayoutAnimationsDemo
 import com.facebook.samples.litho.documentation.customlayout.CustomLayoutDemo
 import com.facebook.samples.litho.documentation.customlayout.EqualSplitLayoutExample
 import com.facebook.samples.litho.documentation.customlayout.FacepileLayoutExample
@@ -708,6 +709,10 @@ class Demos {
                                             "size, and the box scrolls sideways as well as down.",
                                     sample = TableLayoutExample(),
                                 ),
+                        ),
+                        SingleDemo(
+                            name = "Custom Layout Animations",
+                            component = CustomLayoutAnimationsDemo(),
                         ),
                     ),
                 ),
