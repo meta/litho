@@ -1090,15 +1090,7 @@ class CommonProps : LayoutProps, Equivalence<CommonProps?> {
         node.transitionKeyType(transitionKeyType)
       }
       if ((privateFlags and PFLAG_STYLE_TRANSITION_IS_SET).toLong() != 0L) {
-        val styleTransitionData = checkNotNull(styleTransitionData)
-        val hasExplicitTransitionKey =
-            (privateFlags and PFLAG_TRANSITION_KEY_IS_SET).toLong() != 0L &&
-                !transitionKey.isNullOrEmpty()
-        check(!hasExplicitTransitionKey) {
-          "Style.transition cannot be combined with Style.transitionKey on the same component. " +
-              "Keep legacy transitionKey/useTransition separate from Style.transition."
-        }
-        node.styleTransition(styleTransitionData)
+        node.styleTransition(checkNotNull(styleTransitionData))
       }
       if ((privateFlags and PFLAG_VISIBLE_HEIGHT_RATIO_IS_SET).toLong() != 0L) {
         node.visibleHeightRatio(visibleHeightRatio)

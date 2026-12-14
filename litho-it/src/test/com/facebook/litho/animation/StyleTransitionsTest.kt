@@ -24,6 +24,7 @@ import android.view.View
 import com.facebook.litho.AnimatableItem
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
+import com.facebook.litho.ComponentTree
 import com.facebook.litho.KComponent
 import com.facebook.litho.OutputUnitType
 import com.facebook.litho.OutputUnitsAffinityGroup
@@ -31,13 +32,17 @@ import com.facebook.litho.StateCaller
 import com.facebook.litho.Style
 import com.facebook.litho.Transition.TransitionKeyType
 import com.facebook.litho.TransitionId
+import com.facebook.litho.Wrapper
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.config.ComponentsConfiguration.LogicViolationPolicy
 import com.facebook.litho.core.height
 import com.facebook.litho.core.margin
 import com.facebook.litho.core.width
+import com.facebook.litho.debug.LithoDebugEvent
 import com.facebook.litho.key
 import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.layout.RenderWithConstraints
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.stats.LithoStats
@@ -52,6 +57,10 @@ import com.facebook.litho.view.onClick
 import com.facebook.litho.view.scale
 import com.facebook.litho.view.viewTag
 import com.facebook.litho.widget.TestAnimationsComponent
+import com.facebook.rendercore.debug.DebugEvent
+import com.facebook.rendercore.debug.DebugEventAttribute
+import com.facebook.rendercore.debug.DebugEventBus
+import com.facebook.rendercore.debug.DebugEventSubscriber
 import com.facebook.rendercore.dp
 import com.facebook.rendercore.ms
 import com.facebook.yoga.YogaAlign
@@ -59,6 +68,7 @@ import com.facebook.yoga.YogaJustify
 import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -948,9 +958,43 @@ class StyleTransitionsTest {
   }
 
   @Test
-  fun styleTransition_failsFastWhenMixedWithExplicitTransitionKey() {
-    assertThatThrownBy { lithoTestRule.render { ExplicitTransitionKeyTestComponent() } }
-        .hasMessageContaining("Style.transition cannot be combined with Style.transitionKey")
+  fun styleTransition_rejectsExplicitKeyOnSameHost() {
+    for (placement in KeyPlacement.entries - KeyPlacement.ON_PARENT) {
+      assertThat(
+          catchThrowable {
+            renderWithMixedTransitionStylesPolicy(LogicViolationPolicy.CRASH, placement)
+          },
+      )
+          .describedAs("legacy key placement: %s", placement)
+          .hasMessageContaining("Style.transition cannot be combined with Style.transitionKey")
+    }
+  }
+
+  @Test
+  fun styleTransition_reportsExplicitKeyOnSameHostWhenPolicyIsLog() {
+    val reports = captureMixedTransitionStyleReports {
+      for (placement in KeyPlacement.entries - KeyPlacement.ON_PARENT) {
+        renderWithMixedTransitionStylesPolicy(LogicViolationPolicy.LOG, placement)
+      }
+    }
+    assertThat(reports).containsAll(KeyPlacement.entries - KeyPlacement.ON_PARENT)
+  }
+
+  @Test
+  fun styleTransition_ignoresExplicitKeyOnSameHostWhenPolicyIsNone() {
+    val reports = captureMixedTransitionStyleReports {
+      for (placement in KeyPlacement.entries - KeyPlacement.ON_PARENT) {
+        renderWithMixedTransitionStylesPolicy(LogicViolationPolicy.NONE, placement)
+      }
+    }
+    assertThat(reports).isEmpty()
+  }
+
+  @Test
+  fun styleTransition_allowsExplicitKeyOnSeparateHost() {
+    val tree = lithoTestRule.render { ExplicitTransitionKeyTestComponent(KeyPlacement.ON_PARENT) }
+    assertThat(tree.findViewWithTag(MIXED_TRANSITION_CHILD_TAG).parent)
+        .isSameAs(tree.findViewWithTag(EXPLICIT_TRANSITION_KEY_TAG))
   }
 
   @Test
@@ -1144,20 +1188,67 @@ class StyleTransitionsTest {
     }
   }
 
-  private class ExplicitTransitionKeyTestComponent : KComponent() {
+  private var currentPlacement: KeyPlacement? = null
+
+  /** Returns the placement rendered when each `MixedTransitionStyles` report was emitted. */
+  private fun captureMixedTransitionStyleReports(block: () -> Unit): List<KeyPlacement> {
+    val reports = mutableListOf<KeyPlacement>()
+    val subscriber =
+        object : DebugEventSubscriber(LithoDebugEvent.DebugInfo) {
+          override fun onEvent(event: DebugEvent) {
+            if (event.attributes[DebugEventAttribute.Name] == "MixedTransitionStyles") {
+              reports.add(checkNotNull(currentPlacement))
+            }
+          }
+        }
+    DebugEventBus.subscribe(subscriber)
+    try {
+      block()
+    } finally {
+      DebugEventBus.unsubscribe(subscriber)
+    }
+    return reports
+  }
+
+  private fun renderWithMixedTransitionStylesPolicy(
+      policy: LogicViolationPolicy,
+      placement: KeyPlacement,
+  ) {
+    val config = ComponentsConfiguration.defaultInstance.copy(mixedTransitionStylesPolicy = policy)
+    val componentTree =
+        ComponentTree.create(lithoTestRule.context).componentsConfiguration(config).build()
+    currentPlacement = placement
+    lithoTestRule.render(componentTree = componentTree) {
+      ExplicitTransitionKeyTestComponent(placement)
+    }
+  }
+
+  private enum class KeyPlacement {
+    SAME_COMPONENT,
+    ON_WRAPPER,
+    ON_DELEGATE,
+    ON_DEFERRED_WRAPPER,
+    ON_PARENT,
+  }
+
+  private class ExplicitTransitionKeyTestComponent(private val placement: KeyPlacement) :
+      KComponent() {
+    @Suppress("DEPRECATION")
     override fun ComponentScope.render(): Component {
-      val toggled = useState { false }
-      return Row(
-          style =
-              Style.height(40.dp)
-                  .width(40.dp)
-                  .alpha(if (toggled.value) 0.2f else 1f)
-                  .backgroundColor(Color.RED)
-                  .transitionKey(context, EXPLICIT_TRANSITION_KEY_TAG, TransitionKeyType.GLOBAL)
-                  .transition { alpha = tween(duration = 144.ms, easing = Easing.Linear) }
-                  .onClick { toggled.update { !it } }
-                  .viewTag(EXPLICIT_TRANSITION_KEY_TAG),
-      )
+      val legacy =
+          Style.transitionKey(context, EXPLICIT_TRANSITION_KEY_TAG, TransitionKeyType.GLOBAL)
+      val modern = Style.transition { alpha = tween(duration = 144.ms) }
+      return when (placement) {
+        KeyPlacement.SAME_COMPONENT -> Row(style = legacy + modern)
+        KeyPlacement.ON_WRAPPER -> Wrapper(style = legacy) { Row(style = modern) }
+        KeyPlacement.ON_DELEGATE -> Wrapper(style = modern) { Row(style = legacy) }
+        KeyPlacement.ON_DEFERRED_WRAPPER ->
+            RenderWithConstraints(style = legacy) { Row(style = modern.height(40.dp)) }
+        KeyPlacement.ON_PARENT ->
+            Column(style = legacy.viewTag(EXPLICIT_TRANSITION_KEY_TAG)) {
+              child(Row(style = modern.height(40.dp).viewTag(MIXED_TRANSITION_CHILD_TAG)))
+            }
+      }
     }
   }
 
@@ -1267,6 +1358,7 @@ class StyleTransitionsTest {
     private const val PROPERTY_CHANGE_TAG = "property_change"
     private const val MULTIPLE_KEYLESS_TRANSITIONS_TAG = "multiple_keyless_transitions"
     private const val EXPLICIT_TRANSITION_KEY_TAG = "explicit_transition_key"
+    private const val MIXED_TRANSITION_CHILD_TAG = "mixed_transition_child"
     private const val REUSABLE_ITEM_A = "reusable_item_a"
     private const val REUSABLE_ITEM_B = "reusable_item_b"
     private const val REUSABLE_ITEM_C = "reusable_item_c"

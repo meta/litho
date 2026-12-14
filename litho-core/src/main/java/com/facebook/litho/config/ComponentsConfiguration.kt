@@ -230,6 +230,13 @@ internal constructor(
      */
     @JvmField val stateUpdateViolationPolicy: LogicViolationPolicy = LogicViolationPolicy.LOG,
     /**
+     * Determines the policy to use when `Style.transition` and `Style.transitionKey` are applied to
+     * the same host, including through a wrapper and its delegate. Crashes in internal builds and
+     * logs otherwise.
+     */
+    @JvmField
+    val mixedTransitionStylesPolicy: LogicViolationPolicy = "crash_debug".toViolationPolicy(),
+    /**
      * This flag is used to independently enable the new behavior for State that detaches its
      * identity from its value.
      */

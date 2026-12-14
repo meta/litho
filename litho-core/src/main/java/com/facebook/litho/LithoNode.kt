@@ -43,6 +43,8 @@ import com.facebook.litho.Transition.TransitionKeyType
 import com.facebook.litho.animation.StyleTransitionData
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.annotations.ImportantForAccessibility
+import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.config.ComponentsConfiguration.LogicViolationPolicy
 import com.facebook.litho.config.LithoDebugConfigurations
 import com.facebook.litho.debug.DebugInfoReporter
 import com.facebook.litho.drawable.ComparableColorDrawable
@@ -642,6 +644,9 @@ open class LithoNode : Node<LithoLayoutContext>, Cloneable {
   }
 
   internal fun styleTransition(styleTransitionData: StyleTransitionData) {
+    if (hasTransitionKey()) {
+      onMixedTransitionStyles()
+    }
     this.styleTransitionData =
         this.styleTransitionData?.plus(styleTransitionData) ?: styleTransitionData
   }
@@ -853,6 +858,18 @@ open class LithoNode : Node<LithoLayoutContext>, Cloneable {
 
   fun hasTransitionKey(): Boolean = !transitionKey.isNullOrEmpty()
 
+  private fun onMixedTransitionStyles() {
+    val config =
+        _scopedComponentInfos.lastOrNull()?.context?.lithoConfiguration?.componentsConfig
+            ?: ComponentsConfiguration.defaultInstance
+    when (config.mixedTransitionStylesPolicy) {
+      LogicViolationPolicy.CRASH -> throw IllegalStateException(MIXED_TRANSITION_STYLES_MESSAGE)
+      LogicViolationPolicy.LOG ->
+          DebugInfoReporter.report("MixedTransitionStyles") { this["component"] = simpleName }
+      LogicViolationPolicy.NONE -> {}
+    }
+  }
+
   fun justifyContent(justifyContent: YogaJustify) {
     this.justifyContent = justifyContent
   }
@@ -907,6 +924,9 @@ open class LithoNode : Node<LithoLayoutContext>, Cloneable {
 
   fun transitionKey(key: String?, ownerKey: Any?) {
     if (!key.isNullOrEmpty()) {
+      if (styleTransitionData != null) {
+        onMixedTransitionStyles()
+      }
       privateFlags = privateFlags or PFLAG_TRANSITION_KEY_IS_SET
       transitionKey = key
       transitionOwnerKey = ownerKey
@@ -1071,6 +1091,11 @@ open class LithoNode : Node<LithoLayoutContext>, Cloneable {
       customViewBindersForMountSpec?.isNotEmpty() == true
 
   companion object {
+    private const val MIXED_TRANSITION_STYLES_MESSAGE =
+        "Style.transition cannot be combined with Style.transitionKey on the same host. " +
+            "Migrate any animations that target the legacy key to Style.transition, then remove " +
+            "Style.transitionKey. If you must keep the legacy key, remove Style.transition instead."
+
     private val idGenerator = AtomicInteger(1)
 
     // Flags used to indicate that a certain attribute was explicitly set on the node.

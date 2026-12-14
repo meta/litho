@@ -58,7 +58,7 @@ import com.facebook.litho.annotations.ExperimentalLithoApi
  * When a component needs semantic identity, such as a list item moving across structure, provide
  * that identity through normal Litho component identity mechanisms like `key(...)` rather than
  * through the transition itself. `Style.transition` cannot be combined with legacy
- * `Style.transitionKey(...)` on the same component.
+ * `Style.transitionKey(...)` on the same host, even if one style is applied by a wrapper.
  *
  * Multiple `Style.transition` entries on the same [Style] compose. If the same property is declared
  * more than once, the later declaration wins.
