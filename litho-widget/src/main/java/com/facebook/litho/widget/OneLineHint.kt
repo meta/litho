@@ -17,7 +17,11 @@
 package com.facebook.litho.widget
 
 import android.graphics.Typeface
+import android.text.Annotation
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
@@ -59,9 +63,19 @@ internal class OneLineHint {
 }
 
 /**
- * [hint] ellipsized at its end to fit one line of [view] at [width], the width [view] is laid out
- * at, less its compound padding. TextView keeps a hint on one line only when its width, rounded up,
- * fits, so a cut that measures a fraction of a pixel over is cut again a pixel narrower.
+ * Key of an [Annotation] that marks the part of a one-line hint to ellipsize first, such as a name
+ * inside a sentence, so the rest of the hint stays readable when the whole hint does not fit.
+ */
+const val ONE_LINE_HINT_ELLIPSIZE_ANNOTATION_KEY: String = "oneLineHintEllipsize"
+
+/**
+ * [hint] ellipsized to fit one line of [view] at [width], the width [view] is laid out at, less its
+ * compound padding. A part marked with [ONE_LINE_HINT_ELLIPSIZE_ANNOTATION_KEY] is ellipsized
+ * first, then replaced by an ellipsis alone, and dropped when even that ellipsis does not fit
+ * beside the rest; the rest is then ellipsized at its end if it alone does not fit. A hint without
+ * that part is ellipsized at its end. TextView keeps a hint on one line only when its width,
+ * rounded up, fits, so a cut that measures a fraction of a pixel over is cut again a pixel
+ * narrower.
  */
 internal fun cutToOneLine(hint: CharSequence, view: TextView, width: Int): CharSequence {
   val availableWidth = width - view.compoundPaddingLeft - view.compoundPaddingRight
@@ -69,13 +83,71 @@ internal fun cutToOneLine(hint: CharSequence, view: TextView, width: Int): CharS
     return hint
   }
   val paint = view.paint
+  if (ceil(Layout.getDesiredWidth(hint, paint)) <= availableWidth) {
+    return hint
+  }
+  return cutAnnotatedPart(hint, paint, availableWidth)
+      ?: ellipsizeAtEnd(hint, paint, availableWidth)
+}
+
+private const val ELLIPSIS = "…"
+
+private fun fits(text: CharSequence, paint: TextPaint, availableWidth: Int): Boolean =
+    ceil(Layout.getDesiredWidth(text, paint)) <= availableWidth
+
+private fun ellipsizeAtEnd(
+    text: CharSequence,
+    paint: TextPaint,
+    availableWidth: Int,
+): CharSequence {
   var budget = availableWidth.toFloat()
-  var cut = TextUtils.ellipsize(hint, paint, budget, TextUtils.TruncateAt.END)
-  while (cut.isNotEmpty() && ceil(Layout.getDesiredWidth(cut, paint)) > availableWidth) {
+  var cut = TextUtils.ellipsize(text, paint, budget, TextUtils.TruncateAt.END)
+  while (cut.isNotEmpty() && !fits(cut, paint, availableWidth)) {
     budget -= 1f
-    cut = TextUtils.ellipsize(hint, paint, budget, TextUtils.TruncateAt.END)
+    cut = TextUtils.ellipsize(text, paint, budget, TextUtils.TruncateAt.END)
   }
   return cut
+}
+
+private fun cutAnnotatedPart(
+    hint: CharSequence,
+    paint: TextPaint,
+    availableWidth: Int,
+): CharSequence? {
+  if (hint !is Spanned) {
+    return null
+  }
+  val annotation =
+      hint.getSpans(0, hint.length, Annotation::class.java).firstOrNull {
+        it.key == ONE_LINE_HINT_ELLIPSIZE_ANNOTATION_KEY
+      } ?: return null
+  val start = hint.getSpanStart(annotation)
+  val end = hint.getSpanEnd(annotation)
+  if (start < 0 || start >= end) {
+    return null
+  }
+  val part = hint.subSequence(start, end)
+  val rest = SpannableStringBuilder(hint).delete(start, end)
+  var budget = availableWidth - Layout.getDesiredWidth(rest, paint)
+  while (budget > 0f) {
+    val cutPart = TextUtils.ellipsize(part, paint, budget, TextUtils.TruncateAt.END)
+    if (cutPart.isEmpty()) {
+      break
+    }
+    val cut = SpannableStringBuilder(hint).replace(start, end, cutPart)
+    if (fits(cut, paint, availableWidth)) {
+      return cut
+    }
+    budget -= 1f
+  }
+  // TextUtils.ellipsize returns an empty string when the first character and the ellipsis do not
+  // fit, even when the ellipsis alone would.
+  val ellipsisOnly = SpannableStringBuilder(hint).replace(start, end, ELLIPSIS)
+  if (fits(ellipsisOnly, paint, availableWidth)) {
+    return ellipsisOnly
+  }
+  return if (fits(rest, paint, availableWidth)) rest
+  else ellipsizeAtEnd(rest, paint, availableWidth)
 }
 
 /** Gives [info] the whole [hint], where the input shows it cut. */
