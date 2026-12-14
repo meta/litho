@@ -23,6 +23,7 @@ import com.facebook.litho.ComponentTree
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
+import java.util.concurrent.TimeUnit
 import org.robolectric.Shadows
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
@@ -32,12 +33,11 @@ import org.robolectric.shadows.ShadowLooper
  * in other TestRules
  */
 class ThreadLooperController(
-    val layoutLooper: ShadowLooper =
-        Shadows.shadowOf(
-            Whitebox.invokeMethod<Any>(ComponentTree::class.java, "getDefaultLayoutThreadLooper")
-                as Looper,
-        ),
+    private val looper: Looper =
+        Whitebox.invokeMethod<Any>(ComponentTree::class.java, "getDefaultLayoutThreadLooper")
+            as Looper,
 ) : BaseThreadLooperController {
+  val layoutLooper: ShadowLooper = Shadows.shadowOf(looper)
   private lateinit var messageQueue: BlockingQueue<Message>
   private var isInitialized = false
 
@@ -87,7 +87,34 @@ class ThreadLooperController(
     semaphore.acquire()
   }
 
-  override fun isIdle(): Boolean = layoutLooper.isIdle && !hasTaskDueByMainClock()
+  override fun isIdle(): Boolean =
+      !hasTaskDueByMainClock() && (layoutLooper.isIdle || awaitIdleWithNothingScheduled())
+
+  // In PAUSED mode, an unpaused looper read from another thread is only idle once its thread is
+  // back polling. Right after a drain the thread may still be returning from it, which reads as
+  // busy even with nothing scheduled; under CPU contention that can outlast every pass of
+  // LithoTestRule.idle(). Give the thread a moment to settle before reporting work that isn't
+  // there. Only nonblocking reads are allowed here: on SDK 36+ nextScheduledTaskTime acquires a
+  // TestLooperManager, which waits for the looper thread and so hangs while a task holds it or the
+  // looper is paused. MessageQueue.isIdle() reads the queue without waiting on that thread.
+  @SuppressLint("NewApi") // Robolectric SDK images start at API 23.
+  private fun awaitIdleWithNothingScheduled(): Boolean {
+    if (ShadowLooper.looperMode() != LooperMode.Mode.PAUSED) {
+      return false
+    }
+    val queue = looper.queue
+    val deadlineNanos = System.nanoTime() + IDLE_SETTLE_TIMEOUT_NANOS
+    while (queue.isIdle) {
+      if (layoutLooper.isIdle) {
+        return true
+      }
+      if (System.nanoTime() >= deadlineNanos) {
+        return false
+      }
+      Thread.sleep(1)
+    }
+    return false
+  }
 
   // In LEGACY mode a task posted from the main thread is scheduled at the main looper's time, which
   // can be ahead of this looper's own clock, and isIdle() doesn't count it until this clock catches
@@ -108,6 +135,8 @@ class ThreadLooperController(
     return semaphore
   }
 }
+
+private val IDLE_SETTLE_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(100)
 
 enum class MessageType {
   DRAIN_ONE,
