@@ -67,6 +67,30 @@ public class RCRecyclerView extends RecyclerView
     boolean isPullToRefreshEnabled();
   }
 
+  /**
+   * Called after a pointer went down on this list and a view handled it, or the list intercepted it
+   * and cancelled the child that held an earlier pointer.
+   */
+  public interface TouchTargetObserver {
+    void onBecameTouchTarget(RCRecyclerView view, MotionEvent event, TouchTargetSource source);
+  }
+
+  /** What became the touch target of a pointer that went down on the list. */
+  public enum TouchTargetSource {
+    /** A child of the list, for example the content of an item. */
+    CHILD,
+    /** The list itself, because no child handled the pointer-down. */
+    SELF,
+    /**
+     * The list itself, which intercepted the pointer-down from a child, as it does for a pointer
+     * that lands on a list that is still moving.
+     */
+    SELF_BY_INTERCEPT,
+  }
+
+  @Nullable private TouchTargetObserver mTouchTargetObserver;
+  private TouchTargetSource mDownTouchTargetSource = TouchTargetSource.CHILD;
+
   @Nullable private NestedScrollingOrientationHint mNestedScrollingDirectionHint = null;
   private boolean mIsScrollable = true;
 
@@ -195,6 +219,62 @@ public class RCRecyclerView extends RecyclerView
         : null;
   }
 
+  public void setTouchTargetObserver(final @Nullable TouchTargetObserver observer) {
+    mTouchTargetObserver = observer;
+  }
+
+  /**
+   * Whether the list scrolls for touch: it does not while it is turned off, or while another view
+   * runs a nested scroll.
+   */
+  public boolean isScrollEnabled() {
+    return mIsScrollEnabled;
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(final MotionEvent event) {
+    if (isPointerDown(event)) {
+      mDownTouchTargetSource = TouchTargetSource.CHILD;
+    }
+    final boolean handled = super.dispatchTouchEvent(event);
+    final TouchTargetObserver observer = mTouchTargetObserver;
+    // A second pointer-down that the list intercepts is reported whatever `handled` says: the child
+    // that holds the first pointer is cancelled instead of getting this event, and what it answers
+    // to the cancel says nothing about the pointer. A first pointer-down that the list intercepts
+    // is not kept by the list when its own touch handling answers false.
+    final boolean interceptedSecondPointer =
+        mDownTouchTargetSource == TouchTargetSource.SELF_BY_INTERCEPT
+            && event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN;
+    if ((handled || interceptedSecondPointer) && observer != null && isPointerDownOnList(event)) {
+      observer.onBecameTouchTarget(this, event, mDownTouchTargetSource);
+    }
+    return handled;
+  }
+
+  private static boolean isPointerDown(final MotionEvent event) {
+    final int action = event.getActionMasked();
+    return action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
+  }
+
+  /**
+   * True for ACTION_DOWN, and for ACTION_POINTER_DOWN only when the new pointer is inside this
+   * list. A pointer-down can be routed to the list because an earlier pointer went down on it,
+   * while the new pointer landed elsewhere.
+   */
+  private boolean isPointerDownOnList(final MotionEvent event) {
+    final int action = event.getActionMasked();
+    if (action == MotionEvent.ACTION_DOWN) {
+      return true;
+    }
+    if (action != MotionEvent.ACTION_POINTER_DOWN) {
+      return false;
+    }
+    final int index = event.getActionIndex();
+    final float x = event.getX(index);
+    final float y = event.getY(index);
+    return x >= 0 && x < getWidth() && y >= 0 && y < getHeight();
+  }
+
   public void setIsScrollEnabled(final boolean isScrollEnabled) {
     if (mIsScrollEnabled == isScrollEnabled) {
       return;
@@ -295,7 +375,15 @@ public class RCRecyclerView extends RecyclerView
 
   @Override
   public boolean onInterceptTouchEvent(final MotionEvent e) {
-    return canInterceptTouchEvent(e) && super.onInterceptTouchEvent(e);
+    final boolean intercepted = canInterceptTouchEvent(e) && super.onInterceptTouchEvent(e);
+    // A pointer-down that the list intercepts has the list as its touch target, also when the
+    // list's
+    // own onTouchEvent is not called for it: a child that holds an earlier pointer is cancelled
+    // instead.
+    if (intercepted && isPointerDown(e)) {
+      mDownTouchTargetSource = TouchTargetSource.SELF_BY_INTERCEPT;
+    }
+    return intercepted;
   }
 
   private boolean canInterceptTouchEvent(final MotionEvent e) {
@@ -315,7 +403,11 @@ public class RCRecyclerView extends RecyclerView
   @Override
   public boolean onTouchEvent(final MotionEvent e) {
     // If scrolling is disabled, do not consume touch.
-    return mIsScrollEnabled && super.onTouchEvent(e);
+    final boolean handled = mIsScrollEnabled && super.onTouchEvent(e);
+    if (handled && isPointerDown(e) && mDownTouchTargetSource == TouchTargetSource.CHILD) {
+      mDownTouchTargetSource = TouchTargetSource.SELF;
+    }
+    return handled;
   }
 
   /**

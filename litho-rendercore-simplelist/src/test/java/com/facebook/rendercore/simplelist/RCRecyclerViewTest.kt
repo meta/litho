@@ -160,6 +160,28 @@ class RCRecyclerViewTest {
   }
 
   @Test
+  fun isScrollEnabled_followsSetIsScrollEnabled_andTheNestedScrollOfAMarkerChild() {
+    val localView = RCRecyclerView(activity)
+    val marker = MarkerTarget(activity)
+    assertThat(localView.isScrollEnabled).isTrue()
+
+    localView.setIsScrollEnabled(false)
+    assertThat(localView.isScrollEnabled).isFalse()
+    localView.setIsScrollEnabled(true)
+    assertThat(localView.isScrollEnabled).isTrue()
+
+    localView.onStartNestedScroll(
+        View(activity),
+        marker,
+        ViewCompat.SCROLL_AXIS_VERTICAL,
+        ViewCompat.TYPE_TOUCH,
+    )
+    assertThat(localView.isScrollEnabled).isFalse()
+    localView.onStopNestedScroll(marker, ViewCompat.TYPE_TOUCH)
+    assertThat(localView.isScrollEnabled).isTrue()
+  }
+
+  @Test
   fun startNestedScroll_nonMarkerTargetRejectedAndScrollStaysEnabled() {
     assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_IDLE)
 
