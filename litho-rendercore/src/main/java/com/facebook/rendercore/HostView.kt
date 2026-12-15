@@ -212,6 +212,24 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
     interceptTouchEventHandlers.remove(interceptTouchEventHandler)
   }
 
+  /**
+   * Whether this host has something that handles touches itself, which a view above it cannot tell
+   * by looking at the host's children. It has when an intercept handler is set or registered, which
+   * decides in [onInterceptTouchEvent], or when a mounted drawable is a [Touchable], which
+   * [onTouchEvent] asks. A host with none only passes touches to its children, as a plain
+   * `ViewGroup` does, unless a subclass handles touches in some other way and overrides this to say
+   * so.
+   */
+  open val hasTouchHandlers: Boolean
+    get() =
+        onInterceptTouchEventHandler != null ||
+            interceptTouchEventHandlers.isNotEmpty() ||
+            mountItems.any { item ->
+              item != null &&
+                  item.renderUnit.renderType == RenderType.DRAWABLE &&
+                  item.content is Touchable
+            }
+
   // Android calls this before offering a touch event to the children, unless a child disallowed
   // interception. Any handler's true keeps the event for this host; otherwise the single handler's
   // answer is used, else the ViewGroup default.

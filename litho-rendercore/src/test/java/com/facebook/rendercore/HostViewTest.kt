@@ -244,6 +244,60 @@ class HostViewTest {
     Assertions.assertThat(point.y).describedAs("touch y is").isEqualTo(10)
   }
 
+  @Test
+  fun hasTouchHandlers_isFalseForAHostWithNoHandlerAndNoTouchableDrawable() {
+    val hostView = HostView(context)
+    hostView.addView(View(context))
+
+    Assertions.assertThat(hostView.hasTouchHandlers).isFalse
+  }
+
+  @Test
+  fun hasTouchHandlers_isTrueWhileAnInterceptHandlerIsSet() {
+    val hostView = HostView(context)
+
+    hostView.setInterceptTouchEventHandler { _, _ -> false }
+    Assertions.assertThat(hostView.hasTouchHandlers).isTrue
+
+    hostView.setInterceptTouchEventHandler(null)
+    Assertions.assertThat(hostView.hasTouchHandlers).isFalse
+  }
+
+  @Test
+  fun hasTouchHandlers_isTrueWhileAnInterceptHandlerIsRegistered() {
+    val hostView = HostView(context)
+    val handler = InterceptTouchHandler { _, _ -> false }
+
+    hostView.registerTouchEventHandler(handler)
+    Assertions.assertThat(hostView.hasTouchHandlers).isTrue
+
+    hostView.unregisterTouchEventHandler(handler)
+    Assertions.assertThat(hostView.hasTouchHandlers).isFalse
+  }
+
+  @Test
+  fun hasTouchHandlers_isTrueForAHostWithATouchableDrawableAndFalseForOtherDrawables() {
+    fun hostWith(content: Drawable, id: Long): HostView {
+      val root: LayoutResult =
+          SimpleLayoutResult.create()
+              .width(100)
+              .height(100)
+              .child(
+                  SimpleLayoutResult.create()
+                      .renderUnit(DrawableWrapperUnit(content, id))
+                      .width(100)
+                      .height(100),
+              )
+              .build()
+      renderCoreTestRule.useRootNode(LayoutResultWrappingNode(root)).render()
+      return renderCoreTestRule.rootHost as HostView
+    }
+
+    Assertions.assertThat(hostWith(ColorDrawable(), 1).hasTouchHandlers).isFalse
+    Assertions.assertThat(hostWith(TouchableColorDrawable { _, _ -> true }, 2).hasTouchHandlers)
+        .isTrue
+  }
+
   private class TestRenderUnit(override val renderType: RenderType) :
       RenderUnit<Any>(), ContentAllocator<Any> {
 
