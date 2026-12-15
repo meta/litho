@@ -171,7 +171,10 @@ internal class LockTestThread(val name: String, private val parkOrder: () -> Lon
         info.lockName?.startsWith(lockClass.name + "@") == true
   }
 
-  /** Waits until this thread parks, has nothing to run, or waits on something else. */
+  /**
+   * Waits until this thread parks, has nothing to run, or, once it has taken its task, waits on
+   * something else.
+   */
   fun settle() {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
     var waitingSince = 0L
@@ -179,9 +182,10 @@ internal class LockTestThread(val name: String, private val parkOrder: () -> Lon
       if (isParked || !busy) return
       val state = thread.state
       if (
-          state == Thread.State.WAITING ||
-              state == Thread.State.BLOCKED ||
-              state == Thread.State.TIMED_WAITING
+          tasks.isEmpty() &&
+              (state == Thread.State.WAITING ||
+                  state == Thread.State.BLOCKED ||
+                  state == Thread.State.TIMED_WAITING)
       ) {
         if (waitingSince == 0L) waitingSince = System.nanoTime()
         else if (System.nanoTime() - waitingSince > 1_000_000) return
