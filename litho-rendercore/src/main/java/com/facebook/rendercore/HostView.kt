@@ -313,6 +313,13 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
     return _childDrawingOrder[i]
   }
 
+  /**
+   * The index in this host of the child that is drawn at [position], for code that visits the
+   * children as Android does for touch: from the last drawn to the first. Do not call it while the
+   * host draws.
+   */
+  fun childIndexAtDrawingPosition(position: Int): Int = getChildDrawingOrder(childCount, position)
+
   override fun shouldDelayChildPressedState(): Boolean = false
 
   @SuppressLint("ClickableViewAccessibility")

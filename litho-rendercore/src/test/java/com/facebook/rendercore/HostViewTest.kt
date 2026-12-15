@@ -102,6 +102,22 @@ class HostViewTest {
   }
 
   @Test
+  fun childIndexAtDrawingPosition_followsTheMountOrder_notTheOrderTheViewsWereAdded() {
+    val hostView = HostView(context)
+    val first = View(context)
+    val second = View(context)
+    // The item mounted at 1 is added to the host first, so it is the child at index 0.
+    hostView.mount(1, createMountItem(hostView, first, 1))
+    hostView.mount(0, createMountItem(hostView, second, 2))
+    Assertions.assertThat(hostView.indexOfChild(first)).isEqualTo(0)
+    Assertions.assertThat(hostView.indexOfChild(second)).isEqualTo(1)
+
+    // `second` is mounted at 0, so it is drawn first, and `first` is drawn last.
+    Assertions.assertThat(hostView.childIndexAtDrawingPosition(0)).isEqualTo(1)
+    Assertions.assertThat(hostView.childIndexAtDrawingPosition(1)).isEqualTo(0)
+  }
+
+  @Test
   fun testSwapItems() {
     val hostView = HostView(context)
     val mountItem = createMountItem(hostView, View(context), 1)
