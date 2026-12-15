@@ -222,6 +222,11 @@ class MatrixDrawable<T : Drawable?> : Drawable(), Drawable.Callback, Touchable, 
           bounds.contains(event.x.toInt(), event.y.toInt())
 
   override fun onWidthHeightBoundsApplied(width: Int, height: Int) {
+    // A matrix maps the drawable's own bounds into the box; resizing them to the box would scale
+    // the drawable twice.
+    if (matrix != null) {
+      return
+    }
     bind(width, height)
   }
 
