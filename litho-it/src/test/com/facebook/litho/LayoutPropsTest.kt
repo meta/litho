@@ -125,14 +125,13 @@ private class Slider(
     renders.incrementAndGet()
     val x = useState { 0 }
     holder.set(x)
-    val children =
-        useCached(x) {
-          listOf(
-              SimpleMountSpecTester(
-                  style = Style.width(CHILD.px).height(CHILD.px).testXState(x),
-              ),
-          )
-        }
+    val children = useCached {
+      listOf(
+          SimpleMountSpecTester(
+              style = Style.width(CHILD.px).height(CHILD.px).testXState(x),
+          ),
+      )
+    }
     return Layout(children, layout = byXState)
   }
 }

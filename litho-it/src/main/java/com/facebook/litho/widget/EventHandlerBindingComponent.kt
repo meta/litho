@@ -62,7 +62,7 @@ class EventHandlerBindingComponent(
 
     val counterState = useState<Int> { 0 }
 
-    useEffect(counterState) {
+    useEffect(Unit) {
       stateUpdater.counterState = counterState
       onCleanup { stateUpdater.counterState = null }
     }

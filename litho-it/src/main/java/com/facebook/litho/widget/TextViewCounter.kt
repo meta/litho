@@ -37,7 +37,7 @@ class TextViewCounter(
         layoutBehavior = FixedSizeLayoutBehavior(viewWidth.px, viewHeight.px),
         mountBehavior =
             MountBehavior(ViewAllocator { c -> TextView(c) }) {
-              bind(count) { view ->
+              bind(Unit) { view ->
                 view.text = count.value.toString()
                 view.setOnClickListener { count.update { it + 1 } }
                 onUnbind {

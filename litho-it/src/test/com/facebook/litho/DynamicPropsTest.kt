@@ -732,7 +732,7 @@ class DynamicPropsTest {
       val setDynamicAlphaState = useState<Boolean> { true }
       val dynamicAlpha = useBinding<Float>(ALPHA_TRANSPARENT)
 
-      useEffect(caller, setDynamicAlphaState) {
+      useEffect(caller) {
         caller.set(setDynamicAlphaState)
         onCleanup { caller.set(null) }
       }

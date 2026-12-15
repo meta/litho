@@ -53,7 +53,7 @@ class TransitionEndCallbackTestComponent(
 
     val state = useState { false }
 
-    useEffect(caller, state) {
+    useEffect(caller) {
       caller.stateGetter = { state.value }
       caller.stateUpdater = { state.update { !it } }
 

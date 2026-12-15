@@ -287,7 +287,6 @@ class ExperimentalTextInput(
         savedText.value,
         savedTextWithoutSpans.value,
         savedTextWithSpans.value,
-        measureSeqNumber,
     ) {
       textInputController?.attachState(
           savedText.value,

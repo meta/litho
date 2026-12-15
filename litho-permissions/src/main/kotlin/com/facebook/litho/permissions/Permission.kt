@@ -69,7 +69,7 @@ fun ComponentScope.usePermission(
         )
       }
   val permissionStatus = useState { manager.status }
-  useEffect(manager, permissionStatus) {
+  useEffect(manager) {
     manager.onUpdate = { permissionStatus.update(it) }
     onCleanup { manager.onUpdate = null }
   }

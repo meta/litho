@@ -44,7 +44,7 @@ class MountSpecWithMountUnmountAssertion(
         layoutBehavior = FixedSizeLayoutBehavior(100.px, 100.px),
         mountBehavior =
             MountBehavior(ViewAllocator { context -> View(context) }) {
-              bind(holder, hasTagSet) { content ->
+              bind(hasTagSet) { content ->
                 holder.value.value = "mounted"
                 check(content.parent == null) { "The view must be detached when mount is called" }
                 check(!(hasTagSet && content.tag != null)) {

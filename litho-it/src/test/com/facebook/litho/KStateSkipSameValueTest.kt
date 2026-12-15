@@ -195,14 +195,13 @@ class KStateSkipSameValueTest {
         renderCount.incrementAndGet()
         val state = useState { false }
 
-        val listener1 =
-            useCached(state) {
-              object : Listener {
-                override fun onTriggerListener() {
-                  state.updateSync(true)
-                }
-              }
+        val listener1 = useCached {
+          object : Listener {
+            override fun onTriggerListener() {
+              state.updateSync(true)
             }
+          }
+        }
 
         useEffect(listener1) {
           listeners.add(listener1)
@@ -446,14 +445,13 @@ class KStateSkipSameValueTest {
         renderCount.incrementAndGet()
         val state = useState { false }
 
-        val listener1 =
-            useCached(state) {
-              object : Listener {
-                override fun onTriggerListener() {
-                  state.updateSync { true }
-                }
-              }
+        val listener1 = useCached {
+          object : Listener {
+            override fun onTriggerListener() {
+              state.updateSync { true }
             }
+          }
+        }
 
         useEffect(listener1) {
           listeners.add(listener1)
