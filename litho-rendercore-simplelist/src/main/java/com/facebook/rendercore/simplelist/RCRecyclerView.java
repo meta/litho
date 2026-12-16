@@ -75,6 +75,14 @@ public class RCRecyclerView extends RecyclerView
     void onBecameTouchTarget(RCRecyclerView view, MotionEvent event, TouchTargetSource source);
   }
 
+  /**
+   * Asked before the list intercepts a touch event from a child. An owner that knows something the
+   * list does not, such as a participant inside the list that still wants the touch, answers no.
+   */
+  public interface InterceptTouchEventCheck {
+    boolean canInterceptTouchEvent(RCRecyclerView list, MotionEvent event);
+  }
+
   /** What became the touch target of a pointer that went down on the list. */
   public enum TouchTargetSource {
     /** A child of the list, for example the content of an item. */
@@ -89,6 +97,7 @@ public class RCRecyclerView extends RecyclerView
   }
 
   @Nullable private TouchTargetObserver mTouchTargetObserver;
+  @Nullable private InterceptTouchEventCheck mInterceptTouchEventCheck;
   private TouchTargetSource mDownTouchTargetSource = TouchTargetSource.CHILD;
 
   @Nullable private NestedScrollingOrientationHint mNestedScrollingDirectionHint = null;
@@ -221,6 +230,11 @@ public class RCRecyclerView extends RecyclerView
 
   public void setTouchTargetObserver(final @Nullable TouchTargetObserver observer) {
     mTouchTargetObserver = observer;
+  }
+
+  /** Lets [check] veto an interception by this list, or removes it with null. */
+  public void setInterceptTouchEventCheck(final @Nullable InterceptTouchEventCheck check) {
+    mInterceptTouchEventCheck = check;
   }
 
   /**
@@ -387,6 +401,10 @@ public class RCRecyclerView extends RecyclerView
   }
 
   private boolean canInterceptTouchEvent(final MotionEvent e) {
+    final InterceptTouchEventCheck check = mInterceptTouchEventCheck;
+    if (check != null && !check.canInterceptTouchEvent(this, e)) {
+      return false;
+    }
     if (mIsScrollable) {
       // We are scrollable. We can intercept if scrolling is enabled.
       return mIsScrollEnabled;
