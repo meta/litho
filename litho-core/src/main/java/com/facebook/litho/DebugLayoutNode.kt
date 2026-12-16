@@ -185,6 +185,16 @@ class DebugLayoutNode internal constructor(private val result: LithoLayoutResult
           ?: borderOf(result).at(edge, result.measureOutput.layoutDirection)
           ?: 0f
 
+  /**
+   * The colour `Border` draws its [edge] in (LEFT, TOP, RIGHT or BOTTOM), as declared: before a
+   * right-to-left layout swaps the sides. Transparent where it declares none.
+   */
+  fun getBorderColor(edge: YogaEdge): Int = Border.getEdgeColor(node.borderColors, edge)
+
+  /** The radius `Border` rounds each corner with, in pixels, in [Border.Corner]'s order. */
+  val borderRadius: FloatArray
+    get() = node.borderRadius.copyOf()
+
   val commonDynamicProps: SparseArray<DynamicValue<*>>?
     get() = LithoNodeUtils.mergeCommonDynamicProps(node.scopedComponentInfos)
 
