@@ -20,6 +20,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
 import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -177,6 +178,171 @@ class LithoViewModelRetentionTest {
     ownerStore.clear()
   }
 
+  @Test
+  fun `a view-cycle that starts before the previous one ends gets a new view`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerStore = ViewModelStore()
+    val host = createHost(ownerStore)
+    val instance = TestSavedStateOwner()
+    var viewOwner = TestLifecycleOwner()
+    host.bind(
+        contextProvider = { context },
+        instanceOwnerProvider = { instance },
+        viewOwnerProvider = { viewOwner },
+    )
+    host.setLithoContent { EmptyComponent() }
+    val firstView = host.getLithoView()
+    FrameLayout(context).addView(firstView)
+
+    viewOwner = TestLifecycleOwner()
+    val secondView = host.getLithoView()
+
+    assertThat(secondView).isNotSameAs(firstView)
+    assertThat(secondView.parent).isNull()
+    assertThat(secondView.componentTree).isNotNull()
+    assertThat(firstView.componentTree).isNull()
+    ownerStore.clear()
+  }
+
+  @Test
+  fun `a new instance that starts before the previous one is destroyed keeps a live tree`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerStore = ViewModelStore()
+    val host = createHost(ownerStore)
+    val firstInstance = TestSavedStateOwner()
+    val firstViewOwner = TestLifecycleOwner()
+    var instance = firstInstance
+    var viewOwner = firstViewOwner
+    host.bind(
+        contextProvider = { context },
+        instanceOwnerProvider = { instance },
+        viewOwnerProvider = { viewOwner },
+    )
+    host.setLithoContent { EmptyComponent() }
+    FrameLayout(context).addView(host.getLithoView())
+
+    instance = TestSavedStateOwner()
+    viewOwner = TestLifecycleOwner()
+    host.setLithoContent { EmptyComponent() }
+    val secondView = host.getLithoView()
+    firstViewOwner.destroy()
+    firstInstance.destroy()
+
+    val tree = checkNotNull(secondView.componentTree)
+    assertThat(tree.isReleased).isFalse()
+    ownerStore.clear()
+  }
+
+  @Test
+  fun `a second overlapping instance keeps a live tree, and so does its next view-cycle`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerStore = ViewModelStore()
+    val host = createHost(ownerStore)
+    val firstInstance = TestSavedStateOwner()
+    val firstViewOwner = TestLifecycleOwner()
+    var instance = firstInstance
+    var viewOwner = firstViewOwner
+    host.bind(
+        contextProvider = { context },
+        instanceOwnerProvider = { instance },
+        viewOwnerProvider = { viewOwner },
+    )
+    host.setLithoContent { EmptyComponent() }
+    FrameLayout(context).addView(host.getLithoView())
+    val secondInstance = TestSavedStateOwner()
+    val secondViewOwner = TestLifecycleOwner()
+    instance = secondInstance
+    viewOwner = secondViewOwner
+    host.setLithoContent { EmptyComponent() }
+    FrameLayout(context).addView(host.getLithoView())
+
+    instance = TestSavedStateOwner()
+    viewOwner = TestLifecycleOwner()
+    host.setLithoContent { EmptyComponent() }
+    val thirdView = host.getLithoView()
+    firstViewOwner.destroy()
+    firstInstance.destroy()
+    secondViewOwner.destroy()
+    secondInstance.destroy()
+
+    assertThat(checkNotNull(thirdView.componentTree).isReleased).isFalse()
+    // The instance's next view-cycle, as after its Fragment's view is recreated.
+    viewOwner = TestLifecycleOwner()
+    val nextView = host.getLithoView()
+    assertThat(checkNotNull(nextView.componentTree).isReleased).isFalse()
+    ownerStore.clear()
+  }
+
+  @Test
+  fun `a new instance that binds before the previous one is destroyed doesn't run its content`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerStore = ViewModelStore()
+    val host = createHost(ownerStore)
+    val firstInstance = TestSavedStateOwner()
+    val firstViewOwner = TestLifecycleOwner()
+    var instance = firstInstance
+    var viewOwner = firstViewOwner
+    host.bind(
+        contextProvider = { context },
+        instanceOwnerProvider = { instance },
+        viewOwnerProvider = { viewOwner },
+    )
+    var firstContentCalls = 0
+    host.setLithoContent {
+      firstContentCalls++
+      EmptyComponent()
+    }
+    FrameLayout(context).addView(host.getLithoView())
+
+    // The new instance binds its view before setting its content, then the old one goes.
+    instance = TestSavedStateOwner()
+    viewOwner = TestLifecycleOwner()
+    val secondView = host.getLithoView()
+    firstViewOwner.destroy()
+    firstInstance.destroy()
+    // A third instance overlapping the second, which never set content.
+    instance = TestSavedStateOwner()
+    viewOwner = TestLifecycleOwner()
+    val thirdView = host.getLithoView()
+
+    assertThat(firstContentCalls).isEqualTo(1)
+    assertThat(secondView.componentTree).isNull()
+    assertThat(checkNotNull(thirdView.componentTree).isReleased).isFalse()
+    ownerStore.clear()
+  }
+
+  @Test
+  fun `a new instance after the previous one is destroyed doesn't run its content`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ownerStore = ViewModelStore()
+    val host = createHost(ownerStore)
+    val firstInstance = TestSavedStateOwner()
+    val firstViewOwner = TestLifecycleOwner()
+    var instance = firstInstance
+    var viewOwner = firstViewOwner
+    host.bind(
+        contextProvider = { context },
+        instanceOwnerProvider = { instance },
+        viewOwnerProvider = { viewOwner },
+    )
+    var firstContentCalls = 0
+    host.setLithoContent {
+      firstContentCalls++
+      EmptyComponent()
+    }
+    host.getLithoView()
+    firstViewOwner.destroy()
+    firstInstance.destroy()
+
+    instance = TestSavedStateOwner()
+    viewOwner = TestLifecycleOwner()
+    val view = host.getLithoView()
+
+    assertThat(firstContentCalls).isEqualTo(1)
+    assertThat(checkNotNull(view.componentTree).isReleased).isFalse()
+    ownerStore.clear()
+  }
+
   /**
    * ```text
    * First Activity                     Recreated Activity
@@ -282,6 +448,10 @@ class LithoViewModelRetentionTest {
     }
 
     fun save(): Bundle = Bundle().also(controller::performSave)
+
+    fun destroy() {
+      lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+    }
   }
 
   private companion object {

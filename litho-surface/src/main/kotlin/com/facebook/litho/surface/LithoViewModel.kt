@@ -235,17 +235,17 @@ internal constructor(
     cachedViewSource = ViewSource.BIND
   }
 
-  // Returns the existing tree if one has been built; otherwise builds a tree with the placeholder
-  // component so the caller can still bind a LithoView. latestContent is intentionally left null —
-  // it tracks user-supplied content only, so any future forced-refresh path falls back through
-  // this same code on the next bind.
+  // Returns the tree for the current instance owner, building one with the placeholder component if
+  // there is none so the caller can still bind a LithoView. The instance is bound first, so a new
+  // instance never reuses a tree built for the previous one. latestContent is intentionally left
+  // null — it tracks user-supplied content only.
   private fun ensureTree(context: Context, operation: String): ComponentTree {
-    componentTree?.let {
-      return it
-    }
     val instanceOwner = currentInstanceOwner(operation)
     bindInstanceLifecycle(instanceOwner)
     bindSavedStateRegistry(instanceOwner, context.classLoader)
+    componentTree?.let {
+      return it
+    }
     DebugInfoReporter.report(category = "LithoSurface:MissingContent", level = LogLevel.WARNING) {
       this["surfaceKey"] = key
       this["operation"] = operation
@@ -398,6 +398,21 @@ internal constructor(
 
   private fun bindInstanceLifecycle(owner: LifecycleOwner) {
     if (instanceLifecycleOwner === owner) return
+    // A new instance can start before the previous one is destroyed, e.g. a Fragment recreated on
+    // Back while its previous instance still runs an exit animation. The tree was built against
+    // the previous owner, whose destruction would release it under the new one, so it's dropped
+    // here, its state kept for the new instance's tree. So is the previous instance's content,
+    // which may call into that instance; the new one sets its own.
+    if (instanceLifecycleOwner != null) {
+      componentTree?.let { tree ->
+        savedTreeState = tree.acquireTreeState()
+        cachedView?.componentTree = null
+        tree.release()
+      }
+      componentTree = null
+      visibilityController = null
+      latestContent = null
+    }
     // Detach the prior observer (if any) before binding the new owner — otherwise the prior
     // observer's onDestroy would fire later and release the tree the new owner is using.
     detachInstanceLifecycle()
@@ -415,6 +430,8 @@ internal constructor(
             }
             componentTree = null
             visibilityController = null
+            // The lambda may call into the destroyed instance; the next instance sets its own.
+            latestContent = null
             cachedView?.componentTree = null
             cachedView = null
             cachedViewSource = null
@@ -442,6 +459,11 @@ internal constructor(
   private fun bindViewLifecycle(owner: LifecycleOwner) {
     if (viewLifecycleOwner === owner) return
     detachViewLifecycle()
+    // A new view-cycle can start before the previous one ends, e.g. when a Fragment is recreated
+    // while its previous instance's view still runs an exit animation. That view still has a
+    // parent, so it can't be handed out again; the new view takes the tree from it.
+    cachedView = null
+    cachedViewSource = null
     viewLifecycleOwner = owner
     val observer =
         object : DefaultLifecycleObserver {
