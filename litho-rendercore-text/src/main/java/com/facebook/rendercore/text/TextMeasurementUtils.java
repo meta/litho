@@ -317,9 +317,12 @@ public class TextMeasurementUtils {
       textLayout.processedText = processedText;
       return new Pair<>(new Rect(0, 0, 0, 0), textLayout);
     }
+    // Adjusted once for every layout below. textStyle keeps the caller's typeface, so laying the
+    // same style out again doesn't add the adjustment twice.
+    final @Nullable Typeface typeface = layoutTypeface(context, textStyle);
     Layout layout =
         TextMeasurementUtils.createTextLayout(
-            context, textStyle, widthSpec, heightSpec, processedText);
+            context, textStyle, typeface, widthSpec, heightSpec, processedText);
 
     // check if the layout should truncate based on the size constraints
     int linesWithinConstrainedBounds = -1;
@@ -349,7 +352,7 @@ public class TextMeasurementUtils {
       textStyle.maxLines = linesWithinConstrainedBounds;
       layout =
           TextMeasurementUtils.createTextLayout(
-              context, textStyle, widthSpec, heightSpec, processedText);
+              context, textStyle, typeface, widthSpec, heightSpec, processedText);
     }
 
     final Pair<Integer, Boolean> resolvedWidth = resolveWidth(widthSpec, layout, textStyle);
@@ -370,6 +373,7 @@ public class TextMeasurementUtils {
               TextMeasurementUtils.createTextLayout(
                   context,
                   textStyle,
+                  typeface,
                   widthSpec,
                   heightSpec,
                   processedText,
@@ -395,6 +399,7 @@ public class TextMeasurementUtils {
             TextMeasurementUtils.createTextLayout(
                 context,
                 textStyle,
+                typeface,
                 View.MeasureSpec.makeMeasureSpec(layoutWidth, View.MeasureSpec.EXACTLY),
                 heightSpec,
                 maybeTruncated);
@@ -415,6 +420,7 @@ public class TextMeasurementUtils {
                 TextMeasurementUtils.createTextLayout(
                     context,
                     textStyle,
+                    typeface,
                     View.MeasureSpec.makeMeasureSpec(layoutWidth, View.MeasureSpec.EXACTLY),
                     heightSpec,
                     maybeTruncated);
@@ -433,6 +439,7 @@ public class TextMeasurementUtils {
                 TextMeasurementUtils.createTextLayout(
                     context,
                     textStyle,
+                    typeface,
                     View.MeasureSpec.makeMeasureSpec(layoutWidth, View.MeasureSpec.EXACTLY),
                     heightSpec,
                     maybeTruncated);
@@ -445,6 +452,7 @@ public class TextMeasurementUtils {
                 longestFittingPrefix(
                     context,
                     textStyle,
+                    typeface,
                     layoutWidth,
                     heightSpec,
                     processedText,
@@ -574,13 +582,20 @@ public class TextMeasurementUtils {
   }
 
   static Layout createTextLayout(
-      Context context, TextStyle textStyle, int widthSpec, int heightSpec, CharSequence text) {
-    return createTextLayout(context, textStyle, widthSpec, heightSpec, text, textStyle.maxLines);
+      Context context,
+      TextStyle textStyle,
+      @Nullable Typeface typeface,
+      int widthSpec,
+      int heightSpec,
+      CharSequence text) {
+    return createTextLayout(
+        context, textStyle, typeface, widthSpec, heightSpec, text, textStyle.maxLines);
   }
 
   static Layout createTextLayout(
       Context context,
       TextStyle textStyle,
+      @Nullable Typeface typeface,
       int widthSpec,
       int heightSpec,
       CharSequence text,
@@ -659,8 +674,8 @@ public class TextMeasurementUtils {
       layoutBuilder.setTextColor(textStyle.getTextColorStateList());
     }
 
-    if (textStyle.typeface != null) {
-      layoutBuilder.setTypeface(textStyle.typeface);
+    if (typeface != null) {
+      layoutBuilder.setTypeface(typeface);
     } else {
       layoutBuilder.setTextStyle(textStyle.textStyle);
     }
@@ -802,11 +817,20 @@ public class TextMeasurementUtils {
     paint.density = context.getResources().getDisplayMetrics().density;
     paint.setTextSize(textStyle.textSize);
     paint.setLetterSpacing(textStyle.letterSpacing);
-    paint.setTypeface(
+    paint.setTypeface(layoutTypeface(context, textStyle));
+    return paint;
+  }
+
+  /**
+   * The typeface {@link #layout} lays {@code textStyle} out with: the caller's, with the Bold text
+   * adjustment added.
+   */
+  private static @Nullable Typeface layoutTypeface(Context context, TextStyle textStyle) {
+    return FontWeightAdjustment.adjust(
         textStyle.typeface != null
             ? textStyle.typeface
-            : Typeface.defaultFromStyle(textStyle.textStyle));
-    return paint;
+            : Typeface.defaultFromStyle(textStyle.textStyle),
+        context.getResources().getConfiguration());
   }
 
   /**
@@ -1033,6 +1057,7 @@ public class TextMeasurementUtils {
   private static @Nullable Pair<CharSequence, Layout> longestFittingPrefix(
       Context context,
       TextStyle textStyle,
+      @Nullable Typeface typeface,
       int layoutWidth,
       int heightSpec,
       CharSequence text,
@@ -1058,6 +1083,7 @@ public class TextMeasurementUtils {
           TextMeasurementUtils.createTextLayout(
               context,
               textStyle,
+              typeface,
               View.MeasureSpec.makeMeasureSpec(layoutWidth, View.MeasureSpec.EXACTLY),
               heightSpec,
               candidate);

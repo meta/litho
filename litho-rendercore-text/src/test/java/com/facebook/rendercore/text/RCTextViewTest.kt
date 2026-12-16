@@ -1085,6 +1085,7 @@ class RCTextViewTest {
         TextMeasurementUtils.createTextLayout(
             renderCoreTestRule.context,
             textStyle,
+            textStyle.typeface,
             widthSpec,
             heightSpec,
             text,

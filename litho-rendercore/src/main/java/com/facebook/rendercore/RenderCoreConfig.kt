@@ -74,6 +74,12 @@ object RenderCoreConfig {
   /** Flag to use getOffsetForAdvance in TextMeasurementUtils to prevent ANRs. */
   @JvmField var usePerformantTruncation: Boolean = false
 
+  /**
+   * When enabled, RenderCore and Litho text apply the system Bold text setting
+   * (`Configuration.fontWeightAdjustment`, API 31+) to their typeface, as `TextView` does.
+   */
+  @JvmField var applyFontWeightAdjustment: Boolean = false
+
   /** Flag to re-use compatible TextLayouts in truncation scenarios. */
   @JvmField var useTruncationCaching: Boolean = false
 

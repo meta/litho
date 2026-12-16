@@ -92,6 +92,7 @@ import com.facebook.litho.widget.TextStylesHelper.DEFAULT_MAX_WIDTH
 import com.facebook.litho.widget.TextStylesHelper.DEFAULT_MIN_WIDTH
 import com.facebook.litho.widget.TextureWarmer.Companion.instance
 import com.facebook.rendercore.text.ClickableSpanListener
+import com.facebook.rendercore.text.FontWeightAdjustment
 import com.facebook.rendercore.text.TextLayoutIntrinsics
 import com.facebook.rendercore.text.TouchableSpanListener
 import com.facebook.widget.accessibility.delegates.AccessibleClickableSpan
@@ -547,9 +548,9 @@ object TextComponentSpec {
 
   /**
    * The per-thread [TextPaint] for the min-content probe, with the textSize/typeface/letterSpacing
-   * [createTextLayout] applies. Must stay in sync with those setters. Reads resources through
-   * [ComponentContext.resourceResolver], which caches them: an Activity's `getResources()` can be
-   * instrumented and is too slow to call on every probe.
+   * and font weight adjustment [createTextLayout] applies. Must stay in sync with those setters.
+   * Reads resources through [ComponentContext.resourceResolver], which caches them: an Activity's
+   * `getResources()` can be instrumented and is too slow to call on every probe.
    */
   private fun createIntrinsicTextPaint(
       context: ComponentContext,
@@ -566,7 +567,11 @@ object TextComponentSpec {
                 context.resourceResolver.sipsToPixels(DEFAULT_TEXT_SIZE_SP.toFloat()).toFloat()
               },
           typeface =
-              if (DEFAULT_TYPEFACE != typeface) typeface else Typeface.defaultFromStyle(textStyle),
+              FontWeightAdjustment.adjust(
+                  if (DEFAULT_TYPEFACE != typeface) typeface
+                  else Typeface.defaultFromStyle(textStyle),
+                  context.resourceResolver.configuration,
+              ),
           letterSpacing = letterSpacing,
       )
 
@@ -678,11 +683,12 @@ object TextComponentSpec {
       layoutBuilder.setTextColor(textColorStateList)
     }
 
-    if (DEFAULT_TYPEFACE != typeface) {
-      layoutBuilder.setTypeface(typeface)
-    } else {
-      layoutBuilder.setTextStyle(textStyle)
-    }
+    layoutBuilder.setTypeface(
+        FontWeightAdjustment.adjust(
+            if (DEFAULT_TYPEFACE != typeface) typeface else Typeface.defaultFromStyle(textStyle),
+            context.resourceResolver.configuration,
+        ),
+    )
 
     textDirectionToUse = getTextDirection(textDirectionToUse, layoutDirection)
     layoutBuilder.setTextDirection(textDirectionToUse)

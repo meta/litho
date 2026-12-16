@@ -16,6 +16,7 @@
 
 package com.facebook.rendercore.text
 
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Spanned
@@ -113,15 +114,34 @@ fun RichTextPrimitive(
 
 /**
  * The per-thread [TextPaint] for the min-content probe, with the textSize/typeface/letterSpacing
- * [TextMeasurementUtils.createTextLayout] applies. Must stay in sync with those setters; textSize
- * is set unconditionally (UNSET(-1) -> -1f).
+ * [TextMeasurementUtils.createTextLayout] applies and the font weight adjustment
+ * [TextMeasurementUtils.layout] adds. Must stay in sync with those setters; textSize is set
+ * unconditionally (UNSET(-1) -> -1f).
  */
-internal fun configuredTextPaint(style: TextStyle): TextPaint =
+internal fun configuredTextPaint(style: TextStyle, configuration: Configuration): TextPaint =
     TextLayoutIntrinsics.intrinsicTextPaint(
         textSize = style.textSize.toFloat(),
-        typeface = style.typeface ?: Typeface.defaultFromStyle(style.textStyle),
+        typeface =
+            FontWeightAdjustment.adjust(
+                style.typeface ?: Typeface.defaultFromStyle(style.textStyle),
+                configuration,
+            ),
         letterSpacing = style.letterSpacing,
     )
+
+private val ConfigurationKey = Any()
+
+/**
+ * [androidContext]'s configuration, read once per layout pass: the min-content probe runs for each
+ * flex item, and an Activity's `getResources()` can be instrumented and is too slow to call on
+ * every probe.
+ */
+private val LayoutScope.configuration: Configuration
+  get() =
+      layoutContext.getPassScopedData(ConfigurationKey)
+          ?: androidContext.resources.configuration.also {
+            layoutContext.putPassScopedData(ConfigurationKey, it)
+          }
 
 internal class RichTextLayoutBehavior(
     val text: CharSequence,
@@ -228,7 +248,7 @@ internal class RichTextLayoutBehavior(
       return 0
     }
 
-    return TextLayoutIntrinsics.longestWordWidth(text, configuredTextPaint(style))
+    return TextLayoutIntrinsics.longestWordWidth(text, configuredTextPaint(style, configuration))
   }
 
   /** Min-content height: the natural single-line height (measured unbounded). */
@@ -237,7 +257,7 @@ internal class RichTextLayoutBehavior(
       return 0
     }
 
-    val paint = configuredTextPaint(style)
+    val paint = configuredTextPaint(style, configuration)
     // Manual cap/baseline spacing drives height off the cap height rather than font metrics.
     if (style.manualCapSpacing != Int.MIN_VALUE && style.manualBaselineSpacing != Int.MIN_VALUE) {
       var manualHeight =

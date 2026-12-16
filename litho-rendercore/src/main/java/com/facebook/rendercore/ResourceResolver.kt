@@ -17,6 +17,7 @@
 package com.facebook.rendercore
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import androidx.annotation.ArrayRes
@@ -35,6 +36,13 @@ import com.facebook.rendercore.FastMath.round
 open class ResourceResolver(private val androidContext: Context, val resourceCache: ResourceCache) {
   private val resources: Resources = androidContext.resources
   private val theme: Resources.Theme = androidContext.theme
+
+  /**
+   * The current configuration of [androidContext]'s resources, without another call to its
+   * `getResources()`.
+   */
+  val configuration: Configuration
+    get() = resources.configuration
 
   open fun dipsToPixels(dips: Float): Int {
     val scale = resources.displayMetrics.density
