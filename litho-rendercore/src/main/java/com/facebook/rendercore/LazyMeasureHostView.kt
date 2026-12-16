@@ -161,6 +161,8 @@ open class LazyMeasureHostView(context: Context) : HostView(context), RenderCore
 
   protected fun getCurrentRenderTree(): RenderTree? = currentRenderResult?.renderTree
 
+  protected fun getCurrentRenderResult(): RenderResult<*, Any?>? = currentRenderResult
+
   companion object {
     private const val TAG = "LazyMeasureHostView"
   }
