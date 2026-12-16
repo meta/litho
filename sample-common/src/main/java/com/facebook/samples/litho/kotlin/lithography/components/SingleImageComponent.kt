@@ -16,6 +16,7 @@
 
 package com.facebook.samples.litho.kotlin.lithography.components
 
+import com.facebook.fresco.vito.litho.FrescoVitoImage2
 import com.facebook.fresco.vito.options.ImageOptions
 import com.facebook.fresco.vito.source.ImageSourceProvider
 import com.facebook.litho.ComponentScope
@@ -23,7 +24,7 @@ import com.facebook.litho.KComponent
 import com.facebook.litho.fresco.FrescoVitoImage
 
 class SingleImageComponent(val imageUri: String, val imageAspectRatio: Float = 1f) : KComponent() {
-  override fun ComponentScope.render() = FrescoVitoImage(
+  override fun ComponentScope.render(): FrescoVitoImage2 = FrescoVitoImage(
       ImageSourceProvider.forUri(imageUri),
       ImageOptions.defaults(),
       "SingleImageComponent",
