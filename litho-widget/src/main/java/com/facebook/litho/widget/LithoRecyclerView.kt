@@ -318,6 +318,65 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
     }
   }
 
+  override fun dispatchNestedPreScroll(
+      dx: Int,
+      dy: Int,
+      consumed: IntArray?,
+      offsetInWindow: IntArray?,
+  ): Boolean {
+    clearOffsetInWindow(offsetInWindow)
+    return super.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow)
+  }
+
+  // TODO(T305026999): Remove these overrides once AndroidX fixes stale mScrollOffset.
+  // Touch path: NestedScrollingChildHelper leaves mScrollOffset stale when no parent is active.
+  override fun dispatchNestedPreScroll(
+      dx: Int,
+      dy: Int,
+      consumed: IntArray?,
+      offsetInWindow: IntArray?,
+      type: Int,
+  ): Boolean {
+    clearOffsetInWindow(offsetInWindow)
+    return super.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+  }
+
+  override fun dispatchNestedScroll(
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      offsetInWindow: IntArray?,
+  ): Boolean {
+    clearOffsetInWindow(offsetInWindow)
+    return super.dispatchNestedScroll(
+        dxConsumed,
+        dyConsumed,
+        dxUnconsumed,
+        dyUnconsumed,
+        offsetInWindow,
+    )
+  }
+
+  override fun dispatchNestedScroll(
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      offsetInWindow: IntArray?,
+      type: Int,
+  ): Boolean {
+    clearOffsetInWindow(offsetInWindow)
+    return super.dispatchNestedScroll(
+        dxConsumed,
+        dyConsumed,
+        dxUnconsumed,
+        dyUnconsumed,
+        offsetInWindow,
+        type,
+    )
+  }
+
   /** Allows to override [onInterceptTouchEvent] behavior */
   fun interface TouchInterceptor {
     enum class Result {
@@ -334,6 +393,13 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
   }
 
   private companion object {
+    fun clearOffsetInWindow(offsetInWindow: IntArray?) {
+      if (offsetInWindow != null && offsetInWindow.size >= 2) {
+        offsetInWindow[0] = 0
+        offsetInWindow[1] = 0
+      }
+    }
+
     /** The outermost views hosting Litho content in [view]; everything inside them follows them. */
     fun outermostMountingViewsIn(view: View): List<BaseMountingView> {
       val mountingViews = ArrayList<BaseMountingView>()
