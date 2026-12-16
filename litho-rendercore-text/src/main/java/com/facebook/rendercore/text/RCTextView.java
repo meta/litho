@@ -765,6 +765,8 @@ public class RCTextView extends ViewGroup {
     mSelectionHandleColor = 0;
     mColorStateList = null;
     mLinkColor = 0;
+    mOutlineWidth = 0f;
+    mOutlineColor = 0;
     if (mImageSpans != null) {
       for (int i = 0, size = mImageSpans.length; i < size; i++) {
         Drawable drawable = mImageSpans[i].getDrawable();

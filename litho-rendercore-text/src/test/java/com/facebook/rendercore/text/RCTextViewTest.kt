@@ -434,6 +434,88 @@ class RCTextViewTest {
     assertThat(holdersField.get(textView)).isNull()
   }
 
+  @Test
+  fun remountAfterUnmountWithoutOutlineClearsPreviousOutline() {
+    val textView = RCTextView(renderCoreTestRule.context)
+    mountText(textView, outlinedStyle(4f, Color.RED))
+    assertThat(outlineWidth(textView)).isEqualTo(4f)
+
+    textView.unmount()
+    mountText(textView, TextStyle())
+
+    assertThat(outlineWidth(textView)).isEqualTo(0f)
+    assertThat(outlineColor(textView)).isEqualTo(Color.TRANSPARENT)
+  }
+
+  @Test
+  fun rebindThroughTextRenderUnitWithoutOutlineClearsPreviousOutline() {
+    val context = renderCoreTestRule.context
+    val textView = RCTextView(context)
+    val renderUnit = TextRenderUnit(1)
+    TextRenderUnit.sMountUnmount.bind(
+        context,
+        textView,
+        renderUnit,
+        layoutText(outlinedStyle(4f, Color.RED)),
+    )
+    assertThat(outlineWidth(textView)).isEqualTo(4f)
+
+    TextRenderUnit.sMountUnmount.unbind(context, textView, renderUnit, null, null)
+    TextRenderUnit.sMountUnmount.bind(context, textView, renderUnit, layoutText(TextStyle()))
+
+    assertThat(outlineWidth(textView)).isEqualTo(0f)
+    assertThat(outlineColor(textView)).isEqualTo(Color.TRANSPARENT)
+  }
+
+  @Test
+  fun remountWithDifferentOutlineUsesNewOutline() {
+    val textView = RCTextView(renderCoreTestRule.context)
+    mountText(textView, outlinedStyle(4f, Color.RED))
+    textView.unmount()
+
+    mountText(textView, outlinedStyle(2f, Color.BLUE))
+
+    assertThat(outlineWidth(textView)).isEqualTo(2f)
+    assertThat(outlineColor(textView)).isEqualTo(Color.BLUE)
+  }
+
+  private fun outlinedStyle(width: Float, color: Int): TextStyle =
+      TextStyle().also { style ->
+        style.outlineWidth = width
+        style.outlineColor = color
+      }
+
+  private fun layoutText(style: TextStyle): TextMeasurementUtils.TextLayout {
+    val exactly100 = View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY)
+    return TextMeasurementUtils.layout(
+            renderCoreTestRule.context,
+            exactly100,
+            exactly100,
+            "text",
+            style,
+            false,
+        )
+        .second
+  }
+
+  private fun mountText(textView: RCTextView, style: TextStyle) {
+    textView.mount(layoutText(style))
+  }
+
+  private fun outlineWidth(textView: RCTextView): Float =
+      RCTextView::class
+          .java
+          .getDeclaredField("mOutlineWidth")
+          .apply { isAccessible = true }
+          .getFloat(textView)
+
+  private fun outlineColor(textView: RCTextView): Int =
+      RCTextView::class
+          .java
+          .getDeclaredField("mOutlineColor")
+          .apply { isAccessible = true }
+          .getInt(textView)
+
   private fun setupClickableSpanTest(
       shouldSpanBeNull: Boolean = false,
   ): Pair<ArrayList<Int>, RCTextView> {
