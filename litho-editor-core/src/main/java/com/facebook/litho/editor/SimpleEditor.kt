@@ -208,7 +208,7 @@ object SimpleEditor {
           }
         },
     )
-    return ref.get()
+    return ref.get() ?: newValue
   }
 
   private fun classifyValue(

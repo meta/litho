@@ -46,7 +46,7 @@ class TextureWarmer private constructor() {
     val handlerThread = HandlerThread(TAG, WARMER_THREAD_PRIORITY)
     handlerThread.start()
 
-    handler = WarmerHandler(handlerThread.looper)
+    handler = WarmerHandler(checkNotNull(handlerThread.looper))
   }
 
   @get:VisibleForTesting

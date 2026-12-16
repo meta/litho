@@ -669,7 +669,7 @@ class TextDrawable : Drawable(), Touchable, TextContent, Drawable.Callback {
 
     if (imageSpans != null) {
       for (i in 0 until imageSpans.size) {
-        val drawable = imageSpans[i].drawable
+        val drawable = imageSpans[i].drawable ?: continue
         drawable.callback = this
         drawable.setVisible(true, false)
       }
@@ -725,7 +725,7 @@ class TextDrawable : Drawable(), Touchable, TextContent, Drawable.Callback {
     userColor = 0
     imageSpans?.let { spans ->
       for (i in 0 until spans.size) {
-        val drawable = spans[i].drawable
+        val drawable = spans[i].drawable ?: continue
         drawable.callback = null
         drawable.setVisible(false, false)
       }

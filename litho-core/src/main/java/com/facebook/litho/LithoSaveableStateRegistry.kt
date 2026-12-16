@@ -815,7 +815,7 @@ private constructor(
     val restored = Bundle(snapshot)
     val keys =
         try {
-          restored.classLoader = valueClassLoader
+          valueClassLoader?.let { restored.setClassLoader(it) }
           restored.keySet().toList()
         } catch (exception: RuntimeException) {
           failures += exception
@@ -826,7 +826,7 @@ private constructor(
       if (key in skipped) return@forEach
       try {
         val entry = Bundle(restored.get(key) as Bundle)
-        entry.classLoader = valueClassLoader
+        valueClassLoader?.let { entry.setClassLoader(it) }
         val saved = entry.get(VALUE_KEY)
         if (isChildKey(key)) {
           readSnapshot(saved as Bundle, failures)?.let { values[key] = it }
@@ -843,7 +843,7 @@ private constructor(
   /** Writes [values] as a snapshot, the form [readSnapshot] reads. */
   private fun toBundle(values: Map<String, Any?>): Bundle {
     val snapshot = Bundle()
-    snapshot.classLoader = valueClassLoader
+    valueClassLoader?.let { snapshot.setClassLoader(it) }
     values.forEach { (key, value) ->
       val saved = childValues(key, value)?.let(::toBundle) ?: value
       snapshot.putBundle(key, valueBundle(key, saved))
@@ -859,7 +859,7 @@ private constructor(
   private fun valueBundle(key: String, value: Any?): Bundle {
     try {
       val bundle = bundleOf(VALUE_KEY to value)
-      bundle.classLoader = valueClassLoader
+      valueClassLoader?.let { bundle.setClassLoader(it) }
       return bundle
     } catch (exception: IllegalArgumentException) {
       throw IllegalArgumentException(

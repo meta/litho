@@ -39,5 +39,6 @@ data class ResolveResult(
 
   private val cacheRef: AtomicReference<MeasuredResultCache> = AtomicReference(cache)
 
-  fun consumeCache(): MeasuredResultCache = cacheRef.getAndSet(MeasuredResultCache.EMPTY)
+  fun consumeCache(): MeasuredResultCache =
+      cacheRef.getAndSet(MeasuredResultCache.EMPTY) ?: MeasuredResultCache.EMPTY
 }

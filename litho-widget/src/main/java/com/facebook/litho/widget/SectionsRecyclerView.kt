@@ -219,8 +219,8 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     // but it fails to delegate the request up to the parents.
     // This fixes a bug that can cause parents to improperly intercept scroll events from
     // nested recyclers.
-    if (parent != null && !isNestedScrollingEnabled) {
-      parent.requestDisallowInterceptTouchEvent(disallowIntercept)
+    if (!isNestedScrollingEnabled) {
+      parent?.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
   }
 

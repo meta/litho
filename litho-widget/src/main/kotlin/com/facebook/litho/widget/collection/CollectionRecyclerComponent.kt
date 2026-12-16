@@ -1950,7 +1950,7 @@ class PoolingThreadHandlerProvider(
     return Array(poolSize) { threadIndex ->
       val handlerThread = HandlerThread("CollectionLayoutHandler_$threadIndex", priority)
       handlerThread.start()
-      DefaultHandler(handlerThread.looper)
+      DefaultHandler(checkNotNull(handlerThread.looper))
     }
   }
 

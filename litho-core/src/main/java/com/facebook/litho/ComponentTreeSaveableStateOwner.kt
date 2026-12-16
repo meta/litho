@@ -443,7 +443,7 @@ private constructor(
       identities.forEach { identity ->
         try {
           val saved = roots.getBundle(identity) ?: return@forEach
-          saved.classLoader = valueClassLoader
+          saved.setClassLoader(valueClassLoader)
           val values = saved.getBundle(VALUES_KEY) ?: return@forEach
           val entry = entries.getOrPut(identity) { Entry() }
           if (entry.ambiguous) return@forEach
@@ -523,9 +523,9 @@ private constructor(
     val restored = savedStateRegistry.consumeRestoredStateForKey(PROVIDER_KEY) ?: return null
     // Reading the keys unparcels the roots Bundle, so it can throw on unreadable saved state too.
     return try {
-      restored.classLoader = valueClassLoader
+      restored.setClassLoader(valueClassLoader)
       val roots =
-          restored.getBundle(ROOTS_KEY)?.apply { classLoader = valueClassLoader } ?: return null
+          restored.getBundle(ROOTS_KEY)?.apply { setClassLoader(valueClassLoader) } ?: return null
       roots to roots.keySet().toList()
     } catch (exception: RuntimeException) {
       reportSaveableStateRestoreFailure("owner restore", exception)

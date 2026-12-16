@@ -276,9 +276,11 @@ class ExperimentalTextInput(
 ) : PrimitiveComponent() {
   override fun PrimitiveComponentScope.render(): LithoPrimitive {
     val mountedView = useState { AtomicReference<EditTextWithEventHandlers?>() }
-    val savedText = useState { AtomicReference(initialText) }
-    val savedTextWithoutSpans = useState { AtomicReference(initialText.toString() as CharSequence) }
-    val savedTextWithSpans = useState { AtomicReference(initialText.toSpanned()) }
+    val savedText = useState { AtomicReference<CharSequence?>(initialText) }
+    val savedTextWithoutSpans = useState {
+      AtomicReference<CharSequence?>(initialText.toString() as CharSequence)
+    }
+    val savedTextWithSpans = useState { AtomicReference<Spanned?>(initialText.toSpanned()) }
     val measureSeqNumber = useState { 0 }
     val measurements = useState { TextInputMeasurements() }
     // Hand the committed input's text state to the controller, so triggers work before it mounts.

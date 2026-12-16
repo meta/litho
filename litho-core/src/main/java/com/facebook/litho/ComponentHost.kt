@@ -1147,7 +1147,7 @@ open class ComponentHost(
    * line.
    */
   @Deprecated("")
-  override fun addView(child: View, index: Int, params: LayoutParams) {
+  override fun addView(child: View, index: Int, params: LayoutParams?) {
     throw UnsupportedOperationException("Adding Views manually within LithoViews is not supported")
   }
 
@@ -1172,7 +1172,7 @@ open class ComponentHost(
    * line.
    */
   @Deprecated("")
-  override fun attachViewToParent(child: View, index: Int, params: LayoutParams) {
+  override fun attachViewToParent(child: View, index: Int, params: LayoutParams?) {
     throw UnsupportedOperationException("Adding Views manually within LithoViews is not supported")
   }
 

@@ -18,7 +18,6 @@ package com.facebook.litho.editor.model
 
 import java.util.ArrayDeque
 import java.util.Deque
-import java.util.concurrent.atomic.AtomicReference
 
 /** A sealed class for values supported by the editor */
 abstract class EditorValue {
@@ -165,48 +164,48 @@ abstract class EditorValue {
 
   /** Traverses the tree enriching an initial value */
   fun <R> aggregate(init: R, aggregator: EditorAggregator<R>): R {
-    val ref = AtomicReference(init)
+    var current = init
     `when`<Boolean>(
         object : EditorVisitor<Boolean> {
           override fun isShape(`object`: EditorShape): Boolean {
-            ref.set(aggregator.addShape(ref.get(), `object`))
+            current = aggregator.addShape(current, `object`)
             return false
           }
 
           override fun isArray(array: EditorArray): Boolean {
-            ref.set(aggregator.addArray(ref.get(), array))
+            current = aggregator.addArray(current, array)
             return false
           }
 
           override fun isPick(pick: EditorPick): Boolean {
-            ref.set(aggregator.addString(ref.get(), EditorString(pick.selected)))
+            current = aggregator.addString(current, EditorString(pick.selected))
             return false
           }
 
           override fun isNumber(number: EditorNumber): Boolean {
-            ref.set(aggregator.addNumber(ref.get(), number))
+            current = aggregator.addNumber(current, number)
             return false
           }
 
           @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
           override fun isColor(number: EditorColor): Boolean {
-            ref.set(aggregator.addColor(ref.get(), number))
+            current = aggregator.addColor(current, number)
             return false
           }
 
           override fun isString(string: EditorString): Boolean {
-            ref.set(aggregator.addString(ref.get(), string))
+            current = aggregator.addString(current, string)
             return false
           }
 
           override fun isBool(bool: EditorBool): Boolean {
-            ref.set(aggregator.addBool(ref.get(), bool))
+            current = aggregator.addBool(current, bool)
             return false
           }
         },
     )
 
-    return ref.get()
+    return current
   }
 
   interface EditorAggregator<R> {

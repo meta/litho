@@ -83,7 +83,7 @@ class ProgressPrimitiveComponent(
                 resolvedIndeterminateDrawable?.let { content.indeterminateDrawable = it }
                 content.indeterminateDrawable?.let {
                   if (color != Color.TRANSPARENT) {
-                    content.indeterminateDrawable.mutate().colorFilter =
+                    it.mutate().colorFilter =
                         BlendModeColorFilterCompat.createBlendModeColorFilterCompat(
                             color,
                             BlendModeCompat.MODULATE,
@@ -92,8 +92,8 @@ class ProgressPrimitiveComponent(
                 }
                 onUnbind {
                   // restore the color first, since it acts on the indeterminateDrawable
-                  if (color != Color.TRANSPARENT && content.indeterminateDrawable != null) {
-                    content.indeterminateDrawable.mutate().clearColorFilter()
+                  if (color != Color.TRANSPARENT) {
+                    content.indeterminateDrawable?.let { it.mutate().clearColorFilter() }
                   }
 
                   content.indeterminateDrawable = defaultIndeterminateDrawable
