@@ -503,7 +503,10 @@ public class TextMeasurementUtils {
       final int baselineOffset = capHeights[BASELINE_OFFSET_INDEX];
       capHeightOffset = capHeights[CAP_HEIGHT_OFFSET_INDEX] - textStyle.manualCapSpacing;
       preferredHeight -= (capHeightOffset + baselineOffset);
-      preferredHeight += textStyle.manualBaselineSpacing;
+      preferredHeight +=
+          textStyle.fitDescentBelowManualBaselineSpacing
+              ? Math.max(textStyle.manualBaselineSpacing, baselineOffset)
+              : textStyle.manualBaselineSpacing;
     } else {
       capHeightOffset = 0;
     }

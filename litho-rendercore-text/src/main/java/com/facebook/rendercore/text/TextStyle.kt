@@ -98,6 +98,13 @@ class TextStyle : Cloneable {
   @JvmField var shouldTruncateTextUsingConstraints: Boolean = false
   @JvmField var manualBaselineSpacing: Int = Int.MIN_VALUE
   @JvmField var manualCapSpacing: Int = Int.MIN_VALUE
+  /**
+   * With manual cap/baseline spacing, keeps at least the font's descent below the last baseline, so
+   * descenders (g, y, p) stay inside the text's bounds when the font is scaled up (for example by
+   * the system font size) while [manualBaselineSpacing] stays fixed. Off by default; has no effect
+   * without manual spacing.
+   */
+  @JvmField var fitDescentBelowManualBaselineSpacing: Boolean = false
   @JvmField var extraSpacingLeft: Float = 0f
   @JvmField var extraSpacingRight: Float = 0f
   @JvmField var outlineWidth: Float = 0f
@@ -215,6 +222,7 @@ class TextStyle : Cloneable {
               shouldTruncateTextUsingConstraints == other.shouldTruncateTextUsingConstraints &&
               manualBaselineSpacing == other.manualBaselineSpacing &&
               manualCapSpacing == other.manualCapSpacing &&
+              fitDescentBelowManualBaselineSpacing == other.fitDescentBelowManualBaselineSpacing &&
               extraSpacingLeft == other.extraSpacingLeft &&
               extraSpacingRight == other.extraSpacingRight &&
               outlineWidth == other.outlineWidth &&
@@ -375,6 +383,9 @@ class TextStyle : Cloneable {
         .append(", ")
     append("manualBaselineSpacing=").append(manualBaselineSpacing).append(", ")
     append("manualCapSpacing=").append(manualCapSpacing).append(", ")
+    append("fitDescentBelowManualBaselineSpacing=")
+        .append(fitDescentBelowManualBaselineSpacing)
+        .append(", ")
     append("extraSpacingLeft=").append(extraSpacingLeft).append(", ")
     append("extraSpacingRight=").append(extraSpacingRight).append(", ")
     append("outlineWidth=").append(outlineWidth).append(", ")

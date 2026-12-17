@@ -124,6 +124,15 @@ class TextLayoutIntrinsicsParityTest {
       },
   )
 
+  @Test
+  fun manualCapBaselineSpacingWithDescentFit() = assertMinIntrinsicHeightMatchesRealLayout(
+      style {
+        manualCapSpacing = 2
+        manualBaselineSpacing = 2
+        fitDescentBelowManualBaselineSpacing = true
+      },
+  )
+
   companion object {
     // Mixed ascenders/descenders so the font's full ascent/descent extent is exercised.
     private const val TEXT = "Igjypq"

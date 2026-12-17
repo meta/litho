@@ -264,7 +264,11 @@ internal class RichTextLayoutBehavior(
           TextLayoutIntrinsics.singleLineHeightWithManualSpacing(
               paint,
               style.manualCapSpacing,
-              style.manualBaselineSpacing,
+              if (style.fitDescentBelowManualBaselineSpacing) {
+                maxOf(style.manualBaselineSpacing, paint.fontMetricsInt.descent)
+              } else {
+                style.manualBaselineSpacing
+              },
           )
       if (style.shouldAddSpacingExtraToFirstLine) {
         manualHeight +=
