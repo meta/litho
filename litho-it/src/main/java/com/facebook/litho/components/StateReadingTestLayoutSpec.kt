@@ -28,7 +28,7 @@ class StateReadingTestLayoutComponent(
 ) : KComponent() {
   override fun ComponentScope.render(): Component? {
     if (readState) {
-      @Suppress("RETURN_VALUE_NOT_USED") getState(context.globalKey)
+      val _ = getState(context.globalKey)
     }
     return Column()
   }
