@@ -110,6 +110,7 @@ import com.facebook.samples.litho.kotlin.animations.statebased.AnimatedPropertie
 import com.facebook.samples.litho.kotlin.animations.statebased.AnimatedVisibilityDemoComponent
 import com.facebook.samples.litho.kotlin.animations.statebased.AnimationCallbackComponent
 import com.facebook.samples.litho.kotlin.animations.statebased.AnimationScopeShowcaseComponent
+import com.facebook.samples.litho.kotlin.animations.statebased.AppearComparisonComponent
 import com.facebook.samples.litho.kotlin.animations.statebased.ColorAnimationComponent
 import com.facebook.samples.litho.kotlin.animations.statebased.FadeToggleComponent
 import com.facebook.samples.litho.kotlin.animations.statebased.FeedPhotoComponent
@@ -313,6 +314,10 @@ class Demos {
                         SingleDemo(
                             name = "Animated Visibility",
                             component = AnimatedVisibilityDemoComponent(),
+                        ),
+                        SingleDemo(
+                            name = "AnimatedVisibility vs useTransition",
+                            component = AppearComparisonComponent(),
                         ),
                         SingleDemo(
                             name = "Animated Content",
