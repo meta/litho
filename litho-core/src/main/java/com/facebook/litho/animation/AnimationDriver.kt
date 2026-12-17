@@ -24,6 +24,7 @@ import com.facebook.rendercore.thread.utils.ThreadUtils
 internal abstract class AnimationDriver : AnimationClock(), FrameDrivenAnimation {
   private var playback: AnimationPlayback? = null
   private var hasPendingWork = false
+  private var isHeld = false
 
   final override fun onFrame(frameTimeNanos: Long): Boolean {
     if (!hasPendingWork || playback?.currentState == PlaybackState.Paused) {
@@ -34,6 +35,20 @@ internal abstract class AnimationDriver : AnimationClock(), FrameDrivenAnimation
     val ticking = hasPendingWork && playback?.currentState != PlaybackState.Paused
     if (!ticking || AnimationController.durationScale == 0f) freeze()
     return ticking
+  }
+
+  /** Withholds frames, like a paused playback, until [release]. */
+  fun hold() {
+    ThreadUtils.assertMainThread()
+    isHeld = true
+    reconcilePlayback()
+  }
+
+  fun release() {
+    ThreadUtils.assertMainThread()
+    if (!isHeld) return
+    isHeld = false
+    reconcilePlayback()
   }
 
   protected abstract fun advance(playTimeNanos: Long): Boolean
@@ -69,7 +84,7 @@ internal abstract class AnimationDriver : AnimationClock(), FrameDrivenAnimation
   }
 
   internal fun reconcilePlayback(forceFrame: Boolean = false) {
-    if (hasPendingWork && playback?.currentState != PlaybackState.Paused) {
+    if (hasPendingWork && !isHeld && playback?.currentState != PlaybackState.Paused) {
       AnimationController.register(this, forceFrame)
     } else {
       AnimationController.unregister(this)

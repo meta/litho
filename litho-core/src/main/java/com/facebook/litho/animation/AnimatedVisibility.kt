@@ -24,6 +24,7 @@ import com.facebook.litho.Style
 import com.facebook.litho.Value
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.annotations.Hook
+import com.facebook.litho.binders.onBindViewWithDescription
 import com.facebook.litho.flexbox.alignSelf
 import com.facebook.litho.getUpdatedState
 import com.facebook.litho.layout.flexbox.Row
@@ -63,13 +64,18 @@ import kotlin.math.abs
  * @param label Debug label for the underlying transition.
  * @param onSettled Called asynchronously for the latest committed [visible] value after owned
  *   effects settle. For hidden content, removal is requested first. Initial content reports only
- *   when [visible] and [animateInitialEnter] are both true. Uses the latest committed callback;
- *   nested animations are excluded. Does not guarantee unmount or draw.
+ *   when [visible] and [animateInitialEnter] are both true. With no enter effects, the initial
+ *   enter settles when the content commits. Uses the latest committed callback; nested animations
+ *   are excluded. Does not guarantee unmount or draw.
  * @param playback Optional durable control of all retained enter and exit animations.
  * @param animateInitialEnter Whether the [enter] animation plays when content that is visible from
- *   the start first mounts. Defaults to false: initial content appears at rest. Applies to the
- *   initial mount of each container lifetime: removing the container and adding a new one replays
- *   [enter] when enabled. Later entrances always animate; changing this after mount has no effect.
+ *   the start first mounts. The first committed render chooses this policy. Defaults to false:
+ *   initial content appears at rest. Content laid out before it is shown, such as a prefetched list
+ *   item, animates once it mounts. Applies to the initial mount of each container lifetime:
+ *   removing the container and adding a new one replays [enter] when enabled. Later entrances
+ *   always animate; changing this after mount has no effect. If the first commit is visible and
+ *   [content] returns `null`, a child that arrives while [visible] stays true appears at rest. To
+ *   animate its arrival, set [visible] when the content is ready.
  * @param content Builder for the child component to animate.
  */
 @ExperimentalLithoApi
@@ -86,13 +92,15 @@ class AnimatedVisibility(
 ) : KComponent() {
 
   override fun ComponentScope.render(): Component? {
-    // Set to true only by a committed visible render: an earlier resolve may be discarded.
+    // Set to true only by a committed visible render, or when its held entrance starts: an earlier
+    // resolve may be discarded.
     val keepMounted = useState { false }
-    val settlement = useVisibilitySettlement(visible)
+    val visibilityState = useVisibilityState(visible)
+    val settlement = visibilityState.settlement
     val entersInitially = animateInitialEnter && visible
     val initiallyEntered = visible && !entersInitially
     // Initial size-entry policy belongs to the first committed render.
-    val sizeSettlement = useContainerSizeSettlement(entered = false)
+    val sizeSettlement = visibilityState.sizeSettlement
 
     // Map the Boolean `visible` prop to the three-state lifecycle:
     // - BeforeEnter: hidden, with no retained content (keepMounted false, visible false)
@@ -112,12 +120,22 @@ class AnimatedVisibility(
         playback = playback,
         onSettled = null,
     )
+    val driver = transition.state.driver
+    val releaseHeldEnter =
+        if (visibilityState.initialEnterHeld == false) null
+        else
+            fun() {
+              if (visibilityState.initialEnterHeld != true) return
+              visibilityState.initialEnterHeld = false
+              driver.release()
+              keepMounted.update(true)
+            }
 
     // Allocate effect slots unconditionally (before the unmount guard) so the slot count is stable.
     val progresses = buildEnterExitProgresses(transition, enter.data, exit.data)
 
-    val hasExitAnimation =
-        with(exit.data) { fade != null || scale != null || slide != null || changeSize != null }
+    val hasDrawEffect = enter.data.hasDrawEffect || exit.data.hasDrawEffect
+    val hasExitAnimation = exit.data.hasEffects
 
     val child = if (visible || keepMounted.value) content() else null
 
@@ -135,28 +153,46 @@ class AnimatedVisibility(
                 observer = sizeSettlement,
                 playback = playback,
             )
+    val bindsHeldEnter = releaseHeldEnter != null && hasDrawEffect
+    val canPlayHeldEnter = child != null && (bindsHeldEnter || size != null)
 
     useEffect(Unit) { onCleanup { settlement.unmount() } }
 
     // Public generations follow visible; the internal AfterExit -> BeforeEnter reset is silent.
     useEffect(transition) {
-      sizeSettlement.commitInitialState(initiallyEntered)
+      sizeSettlement.commitInitialState(initiallyEntered || (visible && child == null))
       val initialCommit = settlement.commit(visible, onSettled, context)
       // An opted-in initial enter is a real generation, reported like any later one.
-      if (initialCommit && entersInitially) settlement.restart()
-      // Render snapshots exclude queued updates; committed intent must override them.
-      if (visible) keepMounted.update(true)
+      if (initialCommit) {
+        // A layout's effects can run before its tree attaches, so its motion waits for the mount.
+        val holds = entersInitially && transition.state.hasAnimator
+        if (holds) driver.hold()
+        visibilityState.initialEnterHeld = holds
+        if (entersInitially) settlement.restart()
+      }
+      // Render snapshots exclude queued updates; committed intent must override them. A held enter
+      // hasn't shown anything to retain.
+      if (visibilityState.initialEnterHeld != true) {
+        if (visible) keepMounted.update(true)
+      } else if (!visible) {
+        // Hidden before it played: drop it rather than exit content that never showed.
+        visibilityState.initialEnterHeld = false
+        driver.release()
+      } else if (!canPlayHeldEnter) {
+        transition.state.finish()
+        releaseHeldEnter?.invoke()
+      }
       val reportSettled = report@{
         if (transition.state.targetState != targetState) return@report
-        val paintSettled =
+        val drawSettled =
             targetState == EnterExitState.BeforeEnter ||
                 (!visible && !hasExitAnimation) ||
                 !transition.state.hasAnimator
         // An exiting child can still overflow after settling, until its removal mounts.
         sizeSettlement.setContentTransitionActive(
-            size != null && (targetState == EnterExitState.AfterExit || !paintSettled),
+            size != null && (targetState == EnterExitState.AfterExit || !drawSettled),
         )
-        if (!paintSettled || (size != null && !sizeSettlement.isSettledFor(targetState))) {
+        if (!drawSettled || (size != null && !sizeSettlement.isSettledFor(targetState))) {
           return@report
         }
         if (!visible) {
@@ -166,7 +202,13 @@ class AnimatedVisibility(
         settlement.complete()
       }
       transition.state.onStateSettled = reportSettled
-      sizeSettlement.onChanged = reportSettled
+      sizeSettlement.onChanged =
+          if (releaseHeldEnter != null && visibilityState.initialEnterHeld == true) {
+            {
+              releaseHeldEnter()
+              reportSettled()
+            }
+          } else reportSettled
       reportSettled()
       onCleanup {
         transition.state.onStateSettled = null
@@ -177,21 +219,54 @@ class AnimatedVisibility(
     if (child == null) {
       return null
     }
+    val wrapperStyle =
+        sizeSettlement.applySizeStyle(Style.alignSelf(YogaAlign.FLEX_START) + style, size)
     return applyEnterExitContent(
         progresses,
         transition,
         enter.data,
         exit.data,
-        sizeSettlement.applySizeStyle(Style.alignSelf(YogaAlign.FLEX_START) + style, size),
+        if (bindsHeldEnter) {
+          wrapperStyle.onMount("releaseHeldEnter", driver, releaseHeldEnter)
+        } else {
+          wrapperStyle
+        },
         child,
     )
   }
 }
 
+/** Runs [block] each time the view mounts, and again when [key] changes. */
+@ExperimentalLithoApi
+private fun Style.onMount(name: String, key: Any, block: () -> Unit): Style =
+    onBindViewWithDescription({ name }, key) {
+      block()
+      onUnbind {}
+    }
+
+@ExperimentalLithoApi
+private val TransitionData.hasDrawEffect: Boolean
+  get() = fade != null || scale != null || slide != null
+
+@ExperimentalLithoApi
+private val TransitionData.hasEffects: Boolean
+  get() = hasDrawEffect || changeSize != null
+
 @Hook
-private fun ComponentScope.useVisibilitySettlement(
-    visible: Boolean,
-): AnimationSettlement<Boolean> = getUpdatedState { AnimationSettlement(visible) }
+private fun ComponentScope.useVisibilityState(visible: Boolean): VisibilityState = getUpdatedState {
+  VisibilityState(visible)
+}
+
+private class VisibilityState(initiallyVisible: Boolean) {
+  val settlement = AnimationSettlement(initiallyVisible)
+  val sizeSettlement = ContainerSizeSettlement(entered = false)
+
+  /**
+   * Whether the initial enter waits for its content to mount. Layouts resolved before the first
+   * commit (`null`) also carry its release signal. Also read during resolve.
+   */
+  @Volatile var initialEnterHeld: Boolean? = null
+}
 
 /**
  * The size of an animated container's enter/exit content, or null when neither [enterData] nor

@@ -65,7 +65,9 @@ Drive `AnimatedVisibility` with a `visible` boolean. When `visible` flips to `tr
 
 The initial content (visible on first mount) appears without an enter animation by default, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount, and a size effect grows back from the size on screen. While the content is shown, a change in its size is followed at once; only entering and exiting animate it.
 
-Set `animateInitialEnter = true` to play the initial enter transition. The first committed render chooses this policy; changing the flag after mount has no effect. A new container lifetime replays the opted-in entrance.
+Set `animateInitialEnter = true` to play the initial enter transition. It starts when the content mounts, so content laid out before it's shown, such as a prefetched list item, still animates. The first committed render chooses this policy; changing the flag after mount has no effect. A new container lifetime replays the opted-in entrance.
+
+If `visible` is `true` and the content builder returns `null` on the first commit, a child that arrives while `visible` stays `true` appears at rest. To animate its arrival, drive visibility from the content, as in `visible = content != null`.
 
 The `style` applies to the container, so its background and padding fade, scale and slide with the content.
 

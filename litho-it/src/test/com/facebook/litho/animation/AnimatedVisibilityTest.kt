@@ -35,6 +35,7 @@ import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.view.viewTag
 import com.facebook.rendercore.ms
 import com.facebook.rendercore.px
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
@@ -578,15 +579,212 @@ class AnimatedVisibilityTest {
     }
   }
 
-  private fun renderAfterResolves(vararg roots: Component): TestLithoView {
+  @Test
+  fun `initial fade promoted before attach starts when it mounts, even if a later layout disables it`() {
+    for (laterAnimateInitialEnter in listOf(true, false)) {
+      val settled = mutableListOf<Boolean>()
+      val testView = renderAfterDetachedPromotion(
+          initialEnter(visible = true),
+          initialEnter(
+              visible = true,
+              animateInitialEnter = laterAnimateInitialEnter,
+              onSettled = { settled.add(it) },
+          ),
+      ) {
+        assertThat(settled).isEmpty()
+      }
+      assertThat(wrapperAlpha(testView)).isEqualTo(0f)
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(settled).containsExactly(true)
+      testView.release()
+    }
+  }
+
+  @Test
+  fun `initial fade and expand promoted before attach start together when mounted`() {
+    val enter = fadeIn(linearFade) + expandVertically(tween(1_000.ms, easing = Easing.Linear))
+    val settled = mutableListOf<Boolean>()
+    val testView = renderAfterDetachedPromotion(
+        initialEnter(visible = true, enter = enter, onSettled = { settled.add(it) }),
+    ) {
+      assertThat(settled).isEmpty()
+    }
+    assertThat(testView.lithoView.height).isZero()
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+    assertThat(testView.lithoView.height).isBetween(20, 30)
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(settled).containsExactly(true)
+  }
+
+  @Test
+  fun `initial enter hidden before mount is dropped without an exit`() {
+    val settled = mutableListOf<Boolean>()
+    val testView = renderAfterDetachedPromotion(
+        initialEnter(visible = true),
+        initialEnter(visible = false, onSettled = { settled.add(it) }),
+    ) {
+      assertThat(settled).containsExactly(false)
+    }
+    assertThat(testView.findComponent(Marker::class)).isNull()
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+
+    testView.setRoot(initialEnter(visible = true, onSettled = { settled.add(it) }))
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+    animationRule.advanceBy(500.ms)
+    assertThat(settled).containsExactly(false, true)
+  }
+
+  @Test
+  fun `initial enter that a later layout can't start settles before mount, then stays at rest`() {
+    val cannotStart: List<(((Boolean) -> Unit)) -> Component> = listOf(
+        { onSettled ->
+          initialEnter(
+              visible = true,
+              enter = EnterTransition.None,
+              exit = ExitTransition.None,
+              onSettled = onSettled,
+          )
+        },
+        { onSettled -> initialEnter(visible = true, hasContent = false, onSettled = onSettled) },
+    )
+    for (later in cannotStart) {
+      val settled = mutableListOf<Boolean>()
+      val testView = renderAfterDetachedPromotion(
+          initialEnter(visible = true),
+          later { settled.add(it) },
+      ) {
+        assertThat(settled).containsExactly(true)
+      }
+      assertThat(animationRule.hasScheduledFrames()).isFalse()
+
+      testView.setRoot(initialEnter(visible = true, onSettled = { settled.add(it) }))
+      lithoTestRule.idle()
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(animationRule.hasScheduledFrames()).isFalse()
+      assertThat(settled).containsExactly(true)
+      testView.release()
+    }
+  }
+
+  @Test
+  fun `visible first commit without content skips the initial enter`() {
+    val enter = fadeIn(linearFade) + expandVertically(tween(1_000.ms, easing = Easing.Linear))
+    val settled = mutableListOf<Boolean>()
+    val testView = renderAfterDetachedPromotion(
+        initialEnter(
+            visible = true,
+            enter = enter,
+            hasContent = false,
+            onSettled = { settled.add(it) },
+        ),
+        initialEnter(visible = true, enter = enter, onSettled = { settled.add(it) }),
+    ) {
+      assertThat(settled).containsExactly(true)
+    }
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+    assertThat(settled).containsExactly(true)
+  }
+
+  /**
+   * Lays out and promotes each of [roots] off the main thread while detached, then attaches the
+   * last. Nothing may tick in between.
+   */
+  private fun renderAfterDetachedPromotion(
+      vararg roots: Component,
+      whileDetached: () -> Unit,
+  ): TestLithoView {
     val tree = ComponentTree.create(lithoTestRule.context).build()
+    for (root in roots) {
+      resolveInBackground(tree, root)
+      lithoTestRule.idle()
+    }
+    animationRule.advanceBy(2_000.ms)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+    whileDetached()
+    return lithoTestRule
+        .render(componentTree = tree, widthPx = 100) { roots.last() }
+        .also { lithoTestRule.idleAndLayout() }
+  }
+
+  @Test
+  fun `initial fade survives a newer resolve that chose its binders before the first commit`() {
+    val tree = ComponentTree.create(lithoTestRule.context).build()
+    resolveInBackground(tree, initialEnter(visible = true))
+    val renderingContent = CountDownLatch(1)
+    val finishRender = CountDownLatch(1)
+    val settled = mutableListOf<Boolean>()
+    var renders = 0
+    val newer = startResolveInBackground(
+        tree,
+        initialEnter(
+            visible = true,
+            animateInitialEnter = false,
+            onSettled = { settled.add(it) },
+            onContent = { renders++ },
+            // Runs after the container's render chose its binders.
+            onContentRender = {
+              renderingContent.countDown()
+              check(finishRender.await(10, TimeUnit.SECONDS))
+            },
+        ),
+    )
+    try {
+      check(renderingContent.await(10, TimeUnit.SECONDS))
+      // Promotes the first layout, committing its initial enter, while the newer resolve waits.
+      lithoTestRule.idle()
+      assertThat(tree.mainThreadLayoutState).isNotNull()
+    } finally {
+      finishRender.countDown()
+    }
+    newer.get(10, TimeUnit.SECONDS)
+    lithoTestRule.idle()
+    animationRule.advanceBy(2_000.ms)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+    assertThat(settled).isEmpty()
+
+    val testView = attach(tree)
+    assertThat(wrapperAlpha(testView)).isEqualTo(0f)
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(settled).containsExactly(true)
+    // The hold needs no re-render: the newer layout already carried the release binder.
+    assertThat(renders).isEqualTo(1)
+  }
+
+  private fun resolveInBackground(tree: ComponentTree, root: Component) {
+    startResolveInBackground(tree, root).get(10, TimeUnit.SECONDS)
+  }
+
+  private fun startResolveInBackground(tree: ComponentTree, root: Component): FutureTask<Unit> {
     val width = MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY)
     val height = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-    for (root in roots) {
-      val resolve = FutureTask { tree.setRootAndSizeSpecSync(root, width, height) }
-      Thread(resolve).start()
-      resolve.get(10, TimeUnit.SECONDS)
-    }
+    val resolve = FutureTask { tree.setRootAndSizeSpecSync(root, width, height) }
+    Thread(resolve).start()
+    return resolve
+  }
+
+  /** Attaches [tree] as laid out, without setting a new root. */
+  private fun attach(tree: ComponentTree): TestLithoView =
+      lithoTestRule
+          .createTestLithoView(componentTree = tree, widthPx = 100)
+          .attachToWindow()
+          .measure()
+          .layout()
+
+  private fun renderAfterResolves(vararg roots: Component): TestLithoView {
+    val tree = ComponentTree.create(lithoTestRule.context).build()
+    for (root in roots) resolveInBackground(tree, root)
     return lithoTestRule
         .render(componentTree = tree, widthPx = 100) { roots.last() }
         .also { lithoTestRule.idleAndLayout() }
@@ -599,22 +797,25 @@ class AnimatedVisibilityTest {
       visible: Boolean,
       animateInitialEnter: Boolean = true,
       enter: EnterTransition = fadeIn(linearFade),
+      exit: ExitTransition = fadeOut(linearFade),
       onSettled: ((Boolean) -> Unit)? = null,
       playback: AnimationPlayback? = null,
+      hasContent: Boolean = true,
       onContent: () -> Unit = {},
+      onContentRender: () -> Unit = {},
   ): Component = Column {
     child(
         AnimatedVisibility(
             visible = visible,
             enter = enter,
-            exit = fadeOut(linearFade),
+            exit = exit,
             style = Style.viewTag(WRAPPER_TAG),
             onSettled = onSettled,
             animateInitialEnter = animateInitialEnter,
             playback = playback,
         ) {
           onContent()
-          Marker()
+          if (hasContent) Marker(onContentRender) else null
         },
     )
   }
@@ -633,8 +834,11 @@ class AnimatedVisibilityTest {
         )
       }
 
-  private class Marker : KComponent() {
-    override fun ComponentScope.render(): Component = Row(style = Style.width(50.px).height(50.px))
+  private class Marker(private val onRender: () -> Unit = {}) : KComponent() {
+    override fun ComponentScope.render(): Component {
+      onRender()
+      return Row(style = Style.width(50.px).height(50.px))
+    }
   }
 
   companion object {
