@@ -256,11 +256,14 @@ Wrap content that used `appearFrom` or `disappearTo` in an [`AnimatedVisibility`
 child(
     AnimatedVisibility(
         visible = shown,
+        animateInitialEnter = true,
         enter = fadeIn() + expandVertically(),
         exit = fadeOut() + shrinkVertically(),
     ) {
       Row(style = Style.width(80.dp).height(80.dp))
     })
 ```
+
+Enable `animateInitialEnter` for `appearFrom` to preserve initial appearance. A `disappearTo`-only transition can keep the default `false`.
 
 [Migrating from Transitions](../transitions/migrating-from-transitions.mdx#appear-and-disappear) lists the enter and exit animation for each property.

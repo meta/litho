@@ -30,6 +30,7 @@ import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.testing.LithoAnimationTestRule
 import com.facebook.litho.testing.LithoTestRule
+import com.facebook.litho.testing.TestLithoView
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.view.viewTag
 import com.facebook.rendercore.ms
@@ -385,6 +386,237 @@ class AnimatedVisibilityTest {
     animationRule.advanceBy(1_000.ms)
     assertThat(testView.findComponent(Marker::class)).isNull()
     assertThat(settled).isEmpty()
+  }
+
+  @Test
+  fun `initial enter animates from the enter values and reports once, in a single render`() {
+    val settled = mutableListOf<Boolean>()
+    var renders = 0
+    val testView = lithoTestRule.render {
+      initialEnter(visible = true, onSettled = { settled.add(it) }) { renders++ }
+    }
+    lithoTestRule.idle()
+    // Mounted at the enter's initial values, before the first frame runs.
+    assertThat(wrapperAlpha(testView)).isEqualTo(0f)
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+    assertThat(settled).isEmpty()
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(settled).containsExactly(true)
+    assertThat(renders).isEqualTo(1)
+  }
+
+  @Test
+  fun `initial enter without enter effects reports without motion`() {
+    val settled = mutableListOf<Boolean>()
+    lithoTestRule.render {
+      initialEnter(visible = true, enter = EnterTransition.None, onSettled = { settled.add(it) })
+    }
+    lithoTestRule.idle()
+    // Settlement delivery needs a frame; no motion runs.
+    animationRule.runNextFrame()
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+    assertThat(settled).containsExactly(true)
+  }
+
+  @Test
+  fun `initial enter does nothing for content hidden on the first mount`() {
+    val settled = mutableListOf<Boolean>()
+    val testView = lithoTestRule.render {
+      initialEnter(visible = false, onSettled = { settled.add(it) })
+    }
+    lithoTestRule.idle()
+    assertThat(testView.findComponent(Marker::class)).isNull()
+    assertThat(settled).isEmpty()
+
+    testView.setRoot(initialEnter(visible = true, onSettled = { settled.add(it) }))
+    animationRule.advanceBy(500.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+    animationRule.advanceBy(500.ms)
+    assertThat(settled).containsExactly(true)
+  }
+
+  @Test
+  fun `initial enter set after mount has no effect`() {
+    val testView = lithoTestRule.render {
+      initialEnter(visible = true, animateInitialEnter = false)
+    }
+    lithoTestRule.idle()
+    testView.setRoot(initialEnter(visible = true))
+    lithoTestRule.idle()
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+  }
+
+  @Test
+  fun `hiding during the initial enter exits from the current value`() {
+    val settled = mutableListOf<Boolean>()
+    val testView = lithoTestRule.render {
+      initialEnter(visible = true, onSettled = { settled.add(it) })
+    }
+    animationRule.advanceBy(500.ms)
+    val midEnter = wrapperAlpha(testView)
+    testView.setRoot(initialEnter(visible = false, onSettled = { settled.add(it) }))
+    animationRule.advanceBy(100.ms)
+    assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(midEnter)
+    animationRule.advanceBy(1_000.ms)
+    lithoTestRule.idle()
+    assertThat(testView.findComponent(Marker::class)).isNull()
+    assertThat(settled).containsExactly(false)
+  }
+
+  @Test
+  fun `initial enter expands from nothing`() {
+    val testView = lithoTestRule.render {
+      AnimatedVisibility(
+          visible = true,
+          enter = expandVertically(tween(1_000.ms, easing = Easing.Linear)),
+          style = Style.viewTag(WRAPPER_TAG),
+          animateInitialEnter = true,
+      ) {
+        Marker()
+      }
+    }
+    lithoTestRule.idleAndLayout()
+    // Nothing is visible yet, but the entrance still mounts, which starts the animation.
+    assertThat(testView.lithoView.height).isEqualTo(0)
+    animationRule.advanceBy(500.ms)
+    assertThat(testView.lithoView.height).isBetween(20, 30)
+    animationRule.advanceBy(1_000.ms)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG)).height).isEqualTo(50)
+  }
+
+  @Test
+  fun `initial fade and size enter follow the first committed render`() {
+    val enter = fadeIn(linearFade) + expandVertically(tween(1_000.ms, easing = Easing.Linear))
+    for (visibleBeforeMount in listOf(false, true)) {
+      val settled = mutableListOf<Boolean>()
+      val testView = renderAfterResolves(
+          initialEnter(visibleBeforeMount, animateInitialEnter = false, enter = enter),
+          initialEnter(visible = true, enter = enter, onSettled = { settled.add(it) }),
+      )
+      assertThat(testView.lithoView.height).isZero()
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isGreaterThan(0f).isLessThan(1f)
+      assertThat(testView.lithoView.height).isBetween(20, 30)
+      assertThat(settled).isEmpty()
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(testView.lithoView.height).isEqualTo(50)
+      assertThat(settled).containsExactly(true)
+
+      testView.setRoot(initialEnter(visible = true, animateInitialEnter = false, enter = enter))
+      lithoTestRule.idleAndLayout()
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(testView.lithoView.height).isEqualTo(50)
+      assertThat(animationRule.hasScheduledFrames()).isFalse()
+      testView.release()
+    }
+  }
+
+  @Test
+  fun `initial fade and size enter disabled before commit stay at rest`() {
+    val enter = fadeIn(linearFade) + expandVertically(tween(1_000.ms, easing = Easing.Linear))
+    val settled = mutableListOf<Boolean>()
+    val testView = renderAfterResolves(
+        initialEnter(visible = true, enter = enter),
+        initialEnter(
+            visible = true,
+            animateInitialEnter = false,
+            enter = enter,
+            onSettled = { settled.add(it) },
+        ),
+    )
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+    animationRule.advanceBy(1_000.ms)
+    assertThat(settled).isEmpty()
+
+    testView.setRoot(initialEnter(visible = true, enter = enter))
+    lithoTestRule.idleAndLayout()
+    assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+    assertThat(testView.lithoView.height).isEqualTo(50)
+    assertThat(animationRule.hasScheduledFrames()).isFalse()
+  }
+
+  @Test
+  fun `equal-endpoint initial enter preserves keyframes and timing while paused`() {
+    val specs = listOf(
+        keyframes<Float>(1_000.ms) { 0.5f at 500.ms } to 0.5f,
+        tween<Float>(duration = 1_000.ms) to 1f,
+        tween<Float>(duration = 0.ms, delay = 1_000.ms) to 1f,
+    )
+    for ((spec, midpointAlpha) in specs) {
+      val settled = mutableListOf<Boolean>()
+      val playback = AnimationPlayback(false)
+      val testView = lithoTestRule.render {
+        initialEnter(
+            visible = true,
+            enter = fadeIn(spec, initialAlpha = 1f),
+            onSettled = { settled.add(it) },
+            playback = playback,
+        )
+      }
+      lithoTestRule.idle()
+      animationRule.advanceBy(2_000.ms)
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(settled).isEmpty()
+      assertThat(animationRule.hasScheduledFrames()).isFalse()
+
+      playback.play()
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isEqualTo(midpointAlpha)
+      assertThat(settled).isEmpty()
+      animationRule.advanceBy(500.ms)
+      assertThat(wrapperAlpha(testView)).isEqualTo(1f)
+      assertThat(settled).containsExactly(true)
+      assertThat(animationRule.hasScheduledFrames()).isFalse()
+      testView.release()
+    }
+  }
+
+  private fun renderAfterResolves(vararg roots: Component): TestLithoView {
+    val tree = ComponentTree.create(lithoTestRule.context).build()
+    val width = MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY)
+    val height = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+    for (root in roots) {
+      val resolve = FutureTask { tree.setRootAndSizeSpecSync(root, width, height) }
+      Thread(resolve).start()
+      resolve.get(10, TimeUnit.SECONDS)
+    }
+    return lithoTestRule
+        .render(componentTree = tree, widthPx = 100) { roots.last() }
+        .also { lithoTestRule.idleAndLayout() }
+  }
+
+  private fun wrapperAlpha(testView: TestLithoView): Float =
+      checkNotNull(testView.findViewWithTagOrNull(WRAPPER_TAG)).alpha
+
+  private fun initialEnter(
+      visible: Boolean,
+      animateInitialEnter: Boolean = true,
+      enter: EnterTransition = fadeIn(linearFade),
+      onSettled: ((Boolean) -> Unit)? = null,
+      playback: AnimationPlayback? = null,
+      onContent: () -> Unit = {},
+  ): Component = Column {
+    child(
+        AnimatedVisibility(
+            visible = visible,
+            enter = enter,
+            exit = fadeOut(linearFade),
+            style = Style.viewTag(WRAPPER_TAG),
+            onSettled = onSettled,
+            animateInitialEnter = animateInitialEnter,
+            playback = playback,
+        ) {
+          onContent()
+          Marker()
+        },
+    )
   }
 
   private fun wrapped(visible: Boolean, exit: ExitTransition = fadeOut(linearFade)): Component =

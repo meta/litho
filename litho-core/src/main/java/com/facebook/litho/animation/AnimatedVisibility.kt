@@ -43,6 +43,8 @@ import kotlin.math.abs
  * is the "container-owned retention" model — the same one Jetpack Compose uses by keeping exiting
  * content in composition. No `DisappearingHost` / rendercore machinery is involved.
  *
+ * Content that is visible from the start appears at rest, unless [animateInitialEnter] is set.
+ *
  * ```kotlin
  * child(AnimatedVisibility(visible = show) { Text(text = "Hello") })
  *
@@ -60,10 +62,14 @@ import kotlin.math.abs
  * @param style Style applied to the animation wrapper.
  * @param label Debug label for the underlying transition.
  * @param onSettled Called asynchronously for the latest committed [visible] value after owned
- *   effects settle. For hidden content, removal is requested first. Initial content is silent. Uses
- *   the latest committed callback; nested animations are excluded. Does not guarantee unmount or
- *   draw.
+ *   effects settle. For hidden content, removal is requested first. Initial content reports only
+ *   when [visible] and [animateInitialEnter] are both true. Uses the latest committed callback;
+ *   nested animations are excluded. Does not guarantee unmount or draw.
  * @param playback Optional durable control of all retained enter and exit animations.
+ * @param animateInitialEnter Whether the [enter] animation plays when content that is visible from
+ *   the start first mounts. Defaults to false: initial content appears at rest. Applies to the
+ *   initial mount of each container lifetime: removing the container and adding a new one replays
+ *   [enter] when enabled. Later entrances always animate; changing this after mount has no effect.
  * @param content Builder for the child component to animate.
  */
 @ExperimentalLithoApi
@@ -75,6 +81,7 @@ class AnimatedVisibility(
     private val label: String = "AnimatedVisibility",
     private val onSettled: ((Boolean) -> Unit)? = null,
     private val playback: AnimationPlayback? = null,
+    private val animateInitialEnter: Boolean = false,
     private val content: ComponentScope.() -> Component?,
 ) : KComponent() {
 
@@ -82,10 +89,13 @@ class AnimatedVisibility(
     // Set to true only by a committed visible render: an earlier resolve may be discarded.
     val keepMounted = useState { false }
     val settlement = useVisibilitySettlement(visible)
-    val sizeSettlement = useContainerSizeSettlement(entered = visible)
+    val entersInitially = animateInitialEnter && visible
+    val initiallyEntered = visible && !entersInitially
+    // Initial size-entry policy belongs to the first committed render.
+    val sizeSettlement = useContainerSizeSettlement(entered = false)
 
     // Map the Boolean `visible` prop to the three-state lifecycle:
-    // - BeforeEnter: never been visible (keepMounted false, visible false)
+    // - BeforeEnter: hidden, with no retained content (keepMounted false, visible false)
     // - Visible: currently visible
     // - AfterExit: was visible, now exiting (keepMounted still true from enter)
     val targetState =
@@ -95,7 +105,13 @@ class AnimatedVisibility(
           else -> EnterExitState.BeforeEnter
         }
 
-    val transition = useAnimationGroup(targetState, label = label, playback = playback)
+    val transition = useAnimationGroup(
+        targetState,
+        initialState = if (entersInitially) EnterExitState.BeforeEnter else targetState,
+        label = label,
+        playback = playback,
+        onSettled = null,
+    )
 
     // Allocate effect slots unconditionally (before the unmount guard) so the slot count is stable.
     val progresses = buildEnterExitProgresses(transition, enter.data, exit.data)
@@ -105,9 +121,9 @@ class AnimatedVisibility(
 
     val child = if (visible || keepMounted.value) content() else null
 
-    // Content shown since creation, or re-shown mid-exit, doesn't expand from the enter
-    // transition's initial size; content entering does, until its first size mounts. Only content
-    // laid out in a container has a size to wait on.
+    // Content shown since creation without an initial enter, or re-shown mid-exit, doesn't expand
+    // from the enter transition's initial size; content entering does, until its first size mounts.
+    // Only content laid out in a container has a size to wait on.
     val size =
         if (child == null) null
         else
@@ -115,7 +131,7 @@ class AnimatedVisibility(
                 target = targetState,
                 enterData = enter.data,
                 exitData = exit.data,
-                entering = visible && sizeSettlement.isEntering,
+                entering = visible && sizeSettlement.isEnteringForInitialState(initiallyEntered),
                 observer = sizeSettlement,
                 playback = playback,
             )
@@ -124,7 +140,10 @@ class AnimatedVisibility(
 
     // Public generations follow visible; the internal AfterExit -> BeforeEnter reset is silent.
     useEffect(transition) {
-      settlement.commit(visible, onSettled, context)
+      sizeSettlement.commitInitialState(initiallyEntered)
+      val initialCommit = settlement.commit(visible, onSettled, context)
+      // An opted-in initial enter is a real generation, reported like any later one.
+      if (initialCommit && entersInitially) settlement.restart()
       // Render snapshots exclude queued updates; committed intent must override them.
       if (visible) keepMounted.update(true)
       val reportSettled = report@{

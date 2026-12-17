@@ -411,7 +411,8 @@ Control and diagnostics require the main thread. `state` records desired playbac
 observable: reading it in render, layout, an effect or a binder updates that scope on `play()` or
 `pause()`, so a Pause/Resume label needs no extra state. A controller nobody reads causes no
 renders. `isRunning` reports actual activity after a frame has started. Initial targets remain
-silent. Genuine no-motion target changes still settle asynchronously while paused; timed work
+silent, except an initial `AnimatedVisibility` entrance with `animateInitialEnter = true`.
+Genuine no-motion target changes still settle asynchronously while paused; timed work
 and snaps to a different value wait for play or finite owner finish.
 
 Pass the same controller explicitly to value hooks, finite or infinite groups, and animated

@@ -85,12 +85,15 @@ Use `spring()` or `tween()` instead only when changing the motion is intended.
 child(
     AnimatedVisibility(
         visible = shown,
+        animateInitialEnter = true,
         enter = fadeIn(compatSpring()),
         exit = fadeOut(compatSpring()),
     ) {
       Row(style = Style.width(80.dp).height(80.dp))
     })
 ```
+
+Set `animateInitialEnter = true` when migrating `appearFrom` to preserve initial appearance. A `disappearTo`-only transition can keep the default `false`.
 
 | Legacy property | Enter | Exit |
 | :-- | :-- | :-- |

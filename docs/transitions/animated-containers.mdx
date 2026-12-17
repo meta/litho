@@ -63,7 +63,9 @@ Drive `AnimatedVisibility` with a `visible` boolean. When `visible` flips to `tr
 ```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/AnimatedVisibilityDemoComponent.kt start=visibility_example_start end=visibility_example_end
 ```
 
-The initial content (visible on first render) appears without an enter animation, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount, and a size effect grows back from the size on screen. While the content is shown, a change in its size is followed at once; only entering and exiting animate it.
+The initial content (visible on first mount) appears without an enter animation by default, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount, and a size effect grows back from the size on screen. While the content is shown, a change in its size is followed at once; only entering and exiting animate it.
+
+Set `animateInitialEnter = true` to play the initial enter transition. The first committed render chooses this policy; changing the flag after mount has no effect. A new container lifetime replays the opted-in entrance.
 
 The `style` applies to the container, so its background and padding fade, scale and slide with the content.
 
@@ -102,7 +104,9 @@ AnimatedContent(
 ) { PageContent(it) }
 ```
 
-Initial content is silent. A change of `visible` or `contentKey` notifies asynchronously on the main thread after animation invalidations flush, even without motion. Delivery uses the latest committed listener. A transition superseded before delivery, or a container unmounted before delivery, produces no notification for that transition.
+Initial content is silent unless `AnimatedVisibility` first mounts visible with `animateInitialEnter = true`. That initial entrance notifies too, even without motion. A change of `visible` or `contentKey` notifies asynchronously on the main thread after animation invalidations flush, even without motion. Delivery uses the latest committed listener. A transition superseded before delivery, or a container unmounted before delivery, produces no notification for that transition.
+
+Explicit durations, delays, and keyframes between equal endpoints still count as work; a timed initial entrance waits while playback is paused.
 
 For `A -> B -> C`, C also waits for any still-exiting A content. Updating the payload under the same `contentKey` preserves content identity and animation progress, and creates another notification only when a `sizeTransform` moves the container. An outstanding completion receives the latest committed payload, including updates made after completion was queued. Callback-driven payload refreshes therefore do not produce more no-motion callbacks.
 
