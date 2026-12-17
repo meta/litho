@@ -79,7 +79,8 @@ class AnimatedVisibility(
 ) : KComponent() {
 
   override fun ComponentScope.render(): Component? {
-    val keepMounted = useState { visible }
+    // Set to true only by a committed visible render: an earlier resolve may be discarded.
+    val keepMounted = useState { false }
     val settlement = useVisibilitySettlement(visible)
     val sizeSettlement = useContainerSizeSettlement(entered = visible)
 

@@ -20,6 +20,7 @@ import android.view.View.MeasureSpec
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentHost
 import com.facebook.litho.ComponentScope
+import com.facebook.litho.ComponentTree
 import com.facebook.litho.KComponent
 import com.facebook.litho.Style
 import com.facebook.litho.annotations.ExperimentalLithoApi
@@ -33,6 +34,8 @@ import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.view.viewTag
 import com.facebook.rendercore.ms
 import com.facebook.rendercore.px
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -353,6 +356,36 @@ class AnimatedVisibilityTest {
             assertThat(checkNotNull(layout.reflowCaptures).hasUnsettledSize).isFalse()
             assertThat(testView.lithoView.height).isZero()
           }
+
+  @Test
+  fun `content hidden by the first committed render never mounts after a discarded visible resolve`() {
+    val settled = mutableListOf<Boolean>()
+    fun container(visible: Boolean): Component = Column {
+      child(
+          AnimatedVisibility(
+              visible = visible,
+              exit = ExitTransition.None,
+              onSettled = { settled.add(it) },
+          ) {
+            Marker()
+          },
+      )
+    }
+    val tree = ComponentTree.create(lithoTestRule.context).build()
+    val sizeSpec = MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY)
+    val resolve = FutureTask {
+      tree.setRootAndSizeSpecSync(container(visible = true), sizeSpec, sizeSpec)
+    }
+    Thread(resolve).start()
+    resolve.get(10, TimeUnit.SECONDS)
+
+    val testView = lithoTestRule.render(componentTree = tree) { container(visible = false) }
+    assertThat(testView.findComponent(Marker::class)).isNull()
+    lithoTestRule.idle()
+    animationRule.advanceBy(1_000.ms)
+    assertThat(testView.findComponent(Marker::class)).isNull()
+    assertThat(settled).isEmpty()
+  }
 
   private fun wrapped(visible: Boolean, exit: ExitTransition = fadeOut(linearFade)): Component =
       Column {
