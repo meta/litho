@@ -199,16 +199,29 @@ class AnimationGroupSnapshotRaceTest {
   }
 
   @Test
-  fun slotValue_readsPropFallbackBeforeCommit_thenCommittedValue() {
+  fun slotValue_readsInitialFallbackBeforeCommit_thenCommittedValue() {
     val state = newState()
-    // The proxy handed back during render derives its pre-commit fallback from the descriptor and
-    // reads it until the slot is committed — render never touches the runtime.
-    val proxy = SlotValue(state, slot = 0, floatDesc(0, target = 7f))
+    val descriptor = AnimationDescriptor<Boolean, Float>(
+        slot = 0,
+        typeConverter = FloatTypeConverter,
+        transitionSpec = { snap() },
+        targetValueByState = { if (it) 7f else 5f },
+        label = "fade",
+    )
+    val proxy = SlotValue(state, slot = 0, descriptor, initialState = true)
     assertThat(proxy.value).isEqualTo(7f)
 
-    // After commit, the proxy reads the committed AnimatedValue (initialised from the description's
-    // target at the settled state), not the fallback.
-    state.commit(declaration(floatDesc(0, target = 5f)))
+    state.commit(
+        AnimationGroupRecord(
+            targetValue = false,
+            descriptors = listOf(descriptor),
+            initialValue = true,
+        ),
+    )
+    assertThat(state.currentState).isTrue()
+    assertThat(proxy.value).isEqualTo(7f)
+    state.retarget()
+    animationRule.runNextFrame()
     assertThat(proxy.value).isEqualTo(5f)
   }
 

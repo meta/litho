@@ -64,6 +64,21 @@ fun <S> ComponentScope.useAnimationGroup(
     label: String = "transition",
     playback: AnimationPlayback? = null,
     onSettled: ((S) -> Unit)? = null,
+): AnimationGroup<S> =
+    useAnimationGroup(targetState, initialState = targetState, label, playback, onSettled)
+
+/**
+ * Like the public [useAnimationGroup], but the first commit starts at [initialState] and animates
+ * to [targetState] when they differ.
+ */
+@ExperimentalLithoApi
+@Hook
+internal fun <S> ComponentScope.useAnimationGroup(
+    targetState: S,
+    initialState: S,
+    label: String,
+    playback: AnimationPlayback?,
+    onSettled: ((S) -> Unit)?,
 ): AnimationGroup<S> {
   val baseHookKey = animationHookKey()
   val lithoTree = context.lithoTree ?: error("useAnimationGroup must be called within a LithoTree")
@@ -80,7 +95,7 @@ fun <S> ComponentScope.useAnimationGroup(
     )
   }
 
-  val group = AnimationGroup(groupState, targetState, resourceResolver)
+  val group = AnimationGroup(groupState, targetState, resourceResolver, initialState)
   val completionContext = context
 
   // Commit this render's immutable declaration into the runtime, creating the long-lived

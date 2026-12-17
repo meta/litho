@@ -268,10 +268,10 @@ internal interface ContainerSizeObserver {
  * consults it only while it declares a size, so a size that hasn't mounted yet, or was let go and
  * not mounted again, is still to come.
  *
- * It also tells its owner whether the container still [isEntering]: from creation, unless created
- * [entered], until the first size mounts, and again after [reenter]. An owner declares the
- * entrance's initial size until then, so it holds even when a later render commits before the
- * entering layout mounts.
+ * It also tells its owner whether the container still [isEntering]. Entry ends when the first size
+ * mounts, or is skipped by the initial policy set at creation or [commitInitialState]. [reenter]
+ * starts another entrance. An owner declares the entrance's initial size until then, so it holds
+ * even when a later render commits before the entering layout mounts.
  */
 internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver {
   private var mountedToken: Any? = NotMounted
@@ -282,10 +282,27 @@ internal class ContainerSizeSettlement(entered: Boolean) : ContainerSizeObserver
 
   // Read during resolve and layout.
   @Volatile private var hasEntered = entered
+  @Volatile private var initialStateCommitted = false
 
-  /** Whether no size has mounted since creation, or since [reenter]. */
+  /** Whether the entrance's initial size is still needed. */
   override val isEntering: Boolean
     get() = !hasEntered
+
+  /**
+   * Uses this render's initial policy until the owner commits, preserving any size already mounted.
+   *
+   * Reads [initialStateCommitted] first because [commitInitialState] writes it last.
+   */
+  fun isEnteringForInitialState(initiallyEntered: Boolean): Boolean =
+      (initialStateCommitted || !initiallyEntered) && isEntering
+
+  /** Commits the owner's initial entry policy once; later calls do nothing. */
+  @MainThread
+  fun commitInitialState(initiallyEntered: Boolean) {
+    if (initialStateCommitted) return
+    if (initiallyEntered) hasEntered = true
+    initialStateCommitted = true
+  }
 
   /** Starts a new entrance, once the content has left. */
   @MainThread

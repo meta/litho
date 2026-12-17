@@ -84,15 +84,16 @@ internal class AnimationDescriptor<S, T>(
 }
 
 /**
- * The immutable per-render record of a group: the [targetValue] this render animates toward plus
- * its ordered [descriptors]. Built by [AnimationGroup] during `render()` as a pure value — no
- * runtime, no back-reference to mutable state — and committed into [AnimationGroupState], which
- * reads its target and slot descriptors from the latest committed record. `render()` never reads
- * runtime.
+ * The immutable per-render record of a group: its [initialValue], the [targetValue] this render
+ * animates toward, and its ordered [descriptors]. Built by [AnimationGroup] during `render()` as a
+ * pure value — no runtime, no back-reference to mutable state — and committed into
+ * [AnimationGroupState], which reads its target and slot descriptors from the latest committed
+ * record. `render()` never reads runtime.
  */
 internal class AnimationGroupRecord<S>(
     val targetValue: S,
     val descriptors: List<AnimationDescriptor<S, *>>,
+    val initialValue: S = targetValue,
 )
 
 /**
@@ -194,8 +195,9 @@ internal class AnimationGroupState<S>(
       context: ComponentContext? = null,
   ) {
     validateRecord(record)
-    if (!hasCommitted) {
-      currentState = record.targetValue
+    val initialCommit = !hasCommitted
+    if (initialCommit) {
+      currentState = record.initialValue
       val slots = record.descriptors
       animatedValues = List(slots.size) { i -> createAnimatedValue(slots[i]) }
       hasCommitted = true
@@ -208,6 +210,7 @@ internal class AnimationGroupState<S>(
     }
     this.record = record
     settlement.commit(record.targetValue, onSettled, context)
+    if (initialCommit && record.initialValue != record.targetValue) settlement.restart()
   }
 
   @Suppress("UNCHECKED_CAST")
@@ -361,15 +364,16 @@ internal class AnimationGroupState<S>(
  * during `render()` needs a live handle *now* (it captures the value as a dependency and reads it
  * inside the bind phase to register read tracking). `SlotValue` is that handle: identified by
  * `(state, slot)` — equivalent to the slot's stable [StateId] but allocation-free — it reads the
- * committed [AnimatedValue] once it exists and, before the first commit, falls back to the prop's
- * resting value via the [descriptor]. Reading [value] records the read against the committed slot's
- * id (or its eventual id), the same id that [AnimatedValue] signals on each frame, so per-frame
- * updates rebind exactly this binder.
+ * committed [AnimatedValue] once it exists and, before the first commit, falls back to this
+ * render's initial value via the [descriptor]. Reading [value] records the read against the
+ * committed slot's id (or its eventual id), the same id that [AnimatedValue] signals on each frame,
+ * so per-frame updates rebind exactly this binder.
  */
 internal class SlotValue<S, T>(
     private val state: AnimationGroupState<S>,
     private val slot: Int,
     private val descriptor: AnimationDescriptor<S, T>,
+    private val initialState: S,
 ) : Value<T> {
 
   override val value: T
@@ -377,11 +381,7 @@ internal class SlotValue<S, T>(
       @Suppress("UNCHECKED_CAST") val committed = state.animatedValueAt(slot) as AnimatedValue<T>?
       // Read-track against the committed slot's id, or its eventual id before the first commit.
       StateReadRecorder.read(committed?.stateId ?: state.childStateId(slot))
-      // Until commit there is no runtime value; fall back to the prop's resting value, computed
-      // from the descriptor we already hold — no extra allocation, no runtime read. Only observed
-      // pre-commit, where state.targetState == this render's target, so it matches the committed
-      // value's initial value.
-      return committed?.currentValueRaw ?: descriptor.targetValueByState(state.targetState)
+      return committed?.currentValueRaw ?: descriptor.targetValueByState(initialState)
     }
 
   override fun equals(other: Any?): Boolean =
@@ -399,10 +399,10 @@ internal class SlotValue<S, T>(
  * Each call to [useAnimationGroup] creates a fresh `AnimationGroup` for that render, isolating
  * per-render bookkeeping (slot counter, pending descriptions) from the shared, persistent
  * [AnimationGroupState] — so concurrent resolves never race. Declaring a slot allocates no
- * [AnimatedValue] and mutates nothing here; it records a [AnimationDescriptor] (committed as an
- * [AnimationGroupRecord]) and returns a [Value] handle. It deliberately exposes no animation
- * runtime observations — settled state (`currentState`, `isRunning`) lives on [AnimationGroupState]
- * and is read from the main thread / effects, never during `render()`.
+ * [AnimatedValue] and does not mutate shared runtime state; it records a [AnimationDescriptor]
+ * (committed as an [AnimationGroupRecord]) and returns a [Value] handle. It deliberately exposes no
+ * animation runtime observations — settled state (`currentState`, `isRunning`) lives on
+ * [AnimationGroupState] and is read from the main thread / effects, never during `render()`.
  *
  * ```kotlin
  * val transition = useAnimationGroup(expanded)
@@ -432,6 +432,7 @@ internal constructor(
     /** The state that the transition is animating toward in this render (the render prop). */
     val targetState: S,
     private val resourceResolver: ResourceResolver,
+    private val initialState: S = targetState,
 ) {
 
   /**
@@ -449,7 +450,7 @@ internal constructor(
 
   /** Freezes the slots declared this render into the immutable record committed into [state]. */
   internal fun createRecord(): AnimationGroupRecord<S> =
-      AnimationGroupRecord(targetState, pendingDescriptors.toList())
+      AnimationGroupRecord(targetState, pendingDescriptors.toList(), initialState)
 
   /**
    * Animates a [Float] property as part of this transition.
@@ -535,6 +536,6 @@ internal constructor(
     val descriptor =
         AnimationDescriptor(slot, typeConverter, transitionSpec, targetValueByState, label)
     pendingDescriptors.add(descriptor)
-    return SlotValue(state, slot, descriptor)
+    return SlotValue(state, slot, descriptor, initialState)
   }
 }
