@@ -27,6 +27,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.annotation.AttrRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.view.AccessibilityDelegateCompat;
@@ -155,7 +156,7 @@ public class RCRecyclerView extends RecyclerView
   }
 
   public RCRecyclerView(
-      final Context context, final @Nullable AttributeSet attrs, final int defStyleAttr) {
+      final Context context, final @Nullable AttributeSet attrs, final @AttrRes int defStyleAttr) {
     super(context, attrs, defStyleAttr);
   }
 

@@ -22,7 +22,10 @@ import android.text.Selection;
 import android.text.Spannable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import androidx.annotation.IntDef;
 import com.facebook.rendercore.text.RCTextView;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 
 /**
  * Concrete selection handle view for start or end of selection.
@@ -44,6 +47,10 @@ public class RCSelectionHandleView extends RCHandleView {
   static final int HANDLE_TYPE_SELECTION_START = 0;
   static final int HANDLE_TYPE_SELECTION_END = 1;
 
+  @Retention(RetentionPolicy.SOURCE)
+  @IntDef({HANDLE_TYPE_SELECTION_START, HANDLE_TYPE_SELECTION_END})
+  @interface HandleType {}
+
   private static final int UNSET_LINE = -1;
 
   private final int mHandleType;
@@ -53,7 +60,7 @@ public class RCSelectionHandleView extends RCHandleView {
       RCTextEditor editor,
       Drawable drawableLtr,
       Drawable drawableRtl,
-      int handleType) {
+      @HandleType int handleType) {
     super(textView, editor, drawableLtr, drawableRtl);
     mHandleType = handleType;
   }
