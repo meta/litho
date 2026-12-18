@@ -238,7 +238,10 @@ public class RCTextView extends ViewGroup {
     }
   }
 
-  private static boolean isSpanEllipsized(Layout layout, int line, int spanStart, int spanEnd) {
+  /**
+   * Whether any of the span from {@code spanStart} to {@code spanEnd} is ellipsized on the line.
+   */
+  public static boolean isSpanEllipsized(Layout layout, int line, int spanStart, int spanEnd) {
     final int ellipsisCount = layout.getEllipsisCount(line);
     if (ellipsisCount == 0) {
       return false;
