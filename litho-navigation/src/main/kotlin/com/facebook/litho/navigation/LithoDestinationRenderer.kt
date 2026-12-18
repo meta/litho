@@ -22,7 +22,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.facebook.litho.Component
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.meta.foa.datasource.DataSource
 import com.meta.foa.navigation.core.FoaDestinationDataSourceFactory
 import com.meta.foa.navigation.core.FoaRenderer
@@ -31,7 +30,6 @@ import com.meta.foa.session.FoaUserSession
 import kotlin.reflect.KClass
 
 /** Litho renderer value stored in a destination spec; create it with [lithoRenderer]. */
-@ExperimentalLithoApi
 class LithoDestinationRenderer<D : LithoDestination>
 internal constructor(
     private val factory: LithoEntryScope<D>.() -> Component,
@@ -45,7 +43,6 @@ internal constructor(
  * pass it to the screen's component as props: the scope is only valid while the factory runs, and
  * using it later fails.
  */
-@ExperimentalLithoApi
 class LithoEntryScope<out D : LithoDestination>
 internal constructor(
     /** The entry's destination. */
@@ -119,7 +116,6 @@ internal constructor(
  * }
  * ```
  */
-@ExperimentalLithoApi
 fun <D : LithoDestination> lithoRenderer(
     factory: LithoEntryScope<D>.() -> Component,
 ): LithoDestinationRenderer<D> = LithoDestinationRenderer(factory)

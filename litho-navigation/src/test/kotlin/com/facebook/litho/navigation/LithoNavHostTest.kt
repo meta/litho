@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalLithoApi::class)
-
 package com.facebook.litho.navigation
 
 import android.annotation.SuppressLint
@@ -50,7 +48,6 @@ import com.facebook.litho.KComponent
 import com.facebook.litho.LithoView
 import com.facebook.litho.State
 import com.facebook.litho.Style
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.lifecycle.LifecycleOwnerTreeProp
 import com.facebook.litho.onCleanup

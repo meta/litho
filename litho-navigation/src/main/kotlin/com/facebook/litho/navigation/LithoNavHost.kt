@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalLithoApi::class)
-
 package com.facebook.litho.navigation
 
 import android.annotation.SuppressLint
@@ -49,7 +47,6 @@ import com.facebook.litho.Style
 import com.facebook.litho.ThreadUtils
 import com.facebook.litho.TreeProp
 import com.facebook.litho.TreePropProvider
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.flexbox.positionType
 import com.facebook.litho.key
 import com.facebook.litho.layout.flexbox.Column
@@ -133,7 +130,6 @@ import com.meta.foa.session.FoaUserSession
  * `LithoHost` gives it; in a tree built without one, as with `LithoView.create`, entries never
  * start and system back isn't handled.
  */
-@ExperimentalLithoApi
 @MainThread
 fun <O> LithoNavHost(
     owner: O,
@@ -161,7 +157,6 @@ fun <O> LithoNavHost(
 }
 
 /** Who handles system back for a [LithoNavHost]. */
-@ExperimentalLithoApi
 sealed interface LithoNavBackPress {
 
   /**
@@ -186,7 +181,6 @@ sealed interface LithoNavBackPress {
  * read it on the main thread; the last host created with it wins. It doesn't report changes to the
  * stack.
  */
-@ExperimentalLithoApi
 class LithoNavHostHandle {
 
   internal var holder: BackStackHolder? = null
@@ -215,7 +209,6 @@ class LithoNavHostHandle {
  * To test a screen without a host, read the back stack in a root component and pass navigation
  * lambdas to the component that draws the screen.
  */
-@ExperimentalLithoApi
 fun ComponentScope.useBackStack(): FoaBackStack<LithoDestination> =
     checkNotNull(BackStackTreeProp.value) { "useBackStack() called outside a LithoNavHost" }
 

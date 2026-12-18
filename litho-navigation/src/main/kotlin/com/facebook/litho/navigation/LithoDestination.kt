@@ -16,11 +16,10 @@
 
 package com.facebook.litho.navigation
 
-import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.meta.foa.navigation.core.FoaDestination
 
 /**
  * Marker for a destination rendered by [LithoNavHost]. A Litho back stack is typed to this marker,
  * so destinations for another renderer cannot be pushed onto it.
  */
-@ExperimentalLithoApi interface LithoDestination : FoaDestination
+interface LithoDestination : FoaDestination
