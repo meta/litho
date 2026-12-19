@@ -555,6 +555,128 @@ class AnimationTest {
         .isNull()
   }
 
+  /**
+   * Locks in that the content of a disappearing host fades with it, rather than being unmounted in
+   * the first frame while the empty host fades (the regression from D103260432).
+   */
+  @Suppress("DEPRECATION")
+  @Test
+  fun `a disappearing host's content stays mounted until its fade ends`() {
+    val component = TestAnimationsComponent(
+        stateCaller,
+        Transition.create(TRANSITION_KEY)
+            .animator(Transition.timing(144))
+            .animate(AnimatedProperties.ALPHA)
+            .appearFrom(0f)
+            .disappearTo(0f),
+    ) { state ->
+      Column {
+        child(Row(style = Style.height(50.dp).width(50.dp).backgroundColor(Color.YELLOW)))
+        child(
+            if (!state)
+                Row(style = Style.viewTag(TRANSITION_KEY).transitionKey(context, TRANSITION_KEY)) {
+                  child(Text(textSize = 16.sp, text = "content"))
+                }
+            else null,
+        )
+      }
+    }
+    val testLithoView = mLithoTestRule.render { component }
+    activityController.get().setContentView(testLithoView.lithoView)
+    activityController.resume().visible()
+
+    // We move 10 frames to account for the appear animation.
+    transitionTestRule.step(10)
+    val host = testLithoView.findViewWithTag(TRANSITION_KEY) as ComponentHost
+    Assertions.assertThat(host.mountItemCount)
+        .describedAs("content before disappearing")
+        .isEqualTo(1)
+    stateCaller.update()
+    mLithoTestRule.idle()
+    transitionTestRule.step(5)
+
+    // The text has no transition id of its own, but it fades out with the host it sits in.
+    // The alpha is the timing curve 5 frames into the 144 ms fade, as in the fade test above.
+    Assertions.assertThat(host.alpha).describedAs("host after 5 frames").isEqualTo(0.5868241f)
+    Assertions.assertThat(host.mountItemCount).describedAs("content after 5 frames").isEqualTo(1)
+    transitionTestRule.step(5)
+
+    Assertions.assertThat(testLithoView.findViewWithTagOrNull(TRANSITION_KEY))
+        .describedAs("host after the animation ends")
+        .isNull()
+    Assertions.assertThat(host.mountItemCount)
+        .describedAs("content after the animation ends")
+        .isEqualTo(0)
+  }
+
+  /**
+   * Two disappearing hosts share a transition key, so the second replaces the first in the key's
+   * disappearing group. The first must not stay mounted with its text after the animation.
+   */
+  @Suppress("DEPRECATION")
+  @Test
+  fun `a disappearing host replaced by one with the same transition key unmounts with its content`() {
+    val component = TestAnimationsComponent(
+        stateCaller,
+        Transition.create(SHARED_TRANSITION_KEY)
+            .animator(Transition.timing(144))
+            .animate(AnimatedProperties.ALPHA)
+            .disappearTo(0f),
+    ) { state ->
+      Column {
+        child(Row(style = Style.height(50.dp).width(50.dp).backgroundColor(Color.YELLOW)))
+        if (!state) {
+          child(
+              Row(
+                  style =
+                      Style.viewTag(FIRST_SHARED_KEY_TAG)
+                          .transitionKey(context, SHARED_TRANSITION_KEY),
+              ) {
+                child(Text(textSize = 16.sp, text = "first"))
+              },
+          )
+          child(
+              Row(
+                  style =
+                      Style.viewTag(SECOND_SHARED_KEY_TAG)
+                          .transitionKey(context, SHARED_TRANSITION_KEY),
+              ) {
+                child(Text(textSize = 16.sp, text = "second"))
+              },
+          )
+        }
+      }
+    }
+    val testLithoView = mLithoTestRule.render { component }
+    activityController.get().setContentView(testLithoView.lithoView)
+    activityController.resume().visible()
+    transitionTestRule.step(10)
+    val firstHost = testLithoView.findViewWithTag(FIRST_SHARED_KEY_TAG) as ComponentHost
+    val secondHost = testLithoView.findViewWithTag(SECOND_SHARED_KEY_TAG) as ComponentHost
+
+    stateCaller.update()
+    mLithoTestRule.idle()
+    transitionTestRule.step(1)
+
+    // The displaced host leaves at once, while the host that took its key is still fading.
+    Assertions.assertThat(firstHost.parent).describedAs("displaced host's parent").isNull()
+    Assertions.assertThat(firstHost.mountItemCount)
+        .describedAs("displaced host's content")
+        .isEqualTo(0)
+    Assertions.assertThat(secondHost.parent)
+        .describedAs("animated host's parent mid-fade")
+        .isNotNull
+    Assertions.assertThat(secondHost.mountItemCount)
+        .describedAs("animated host's content mid-fade")
+        .isEqualTo(1)
+    transitionTestRule.step(30)
+
+    Assertions.assertThat(secondHost.parent).describedAs("animated host's parent").isNull()
+    Assertions.assertThat(secondHost.mountItemCount)
+        .describedAs("animated host's content")
+        .isEqualTo(0)
+  }
+
   @Test
   fun animation_disappearAnimationWithRemountToRoot_elementShouldDisappearWithoutCrashing() {
     val component = TestAnimationsComponent(
@@ -1652,5 +1774,8 @@ class AnimationTest {
 
   companion object {
     private const val TRANSITION_KEY = "TRANSITION_KEY"
+    private const val SHARED_TRANSITION_KEY = "SHARED_TRANSITION_KEY"
+    private const val FIRST_SHARED_KEY_TAG = "FIRST_SHARED_KEY_TAG"
+    private const val SECOND_SHARED_KEY_TAG = "SECOND_SHARED_KEY_TAG"
   }
 }

@@ -64,6 +64,14 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
         LinkedHashMap<TransitionId?, OutputUnitsAffinityGroup<MountItem?>>()
     internal val lockedDisappearingMountItems: MutableMap<RenderUnit<*>?, AnimatableItem?> =
         HashMap<RenderUnit<*>?, AnimatableItem?>()
+    /**
+     * The root each locked descendant of a disappearing subtree was extracted with. Content inside
+     * a host often has no transition id of its own, so its root is how [unmount] finds the
+     * animation it belongs to. Keyed by the descendant itself, because a later layout can reuse its
+     * [RenderUnit] for another item.
+     */
+    internal val disappearingRootOfDescendant: MutableMap<MountItem, MountItem> =
+        HashMap<MountItem, MountItem>()
     internal val currentlyDisappearingItems: MutableMap<MountItem?, Host?> =
         HashMap<MountItem?, Host?>()
     internal var input: TransitionsExtensionInput? = null
@@ -161,7 +169,7 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
         (host as DisappearingHost).startDisappearingMountItem(mountItem)
         state.currentlyDisappearingItems[mountItem] = host
       }
-    } else {
+    } else if (!isUnderLiveDisappearingRoot(state, mountItem)) {
       // Recovery path. The deferred-cleanup contract above ("the rest will be unmounted after the
       // animation finishes") only fires while the matching group is alive. If the group is gone
       // but the lockedDisappearingMountItems entry remains, no cleanup will run — the View stays
@@ -173,6 +181,7 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
       host?.unmount(mountItem)
       getMountTarget(extensionState).unbindMountItem(mountItem)
       state.lockedDisappearingMountItems.remove(renderUnit)
+      state.disappearingRootOfDescendant.remove(mountItem)
     }
   }
 
@@ -396,6 +405,7 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
       extensionState.releaseAllAcquiredReferences()
       state.disappearingMountItems.clear()
       state.lockedDisappearingMountItems.clear()
+      state.disappearingRootOfDescendant.clear()
       state.animatingTransitionIds.clear()
       transitionManager.reset()
     }
@@ -725,7 +735,12 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
             resolvedNewInput.tracer,
         )
 
-        mapDisappearingItemWithTransitionId(state, disappearingItem)
+        mapDisappearingItemWithTransitionId(extensionState, disappearingItem)
+
+        for (i in index + 1..lastDescendantIndex) {
+          val descendant = checkNotNull(mountTarget.getMountItemAt(i))
+          state.disappearingRootOfDescendant[descendant] = disappearingItem
+        }
 
         val id = disappearingItem.renderTreeNode.renderUnit.id
         mountTarget.notifyUnmount(id)
@@ -738,6 +753,24 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
     private fun getMountableOutputCountOfRoot(input: TransitionsExtensionInput): Int {
       val root = input.getMountableOutputAt(0) ?: return 0
       return root.childrenCount
+    }
+
+    /**
+     * Whether [mountItem] was extracted under a disappearing root that its animation group still
+     * holds, as the content of a keyed host is. [unmount] leaves such an item alone, and
+     * [unmountDisappearingItem] unmounts it with that root when the animation ends. A stale entry,
+     * whose root was finished or replaced, returns false.
+     */
+    private fun isUnderLiveDisappearingRoot(
+        state: TransitionsExtensionState,
+        mountItem: MountItem,
+    ): Boolean {
+      val root = state.disappearingRootOfDescendant[mountItem] ?: return false
+      val rootTransitionId =
+          state.lockedDisappearingMountItems[root.renderTreeNode.renderUnit]?.getTransitionId()
+              ?: return false
+      val group = state.disappearingMountItems[rootTransitionId] ?: return false
+      return (0 until group.size()).any { group.getAt(it) === root }
     }
 
     private fun unmountDisappearingItem(
@@ -791,6 +824,7 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
 
         getMountTarget(extensionState).unbindMountItem(mountItem)
         state.lockedDisappearingMountItems.remove(mountItem.renderTreeNode.renderUnit)
+        state.disappearingRootOfDescendant.remove(mountItem)
       }
     }
 
@@ -814,9 +848,10 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
     }
 
     private fun mapDisappearingItemWithTransitionId(
-        state: TransitionsExtensionState,
+        extensionState: ExtensionState<TransitionsExtensionState>,
         item: MountItem,
     ) {
+      val state = extensionState.state
       val lastInput = checkNotNull(state.lastTransitionsExtensionInput)
       val animatableItem =
           checkNotNull(lastInput.getAnimatableItem(item.renderTreeNode.renderUnit.id))
@@ -827,12 +862,18 @@ class TransitionsExtension private constructor(private val debugTag: String?) :
         state.disappearingMountItems[transitionId] = disappearingGroup
       }
       @OutputUnitType val type = animatableItem.getOutputType()
-      if (disappearingGroup.get(type) != null) {
+      val displacedItem = disappearingGroup.get(type)
+      if (displacedItem != null) {
         report(
             LogLevel.ERROR,
             "OutputUnitsAffinityGroup:mapDissapearingItemsWithTransitionId",
             "Disappearing pair already exists for, component: ${lastInput.rootName}, transition_id: $transitionId, type: $type",
         )
+        // The animation's end unmounts only the items in the group, so the item that leaves it
+        // would stay mounted, with its content, after the animation.
+        if (state.currentlyDisappearingItems.containsKey(displacedItem)) {
+          unmountDisappearingItem(extensionState, displacedItem, true)
+        }
         disappearingGroup.replace(type, item)
       } else {
         disappearingGroup.add(type, item)
