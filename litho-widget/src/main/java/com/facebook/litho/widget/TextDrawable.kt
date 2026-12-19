@@ -719,6 +719,7 @@ class TextDrawable : Drawable(), Touchable, TextContent, Drawable.Callback {
     shouldHandleTouch = false
     highlightColor = 0
     spanListener = null
+    touchableSpanListener = null
     textOffsetOnTouchListener = null
     currentlyTouchedSpan = null
     colorStateList = null
