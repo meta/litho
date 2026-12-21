@@ -86,6 +86,7 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
       val tmp = arrayOfNulls<MountItem>(newLength)
       System.arraycopy(mountItems, 0, tmp, 0, mountItems.size)
       mountItems = tmp
+      scrapMountItemsArray = scrapMountItemsArray?.copyOf(newLength)
     }
   }
 

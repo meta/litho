@@ -131,6 +131,39 @@ class HostViewTest {
   }
 
   @Test
+  fun moveItem_fromAnIndexAddedWhileAnItemIsScrapped_movesTheItem() {
+    val hostView = HostView(context)
+    val items = (0..7).map { createMountItem(hostView, View(context), it.toLong()) }
+    items.forEachIndexed { index, item -> hostView.mount(index, item) }
+    hostView.moveItem(items[0], 0, 1)
+    val itemAt8 = createMountItem(hostView, View(context), 8)
+    hostView.mount(8, itemAt8)
+
+    hostView.moveItem(itemAt8, 8, 0)
+
+    Assertions.assertThat(hostView.getMountItemAt(0)).isSameAs(itemAt8)
+    Assertions.assertThat(hostView.getMountItemAt(1)).isSameAs(items[0])
+    hostView.unmount(items[1])
+    Assertions.assertThat(hostView.mountItemCount).isEqualTo(8)
+  }
+
+  @Test
+  fun moveItem_toAnIndexAddedWhileAnItemIsScrapped_swapsTheItems() {
+    val hostView = HostView(context)
+    val items = (0..7).map { createMountItem(hostView, View(context), it.toLong()) }
+    items.forEachIndexed { index, item -> hostView.mount(index, item) }
+    hostView.moveItem(items[0], 0, 1)
+    val itemAt8 = createMountItem(hostView, View(context), 8)
+    hostView.mount(8, itemAt8)
+
+    hostView.moveItem(items[2], 2, 8)
+    hostView.moveItem(itemAt8, 8, 2)
+
+    Assertions.assertThat(hostView.getMountItemAt(8)).isSameAs(items[2])
+    Assertions.assertThat(hostView.getMountItemAt(2)).isSameAs(itemAt8)
+  }
+
+  @Test
   fun onRenderMixedHierarchy_HostViewShouldHaveExpectedState() {
     val c = renderCoreTestRule.context
     val drawTracker: MutableList<Long> = ArrayList()
