@@ -280,6 +280,17 @@ class HostViewTest {
   }
 
   @Test
+  fun hasTouchHandlers_isReadThroughTheInterface() {
+    val hostView = HostView(context)
+    val viewAboveTheHost: HasTouchHandlers = hostView
+
+    Assertions.assertThat(viewAboveTheHost.hasTouchHandlers).isFalse
+
+    hostView.setInterceptTouchEventHandler { _, _ -> false }
+    Assertions.assertThat(viewAboveTheHost.hasTouchHandlers).isTrue
+  }
+
+  @Test
   fun hasTouchHandlers_isTrueWhileAnInterceptHandlerIsRegistered() {
     val hostView = HostView(context)
     val handler = InterceptTouchHandler { _, _ -> false }

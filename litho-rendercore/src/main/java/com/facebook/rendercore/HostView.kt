@@ -36,7 +36,7 @@ private const val INITIAL_MOUNT_ITEMS_SIZE = 8
 
 /** A ViewGroup that can be used as a host for subtrees in a RenderCore tree. */
 open class HostView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
-    Host(context, attrs) {
+    Host(context, attrs), HasTouchHandlers {
 
   private val _dispatchDraw = InterleavedDispatchDraw()
   private val interceptTouchEventHandlers: MutableList<InterceptTouchHandler> by lazy {
@@ -220,7 +220,7 @@ open class HostView @JvmOverloads constructor(context: Context, attrs: Attribute
    * `ViewGroup` does, unless a subclass handles touches in some other way and overrides this to say
    * so.
    */
-  open val hasTouchHandlers: Boolean
+  override val hasTouchHandlers: Boolean
     get() =
         onInterceptTouchEventHandler != null ||
             interceptTouchEventHandlers.isNotEmpty() ||
