@@ -71,6 +71,7 @@ import com.facebook.infer.annotation.Nullsafe;
 import com.facebook.proguard.annotations.DoNotStrip;
 import com.facebook.rendercore.AncestorAccessibilityActions;
 import com.facebook.rendercore.ErrorReporter;
+import com.facebook.rendercore.HasTouchHandlers;
 import com.facebook.rendercore.InheritedAccessibilityActionOwner;
 import com.facebook.rendercore.LogLevel;
 import com.facebook.rendercore.RenderCoreConfig;
@@ -91,7 +92,7 @@ import java.util.Map;
  */
 @Nullsafe(Nullsafe.Mode.LOCAL)
 @DoNotStrip
-public class RCTextView extends ViewGroup {
+public class RCTextView extends ViewGroup implements HasTouchHandlers {
   private static final String ACCESSIBILITY_CLASS_BUTTON = "android.widget.Button";
   // See TextView#getTextForAccessibility()
   private static final int SAFE_PARCELABLE_SIZE = 1000000;
@@ -699,6 +700,17 @@ public class RCTextView extends ViewGroup {
 
   public void setTouchableSpanListener(@Nullable TouchableSpanListener touchableSpanListener) {
     mTouchableSpanListener = touchableSpanListener;
+  }
+
+  /**
+   * Whether this view has something that handles touches: the text has clickable spans, or the text
+   * is selectable. For example, text with a link has a touch handler, and plain text has none. The
+   * touch methods of this view run for both, and plain text passes the touch on to {@link
+   * View#onTouchEvent}, which only handles a click or long click listener of the view.
+   */
+  @Override
+  public boolean getHasTouchHandlers() {
+    return mShouldHandleTouch;
   }
 
   public void setClickableSpanAccessibilityProvider(

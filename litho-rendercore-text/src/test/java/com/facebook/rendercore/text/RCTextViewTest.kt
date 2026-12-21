@@ -554,6 +554,42 @@ class RCTextViewTest {
     return Pair(eventsFired, textView)
   }
 
+  @Test
+  fun testPlainTextHasNoTouchHandlers() {
+    val root = RichTextPrimitive(
+        id = 1,
+        text = "Some text.",
+        style = TextStyle().also { it.textSize = 20 },
+    )
+    renderCoreTestRule.useRootNode(root).setSizePx(100, 100).render()
+
+    val textView = (renderCoreTestRule.rootHost as HostView).getChildAt(0) as RCTextView
+
+    assertThat(textView.hasTouchHandlers).isFalse()
+  }
+
+  @Test
+  fun testTextWithAClickableSpanHasTouchHandlers() {
+    val (_, textView) = setupClickableSpanTest()
+
+    assertThat(textView.hasTouchHandlers).isTrue()
+  }
+
+  @Test
+  fun testSelectableTextHasTouchHandlers() {
+    val style =
+        TextStyle().also {
+          it.textSize = 20
+          it.isTextSelectable = true
+        }
+    val root = RichTextPrimitive(id = 1, text = "Some text.", style = style)
+    renderCoreTestRule.useRootNode(root).setSizePx(100, 100).render()
+
+    val textView = (renderCoreTestRule.rootHost as HostView).getChildAt(0) as RCTextView
+
+    assertThat(textView.hasTouchHandlers).isTrue()
+  }
+
   private fun setupClickableSpanListenerTest(
       shouldSpanBeNull: Boolean = false,
       clickSpanUnderRelease: Boolean = false,
