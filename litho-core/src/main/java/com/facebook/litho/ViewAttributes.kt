@@ -1272,20 +1272,10 @@ class ViewAttributes {
     private fun setViewLayerType(view: View, attributes: ViewAttributes) {
       val type = attributes.layerType
       if (type != LayerType.LAYER_TYPE_NOT_SET) {
-        // Guard against the uncatchable hwui "Unable to create layer ... max size N" native abort
-        // when a HARDWARE layer exceeds the device's GL_MAX_TEXTURE_SIZE. A ComponentHost applies
-        // the cap itself and checks it again when its size changes; other views are checked here
-        // once (see LayerTypeGuard.guardHardwareLayerForSize). No-op unless
-        // LayerTypeGuard.maxHardwareLayerSizePx is set.
         if (view is ComponentHost) {
           view.layerOwnerName = attributes.layerOwner
-          view.setLayerType(type, attributes.layoutPaint)
-        } else {
-          view.setLayerType(
-              LayerTypeGuard.guardHardwareLayerForSize(view, type),
-              attributes.layoutPaint,
-          )
         }
+        view.setLayerType(type, attributes.layoutPaint)
       }
     }
 
