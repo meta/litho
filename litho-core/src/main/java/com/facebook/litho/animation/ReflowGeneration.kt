@@ -85,8 +85,17 @@ internal class ReflowGeneration(private val entries: ScatterMap<GlobalKey, Entry
     // Created the first time the entry reconciles as a reflow container with a captured target.
     @Volatile var container: ContainerState? = null
 
+    /**
+     * The size to lay the node out at. A spring overshooting past zero lays out at zero: Yoga lays
+     * a negative size out as if it were undeclared, at the node's natural size. The animation
+     * itself keeps the raw value.
+     */
     val currentSize: IntSize
-      get() = value.currentValueRaw
+      get() {
+        val size = value.currentValueRaw
+        return if (size.width >= 0 && size.height >= 0) size
+        else IntSize(size.width.coerceAtLeast(0), size.height.coerceAtLeast(0))
+      }
 
     val hasAnimator: Boolean
       get() = value.hasAnimator

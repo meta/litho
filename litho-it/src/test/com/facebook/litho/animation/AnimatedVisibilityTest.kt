@@ -291,6 +291,36 @@ class AnimatedVisibilityTest {
   }
 
   @Test
+  fun `a shrink whose spring overshoots past zero never returns to full size`() {
+    fun container(visible: Boolean) = Column {
+      child(
+          AnimatedVisibility(
+              visible = visible,
+              exit = shrinkVertically(spring(dampingRatio = DampingRatio.HighBouncy)),
+          ) {
+            Marker()
+          },
+      )
+      child(Row(style = Style.width(50.px).height(10.px).viewTag("sibling")))
+    }
+
+    val testView = lithoTestRule.render(widthPx = 300) { container(true) }
+    fun siblingTop() = checkNotNull(testView.findViewWithTagOrNull("sibling")).top
+    assertThat(siblingTop()).isEqualTo(50)
+
+    testView.setRoot(container(false))
+    val tops = mutableListOf<Int>()
+    repeat(120) {
+      animationRule.runNextFrame()
+      tops.add(siblingTop())
+    }
+    val collapsed = tops.indexOf(0)
+    assertThat(collapsed).isNotNegative()
+    assertThat(tops.drop(collapsed)).allMatch { it < 50 }
+    assertThat(tops.last()).isZero()
+  }
+
+  @Test
   fun `an empty mount reconciles an intervening container token change at the same size`() {
     val testView = renderWithSettledZeroHeightCapture()
     val layout = checkNotNull(testView.componentTree.mainThreadLayoutState)

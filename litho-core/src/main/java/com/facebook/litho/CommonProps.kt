@@ -1643,13 +1643,17 @@ class CommonProps : LayoutProps, Equivalence<CommonProps?> {
   }
 
   // TODO: Implement equals for values
+  /**
+   * Animated sizes. A spring overshooting past zero is laid out at zero: Yoga lays a negative size
+   * out as if it were undeclared, at the node's natural size.
+   */
   internal class LayoutValues(
       @JvmField var height: Value<Dimen>? = null,
       @JvmField var width: Value<Dimen>? = null,
   ) {
     fun copyInto(layoutProps: LayoutProps, resolver: ResourceResolver) {
-      height?.run { layoutProps.heightPx(value.toPixels(resolver)) }
-      width?.run { layoutProps.widthPx(value.toPixels(resolver)) }
+      height?.run { layoutProps.heightPx(value.toPixels(resolver).coerceAtLeast(0)) }
+      width?.run { layoutProps.widthPx(value.toPixels(resolver).coerceAtLeast(0)) }
     }
 
     override fun equals(other: Any?): Boolean {
