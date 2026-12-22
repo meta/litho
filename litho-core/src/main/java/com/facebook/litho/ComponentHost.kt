@@ -19,6 +19,7 @@ package com.facebook.litho
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -98,6 +99,20 @@ open class ComponentHost(
   private var childDrawingOrder = IntArray(0)
   private var isChildDrawingOrderDirty = false
   private var inLayout = false
+
+  /**
+   * The layer type and paint last passed to [setLayerType]. The applied layer can differ: a
+   * hardware layer bigger than [LayerTypeGuard.maxHardwareLayerSizePx] is dropped, and restored if
+   * the host shrinks back under the cap.
+   */
+  private var requestedLayerType: Int = LAYER_TYPE_NONE
+  private var requestedLayerPaint: Paint? = null
+
+  /**
+   * Names of the components that asked for this host's layer, outermost first, when Litho applied
+   * it. Null when the layer was set from outside Litho.
+   */
+  internal var layerOwnerName: String? = null
 
   /** Crops mounted children without clipping this host's own drawing. */
   internal var clipsMountedContentToBounds: Boolean = false
@@ -982,6 +997,101 @@ open class ComponentHost(
     if (pivotXPercent != UNSET && pivotYPercent != UNSET) {
       updatePivots()
     }
+    if (requestedLayerType == LAYER_TYPE_HARDWARE) {
+      applyRequestedHardwareLayer(w, h, TRIGGER_SIZE_CHANGED)
+    }
+  }
+
+  /**
+   * Applies [layerType], except that a [LAYER_TYPE_HARDWARE] layer bigger than
+   * [LayerTypeGuard.maxHardwareLayerSizePx] is replaced by no layer: hwui cannot allocate it and
+   * aborts at draw time. The host checks again whenever its size changes.
+   */
+  override fun setLayerType(layerType: Int, paint: Paint?) {
+    requestedLayerType = layerType
+    requestedLayerPaint = paint
+    if (layerType == LAYER_TYPE_HARDWARE) {
+      applyRequestedHardwareLayer(width, height, TRIGGER_SET_LAYER_TYPE)
+    } else {
+      super.setLayerType(layerType, paint)
+    }
+  }
+
+  /**
+   * Applies the requested hardware layer if it fits under the cap, and no layer otherwise. From
+   * [setLayerType] it always applies, since the paint may have changed; on a size change it only
+   * applies when the result differs from the current layer.
+   */
+  private fun applyRequestedHardwareLayer(width: Int, height: Int, trigger: String) {
+    val fits = !LayerTypeGuard.exceedsMaxHardwareLayerSize(width, height)
+    val appliedType = if (fits) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE
+    if (trigger != TRIGGER_SET_LAYER_TYPE && layerType == appliedType) {
+      return
+    }
+    super.setLayerType(appliedType, if (fits) requestedLayerPaint else null)
+    if (!fits) {
+      LayerTypeGuard.reportDroppedHostLayer(
+          this,
+          trigger,
+          hasLayerPaint = requestedLayerPaint != null,
+      )
+    }
+  }
+
+  /**
+   * The components that asked for this host's layer: [layerOwnerName] when Litho applied it.
+   * Otherwise the component this host was created for, read from the parent host's mount item; a
+   * component that sets a layer type always gets its own host. A root [BaseMountingView] reports
+   * its tree's root component.
+   */
+  internal fun layerOwnerComponentName(): String {
+    layerOwnerName?.let {
+      return it
+    }
+    val parentHost = parent as? ComponentHost
+    if (parentHost != null) {
+      for (i in 0 until parentHost.mountItemCount) {
+        val item = parentHost.getMountItemAt(i)
+        if (item.content === this) {
+          return componentNameOf(item)
+        }
+      }
+    }
+    return (this as? BaseMountingView)?.currentLayoutState?.rootName ?: UNKNOWN_COMPONENT_NAME
+  }
+
+  /** Simple names of the components mounted in this host, at most [MAX_LISTED_MOUNTED_NAMES]. */
+  internal fun mountedComponentNames(): List<String> {
+    val names = LinkedHashSet<String>()
+    for (i in 0 until mountItemCount) {
+      names.add(componentNameOf(getMountItemAt(i)))
+      if (names.size == MAX_LISTED_MOUNTED_NAMES) break
+    }
+    return names.toList()
+  }
+
+  /**
+   * The simple name of the component [item] was mounted for. A host's render unit holds a synthetic
+   * [HostComponent], so for hosts this is the component whose context created the host.
+   */
+  private fun componentNameOf(item: MountItem): String {
+    val unit = item.renderTreeNode.renderUnit as? LithoRenderUnit ?: return UNKNOWN_COMPONENT_NAME
+    val component =
+        if (unit.component is HostComponent) unit.componentContext.componentScope
+        else unit.component
+    return component?.simpleName ?: UNKNOWN_COMPONENT_NAME
+  }
+
+  /** The root component name and log tag of the tree this host is mounted in. */
+  internal fun rootComponentName(): String {
+    var ancestor: ViewParent? = this
+    while (ancestor != null && ancestor !is BaseMountingView) {
+      ancestor = ancestor.parent
+    }
+    val root = ancestor as? BaseMountingView ?: return UNKNOWN_COMPONENT_NAME
+    val rootName = root.currentLayoutState?.rootName ?: UNKNOWN_COMPONENT_NAME
+    val logTag = (root as? LithoView)?.componentTree?.logTag
+    return if (logTag.isNullOrEmpty() || logTag == rootName) rootName else "$rootName/$logTag"
   }
 
   override fun requestLayout() {
@@ -1718,6 +1828,11 @@ open class ComponentHost(
   class ComponentHostInvalidModification(message: String) : RuntimeException(message)
 
   companion object {
+    private const val TRIGGER_SET_LAYER_TYPE = "setLayerType"
+    private const val TRIGGER_SIZE_CHANGED = "onSizeChanged"
+    private const val UNKNOWN_COMPONENT_NAME = "<unknown>"
+    private const val MAX_LISTED_MOUNTED_NAMES = 5
+
     @IdRes
     @JvmField
     val COMPONENT_ACCESSIBILITY_DELEGATE_ID: Int = R.id.component_accessibility_delegate

@@ -534,6 +534,12 @@ object LithoNodeUtils {
     attrs.layoutDirection = lithoNode.layoutDirection
     attrs.layerType = lithoNode.layerType
     attrs.layoutPaint = lithoNode.layerPaint
+    if (lithoNode.layerType == LayerType.LAYER_TYPE_HARDWARE) {
+      attrs.layerOwner =
+          lithoNode.scopedComponentInfos.asReversed().joinToString(">") {
+            it.component.simpleName
+          }
+    }
     if (lithoNode.hasStateListAnimatorResSet()) {
       attrs.stateListAnimatorRes = lithoNode.stateListAnimatorRes
     } else {

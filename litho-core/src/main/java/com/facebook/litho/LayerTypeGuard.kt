@@ -17,7 +17,9 @@
 package com.facebook.litho
 
 import android.view.View
+import androidx.annotation.VisibleForTesting
 import com.facebook.litho.debug.DebugInfoReporter
+import com.facebook.rendercore.ErrorReporter
 import com.facebook.rendercore.LogLevel
 
 /**
@@ -32,6 +34,14 @@ import com.facebook.rendercore.LogLevel
 object LayerTypeGuard {
 
   private const val OVERSIZED_HARDWARE_LAYER_CATEGORY = "LayerType:OversizedHardwareLayer"
+
+  /** [ErrorReporter] category of the report [ComponentHost] makes when it drops a layer. */
+  const val OVERSIZED_HOST_HARDWARE_LAYER_CATEGORY: String = "LayerType:OversizedHostHardwareLayer"
+
+  /** How many distinct owning components one process reports before it stops reporting. */
+  private const val MAX_REPORTED_HOST_OWNERS = 5
+
+  private val reportedHostOwners = HashSet<String>()
 
   /**
    * Max width/height in px allowed for a [LayerType.LAYER_TYPE_HARDWARE] layer before
@@ -72,5 +82,54 @@ object LayerTypeGuard {
       return LayerType.LAYER_TYPE_NONE
     }
     return requested
+  }
+
+  /**
+   * Whether a [LayerType.LAYER_TYPE_HARDWARE] layer of [width] x [height] px is bigger than
+   * [maxHardwareLayerSizePx]. Always `false` while the cap is unset.
+   */
+  @JvmStatic
+  fun exceedsMaxHardwareLayerSize(width: Int, height: Int): Boolean {
+    val max = maxHardwareLayerSizePx
+    return max > 0 && (width > max || height > max)
+  }
+
+  /**
+   * Reports that [host] dropped its hardware layer because it outgrew [maxHardwareLayerSizePx]. The
+   * message names the component that asked for the layer, so the owner of an oversized layer can be
+   * found without a repro. Each owning component is reported once per process, up to
+   * [MAX_REPORTED_HOST_OWNERS] of them.
+   *
+   * @param trigger what made the host check its size: `setLayerType` or `onSizeChanged`
+   */
+  internal fun reportDroppedHostLayer(
+      host: ComponentHost,
+      trigger: String,
+      hasLayerPaint: Boolean,
+  ) {
+    val owner = host.layerOwnerComponentName()
+    synchronized(reportedHostOwners) {
+      if (reportedHostOwners.size >= MAX_REPORTED_HOST_OWNERS || !reportedHostOwners.add(owner)) {
+        return
+      }
+    }
+    ErrorReporter.report(
+        LogLevel.ERROR,
+        OVERSIZED_HOST_HARDWARE_LAYER_CATEGORY,
+        "Dropped a hardware layer bigger than the GPU can allocate: " +
+            "owner=$owner, " +
+            "size=${host.width}x${host.height}, " +
+            "maxHardwareLayerSizePx=$maxHardwareLayerSizePx, " +
+            "trigger=$trigger, " +
+            "hasLayerPaint=$hasLayerPaint, " +
+            "host=${host.javaClass.simpleName}, " +
+            "mounted=${host.mountedComponentNames()}, " +
+            "root=${host.rootComponentName()}",
+    )
+  }
+
+  @VisibleForTesting
+  internal fun resetReportedHostOwnersForTesting() {
+    synchronized(reportedHostOwners) { reportedHostOwners.clear() }
   }
 }

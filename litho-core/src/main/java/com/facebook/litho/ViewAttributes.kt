@@ -88,6 +88,13 @@ class ViewAttributes {
 
   var layoutPaint: Paint? = null
 
+  /**
+   * Names of the components in the node that asked for a hardware layer, outermost first, for
+   * [ComponentHost] to name in its report if it has to drop the layer. Not part of [equals] or
+   * [hashCode]: it never changes what is applied to the view.
+   */
+  var layerOwner: String? = null
+
   val isFocusableSet: Boolean
     get() = flags and FLAG_FOCUS != 0
 
@@ -437,6 +444,7 @@ class ViewAttributes {
     visibility?.let { target.visibility = it }
     target.layerType = layerType
     layoutPaint?.let { target.layoutPaint = it }
+    layerOwner?.let { target.layerOwner = it }
   }
 
   companion object {
@@ -1265,17 +1273,24 @@ class ViewAttributes {
       val type = attributes.layerType
       if (type != LayerType.LAYER_TYPE_NOT_SET) {
         // Guard against the uncatchable hwui "Unable to create layer ... max size N" native abort
-        // when a HARDWARE layer exceeds the device's GL_MAX_TEXTURE_SIZE (see
-        // LayerType.guardHardwareLayerForSize). No-op unless LayerType.maxHardwareLayerSizePx is
-        // set.
-        view.setLayerType(
-            LayerTypeGuard.guardHardwareLayerForSize(view, type),
-            attributes.layoutPaint,
-        )
+        // when a HARDWARE layer exceeds the device's GL_MAX_TEXTURE_SIZE. A ComponentHost applies
+        // the cap itself and checks it again when its size changes; other views are checked here
+        // once (see LayerTypeGuard.guardHardwareLayerForSize). No-op unless
+        // LayerTypeGuard.maxHardwareLayerSizePx is set.
+        if (view is ComponentHost) {
+          view.layerOwnerName = attributes.layerOwner
+          view.setLayerType(type, attributes.layoutPaint)
+        } else {
+          view.setLayerType(
+              LayerTypeGuard.guardHardwareLayerForSize(view, type),
+              attributes.layoutPaint,
+          )
+        }
       }
     }
 
     private fun unsetViewLayerType(view: View, mountFlags: Int) {
+      (view as? ComponentHost)?.layerOwnerName = null
       val type = LithoMountData.getOriginalLayerType(mountFlags)
       if (type != LayerType.LAYER_TYPE_NOT_SET) {
         view.setLayerType(type, null)
