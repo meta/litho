@@ -21,12 +21,16 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
 import android.view.View.MeasureSpec
+import com.facebook.rendercore.ErrorReporter
 import com.facebook.rendercore.Host
+import com.facebook.rendercore.LogLevel
 import com.facebook.rendercore.RenderCoreConfig
 import com.meta.systrace.Systracer
 import java.util.Locale
 
 object BoundsUtils {
+
+  const val VIEW_LAYOUT_NPE_CATEGORY: String = "BoundsUtils:ViewLayoutNPE"
 
   /**
    * Sets the bounds on the given content if the content doesn't already have those bounds (or if
@@ -125,6 +129,12 @@ object BoundsUtils {
       try {
         view.layout(left, top, right, bottom)
       } catch (e: NullPointerException) {
+        ErrorReporter.report(
+            LogLevel.ERROR,
+            VIEW_LAYOUT_NPE_CATEGORY,
+            "NullPointerException in layout of ${view.javaClass.name}",
+            e,
+        )
         if ("huawei" == Build.BRAND.lowercase(Locale.US)) {
           // Swallow the crash on devices from Huawei because we can do nothing about that.
           return false
