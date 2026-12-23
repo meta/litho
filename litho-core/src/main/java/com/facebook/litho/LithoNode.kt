@@ -1122,8 +1122,8 @@ open class LithoNode : Node<LithoLayoutContext>, Cloneable {
 
     private inline fun readStyledAttributes(
         context: Context,
-        styleAttr: Int,
-        styleRes: Int,
+        @AttrRes styleAttr: Int,
+        @StyleRes styleRes: Int,
         block: (TypedArray) -> Unit,
     ) {
       var attributes: TypedArray? = null
