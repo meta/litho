@@ -155,7 +155,7 @@ internal class SampleItemProvider(
       maxHeight = SizeConstraints.Infinity,
   )
 
-  override fun create(key: Int): PreparableCollectionItem {
+  protected override fun create(key: Int): PreparableCollectionItem {
     return LithoCollectionItem(
         context = context,
         dataProvider = { items[key] },

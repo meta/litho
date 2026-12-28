@@ -478,7 +478,7 @@ internal class FeedItemProvider(
 
   fun getViewType(position: Int): Int = items()[position].viewType
 
-  override fun create(key: Int): PreparableCollectionItem {
+  protected override fun create(key: Int): PreparableCollectionItem {
     val item = items()[key]
     return when (item) {
       is TextPost ->
