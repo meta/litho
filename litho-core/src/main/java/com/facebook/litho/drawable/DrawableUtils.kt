@@ -29,7 +29,6 @@ object DrawableUtils {
    * be read by overlapping resolves (e.g. a drawable held across renders), so reads are serialized
    * on the drawable.
    */
-  @JvmStatic
   fun getPaddingOrNull(drawable: Drawable): Rect? {
     val padding = Rect()
     synchronized(drawable) { drawable.getPadding(padding) }
