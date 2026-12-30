@@ -108,7 +108,7 @@ class LithoHostListenerCoordinator(private val mountDelegateTarget: MountDelegat
           // compile time. This cast is safe because we know extensionState contains
           // VisibilityMountExtensionState based on the visibilityExtensionState type declaration.
           // See https://kotlinlang.org/docs/generics.html#type-erasure
-          @Suppress("UNCHECKED_CAST") @android.annotation.SuppressLint("KotlinGenericsCast")
+          @Suppress("UNCHECKED_CAST", "KotlinGenericsCast")
           (extension as VisibleBoundsCallbacks<VisibilityMountExtensionState>)
               .onVisibleBoundsChanged(extensionState, localVisibleRect, reason)
         }
