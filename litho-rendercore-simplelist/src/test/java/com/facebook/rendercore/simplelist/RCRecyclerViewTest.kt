@@ -89,6 +89,69 @@ class RCRecyclerViewTest {
   }
 
   @Test
+  fun setScrollStateOverride_reportsTheStateToListenersUntilItIsCleared() {
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_IDLE)
+
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_DRAGGING)
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_DRAGGING)
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_SETTLING)
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_SETTLING)
+    nestedList.clearScrollStateOverride()
+
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_IDLE)
+    assertThat(scrollStates)
+        .containsExactly(
+            RecyclerView.SCROLL_STATE_DRAGGING,
+            RecyclerView.SCROLL_STATE_SETTLING,
+            RecyclerView.SCROLL_STATE_IDLE,
+        )
+  }
+
+  @Test
+  fun setScrollStateOverride_twiceWithTheSameStateTellsListenersOnce() {
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_DRAGGING)
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_DRAGGING)
+    nestedList.clearScrollStateOverride()
+    nestedList.clearScrollStateOverride()
+
+    assertThat(scrollStates)
+        .containsExactly(RecyclerView.SCROLL_STATE_DRAGGING, RecyclerView.SCROLL_STATE_IDLE)
+  }
+
+  // A nested list that scrolls this list and a caller that overrides its state use the same
+  // override, the last one wins, and the listeners are told exactly what the list reports. After
+  // each step, the last state a listener was told is the state the list reports.
+  @Test
+  fun scrollState_isAlwaysTheLastStateTheListenersWereTold() {
+    fun assertListenersWereToldTheState() {
+      assertThat(scrollStates.lastOrNull() ?: RecyclerView.SCROLL_STATE_IDLE)
+          .isEqualTo(nestedList.scrollState)
+    }
+
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_DRAGGING)
+    assertListenersWereToldTheState()
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_SETTLING)
+    assertListenersWereToldTheState()
+    nestedList.clearScrollStateOverride()
+    assertListenersWereToldTheState()
+
+    nestedList.onNestedScroll(nestedList, 0, 0, 10, 0, ViewCompat.TYPE_TOUCH)
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_DRAGGING)
+    assertListenersWereToldTheState()
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_SETTLING)
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_SETTLING)
+    assertListenersWereToldTheState()
+    nestedList.setScrollStateOverride(RecyclerView.SCROLL_STATE_DRAGGING)
+    assertListenersWereToldTheState()
+
+    nestedList.onStopNestedScroll(nestedList, ViewCompat.TYPE_TOUCH)
+    assertThat(nestedList.scrollState).isEqualTo(RecyclerView.SCROLL_STATE_IDLE)
+    assertListenersWereToldTheState()
+    nestedList.clearScrollStateOverride()
+    assertListenersWereToldTheState()
+  }
+
+  @Test
   fun requestChildRectangleOnScreen_scrollEnabled_delegatesToLayoutManager() {
     val scrolled = recyclerView.requestChildRectangleOnScreen(child, Rect(0, 0, 10, 10), true)
 

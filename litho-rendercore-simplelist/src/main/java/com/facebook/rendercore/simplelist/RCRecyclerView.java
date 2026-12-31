@@ -136,7 +136,14 @@ public class RCRecyclerView extends RecyclerView
   private static final AccessibilityDelegateCompat DEFAULT_ACCESSIBILITY_DELEGATE =
       new AccessibilityDelegateCompat();
 
-  private boolean mOverrideStateToIsDragging;
+  // The state that the list reports while something other than its own touch handling scrolls it,
+  // or -1 when none does. For example, a nested list that scrolls this list makes it report
+  // DRAGGING, and the rich touch arena that scrolls it makes it report DRAGGING or SETTLING.
+  // The nested-scroll callbacks write it only when this list is the parent of a nested-scrolling
+  // child, such as a zoomable container. The arena writes it only to a list that is idle or that it
+  // has already overridden, and a list that the arena scrolls does not take part in a nested scroll
+  // of its own in that touch, so the two writers do not meet.
+  private int mScrollStateOverride = -1;
   private @Nullable ArrayList<OnScrollListener> mScrollListeners;
 
   // Set from the list's mount binder; false everywhere else until other mounts pass it too.
@@ -589,7 +596,7 @@ public class RCRecyclerView extends RecyclerView
     setIsScrollEnabled(true);
     mParentHelper.onStopNestedScroll(target, type);
     if (getScrollState() == SCROLL_STATE_DRAGGING) {
-      mOverrideStateToIsDragging = false;
+      mScrollStateOverride = -1;
 
       dispatchScrollStateChanged(SCROLL_STATE_IDLE);
     }
@@ -621,7 +628,7 @@ public class RCRecyclerView extends RecyclerView
   public boolean onNestedFling(View target, float velocityX, float velocityY, boolean consumed) {
     dispatchNestedFling(velocityX, velocityY, consumed);
     if (fling((int) -velocityX, (int) -velocityY)) {
-      mOverrideStateToIsDragging = false;
+      mScrollStateOverride = -1;
       return true;
     }
     return false;
@@ -670,7 +677,7 @@ public class RCRecyclerView extends RecyclerView
     final int oldScrollX = getScrollX();
     final int oldScrollY = getScrollY();
     nestedScrollBy(dxUnconsumed, dyUnconsumed);
-    mOverrideStateToIsDragging = true;
+    mScrollStateOverride = SCROLL_STATE_DRAGGING;
     dispatchScrollStateChanged(SCROLL_STATE_DRAGGING);
     final int yConsumed = getScrollY() - oldScrollY;
     final int xConsumed = getScrollX() - oldScrollX;
@@ -683,10 +690,43 @@ public class RCRecyclerView extends RecyclerView
 
   @Override
   public int getScrollState() {
-    if (mOverrideStateToIsDragging) {
-      return SCROLL_STATE_DRAGGING;
+    if (mScrollStateOverride != -1) {
+      return mScrollStateOverride;
     }
     return super.getScrollState();
+  }
+
+  /**
+   * Makes the list report {@code state}, SCROLL_STATE_DRAGGING or SCROLL_STATE_SETTLING, and tells
+   * its scroll listeners, until {@link #clearScrollStateOverride}. For a caller that scrolls the
+   * list with {@link #scrollBy} instead of the list's own drag or fling, so that listeners see what
+   * they see when the list scrolls itself. For example, the rich touch arena scrolls a list by the
+   * movement that a list inside it leaves over: DRAGGING while the finger moves, SETTLING while
+   * momentum moves it.
+   */
+  public void setScrollStateOverride(final int state) {
+    final int stateBefore = getScrollState();
+    mScrollStateOverride = state;
+    dispatchScrollStateChangeSince(stateBefore);
+  }
+
+  /**
+   * Ends {@link #setScrollStateOverride}: the list reports its own state again, and listeners hear
+   * it.
+   */
+  public void clearScrollStateOverride() {
+    final int stateBefore = getScrollState();
+    mScrollStateOverride = -1;
+    dispatchScrollStateChangeSince(stateBefore);
+  }
+
+  // Tells the listeners the state that the list reports now, when it is not stateBefore, so the
+  // listeners never hear a state that getScrollState does not return, or the same state twice.
+  private void dispatchScrollStateChangeSince(final int stateBefore) {
+    final int stateNow = getScrollState();
+    if (stateNow != stateBefore) {
+      dispatchScrollStateChanged(stateNow);
+    }
   }
 
   /** we need to keep track of scroll listeners so we can manually invoke the dragging state */
