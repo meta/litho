@@ -330,65 +330,67 @@ class CustomLayoutShadowValidationTest {
    */
   @Test
   fun `a copied child holding content measured at render is not checked`() {
-    val placesIfItFits = LayoutFunctionN { ms, c ->
-      val ps = ms.map { it.measure(SizeConstraints(maxWidth = SizeConstraints.Infinity)) }
-      layout(c.maxWidth, ps.maxOf { it.height }) {
-        var x = 0
-        for (p in ps) {
-          if (x + p.width <= c.maxWidth) {
-            p.place(x, 0)
-            x += p.width
+    allowingMeasureInResolve {
+      val placesIfItFits = LayoutFunctionN { ms, c ->
+        val ps = ms.map { it.measure(SizeConstraints(maxWidth = SizeConstraints.Infinity)) }
+        layout(c.maxWidth, ps.maxOf { it.height }) {
+          var x = 0
+          for (p in ps) {
+            if (x + p.width <= c.maxWidth) {
+              p.place(x, 0)
+              x += p.width
+            }
           }
         }
       }
-    }
-    val fills = LayoutFunctionN { ms, c ->
-      val w = if (c.hasBoundedWidth) c.maxWidth else 300
-      val ps = ms.map { it.measure(SizeConstraints(minWidth = w, maxWidth = w)) }
-      layout(w, ps.sumOf { it.height }) {
-        var y = 0
-        for (p in ps) {
-          p.place(0, y)
-          y += p.height
+      val fills = LayoutFunctionN { ms, c ->
+        val w = if (c.hasBoundedWidth) c.maxWidth else 300
+        val ps = ms.map { it.measure(SizeConstraints(minWidth = w, maxWidth = w)) }
+        layout(w, ps.sumOf { it.height }) {
+          var y = 0
+          for (p in ps) {
+            p.place(0, y)
+            y += p.height
+          }
         }
       }
-    }
-    val measured =
-        ComponentWithMeasureCall.create(lithoTestRule.context)
-            .component(
-                MeasuredPrimitive(
-                    Style.padding(all = 7.px).wrapInView().contentDescription("measured"),
-                ),
-            )
-            .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
-            .heightSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
-            .shouldCacheResult(true)
-            .build()
-    val view =
-        lithoTestRule.render(widthPx = 240, heightPx = 4000) {
-          Layout(
-              listOf(
-                  Column(style = Style.width(120.px).height(20.px)),
-                  Layout(
-                      listOf(
-                          Row {
-                            child(measured)
-                            child(Column(style = Style.width(10.px).height(200.px)))
-                          },
-                      ),
-                      layout = fills,
+      val measured =
+          ComponentWithMeasureCall.create(lithoTestRule.context)
+              .component(
+                  MeasuredPrimitive(
+                      Style.padding(all = 7.px).wrapInView().contentDescription("measured"),
                   ),
-              ),
-              layout = placesIfItFits,
-          )
-        }
+              )
+              .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
+              .heightSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
+              .shouldCacheResult(true)
+              .build()
+      val view =
+          lithoTestRule.render(widthPx = 240, heightPx = 4000) {
+            Layout(
+                listOf(
+                    Column(style = Style.width(120.px).height(20.px)),
+                    Layout(
+                        listOf(
+                            Row {
+                              child(measured)
+                              child(Column(style = Style.width(10.px).height(200.px)))
+                            },
+                        ),
+                        layout = fills,
+                    ),
+                ),
+                layout = placesIfItFits,
+            )
+          }
 
-    view.setSizePx(480, 4000).measure().layout()
+      view.setSizePx(480, 4000).measure().layout()
 
-    val content = checkNotNull(findByDescription(view.lithoView, "measured"))
-    val frame = Rect(0, 0, content.width, content.height)
-    view.lithoView.offsetDescendantRectToMyCoords(content, frame)
-    assertThat(frame.width()).describedAs("the size measured at render").isEqualTo(100)
+      val content = checkNotNull(findByDescription(view.lithoView, "measured"))
+      val frame = Rect(0, 0, content.width, content.height)
+      view.lithoView.offsetDescendantRectToMyCoords(content, frame)
+      assertThat(frame.width()).describedAs("the size measured at render").isEqualTo(100)
+    }
   }
 
   private fun findByDescription(view: View, description: String): View? =

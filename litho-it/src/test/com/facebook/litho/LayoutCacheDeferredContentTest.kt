@@ -106,35 +106,37 @@ class LayoutCacheDeferredContentTest {
    */
   @Test
   fun `copied measured content is placed as a fresh layout places it`() {
-    val root = {
-      Column(style = Style.layoutDirection(YogaDirection.RTL)) {
-        child(
-            Row {
-              child(
-                  Row {
-                    child(
-                        ComponentWithMeasureCall.create(lithoTestRule.context)
-                            .component(tagged("measured", 80, 40))
-                            .widthSpec(SizeSpec.makeSizeSpec(200, SizeSpec.EXACTLY))
-                            .heightSpec(SizeSpec.makeSizeSpec(200, SizeSpec.EXACTLY))
-                            .shouldCacheResult(true)
-                            .build(),
-                    )
-                    child(Column(style = Style.width(10.px).height(250.px)))
-                  },
-              )
-              child(Column(style = Style.widthPercent(100f)) { child(tagged("a", 20, 30)) })
-              child(Column(style = Style.widthPercent(100f)) { child(tagged("b", 160, 30)) })
-            },
-        )
+    allowingMeasureInResolve {
+      val root = {
+        Column(style = Style.layoutDirection(YogaDirection.RTL)) {
+          child(
+              Row {
+                child(
+                    Row {
+                      child(
+                          ComponentWithMeasureCall.create(lithoTestRule.context)
+                              .component(tagged("measured", 80, 40))
+                              .widthSpec(SizeSpec.makeSizeSpec(200, SizeSpec.EXACTLY))
+                              .heightSpec(SizeSpec.makeSizeSpec(200, SizeSpec.EXACTLY))
+                              .shouldCacheResult(true)
+                              .build(),
+                      )
+                      child(Column(style = Style.width(10.px).height(250.px)))
+                    },
+                )
+                child(Column(style = Style.widthPercent(100f)) { child(tagged("a", 20, 30)) })
+                child(Column(style = Style.widthPercent(100f)) { child(tagged("b", 160, 30)) })
+              },
+          )
+        }
       }
-    }
-    val view = lithoTestRule.render(widthPx = 1080, heightPx = 1000) { root() }
-    view.setSizePx(720, 1000).measure().layout()
+      val view = lithoTestRule.render(widthPx = 1080, heightPx = 1000) { root() }
+      view.setSizePx(720, 1000).measure().layout()
 
-    val fresh = frames(lithoTestRule.render(widthPx = 720, heightPx = 1000) { root() })
-    assertThat(fresh["measured"]).describedAs("fresh").isEqualTo(Rect(682, 0, 762, 40))
-    assertThat(frames(view)).isEqualTo(fresh)
+      val fresh = frames(lithoTestRule.render(widthPx = 720, heightPx = 1000) { root() })
+      assertThat(fresh["measured"]).describedAs("fresh").isEqualTo(Rect(682, 0, 762, 40))
+      assertThat(frames(view)).isEqualTo(fresh)
+    }
   }
 
   private fun tagged(tag: String, w: Int, h: Int): Component =

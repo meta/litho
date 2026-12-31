@@ -603,51 +603,55 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutUsingMeasureApiInRenderWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val stepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringOCLComponent(
-        c,
-        stepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val steps = LifecycleStep.getSteps(stepsInfo)
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val stepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringOCLComponent(
+          c,
+          stepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val steps = LifecycleStep.getSteps(stepsInfo)
 
-    // Notice OCL is called only once even if size specs are not compatible because OCL is not
-    // affected by size specs and we can simply re-measure LithoNode from cached layout
-    assertThat(steps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+      // Notice OCL is called only once even if size specs are not compatible because OCL is not
+      // affected by size specs and we can simply re-measure LithoNode from cached layout
+      assertThat(steps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -661,47 +665,51 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutUsingMeasureApiInRenderWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val stepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringOCLComponent(
-        c,
-        stepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val steps = LifecycleStep.getSteps(stepsInfo)
-    assertThat(steps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val stepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringOCLComponent(
+          c,
+          stepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val steps = LifecycleStep.getSteps(stepsInfo)
+      assertThat(steps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -717,44 +725,48 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutWithSizeSpecAsRootUsingMeasureApiInRenderWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringLayoutWithSizeSpecAsRoot(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(layoutWithSizeSpecSteps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            // OCLWSS gets resolved in measure phase
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    // we are resolving OCLWSS in measure phase it
-    // gets resolved only once
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringLayoutWithSizeSpecAsRoot(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(layoutWithSizeSpecSteps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              // OCLWSS gets resolved in measure phase
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      // we are resolving OCLWSS in measure phase it
+      // gets resolved only once
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -770,42 +782,44 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutWithSizeSpecAsRootUsingMeasureApiInRenderWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringLayoutWithSizeSpecAsRoot(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    lithoTestRule.render(widthSpec = widthSpec, heightSpec = heightSpec) { root }
-    val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringLayoutWithSizeSpecAsRoot(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      lithoTestRule.render(widthSpec = widthSpec, heightSpec = heightSpec) { root }
+      val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
 
-    // Width and height specs are same, cache is reused and we don't see second OCLWSS call
-    assertThat(layoutWithSizeSpecSteps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            // OCLWSS gets resolved in measure phase
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+      // Width and height specs are same, cache is reused and we don't see second OCLWSS call
+      assertThat(layoutWithSizeSpecSteps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              // OCLWSS gets resolved in measure phase
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -821,66 +835,71 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutWithSizeSpecAsChildUsingMeasureApiInRenderWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val stepsInfo: List<StepInfo> = ArrayList()
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringLayoutWithSizeSpecAsChild(
-        c,
-        stepsInfo,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    val steps = LifecycleStep.getSteps(stepsInfo)
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val stepsInfo: List<StepInfo> = ArrayList()
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringLayoutWithSizeSpecAsChild(
+          c,
+          stepsInfo,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      val steps = LifecycleStep.getSteps(stepsInfo)
 
-    // Notice OCL is called only once even if size specs are not compatible because OCL is not
-    // affected by size specs and we can simply re-measure LithoNode from cached layout
-    assertThat(steps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
+      // Notice OCL is called only once even if size specs are not compatible because OCL is not
+      // affected by size specs and we can simply re-measure LithoNode from cached layout
+      assertThat(steps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
 
-    // Since OCLWSS is child of OCL which is being measured, we do not see ON_CREATE_INITIAL_STATE
-    // called twice. OCL will get another ON_CREATE_INITIAL_STATE call after global key changes and
-    // creates NestedTreeHolder for OCLWSS
-    assertThat(layoutWithSizeSpecSteps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+      // Since OCLWSS is child of OCL which is being measured, we do not see ON_CREATE_INITIAL_STATE
+      // called twice. OCL will get another ON_CREATE_INITIAL_STATE call after global key changes
+      // and
+      // creates NestedTreeHolder for OCLWSS
+      assertThat(layoutWithSizeSpecSteps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -896,55 +915,59 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureLayoutWithSizeSpecAsChildUsingMeasureApiInRenderWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val stepsInfo: List<StepInfo> = ArrayList()
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponentMeasuringLayoutWithSizeSpecAsChild(
-        c,
-        stepsInfo,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    val steps = LifecycleStep.getSteps(stepsInfo)
-    assertThat(steps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(layoutWithSizeSpecSteps)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val stepsInfo: List<StepInfo> = ArrayList()
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponentMeasuringLayoutWithSizeSpecAsChild(
+          c,
+          stepsInfo,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val layoutWithSizeSpecSteps = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      val steps = LifecycleStep.getSteps(stepsInfo)
+      assertThat(steps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(layoutWithSizeSpecSteps)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1120,52 +1143,56 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentUsingMeasureApiInsideAnotherMeasureCallWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        true,
-        true,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          true,
+          true,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1181,55 +1208,59 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentUsingMeasureApiInsideAnotherMeasureCallWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val lifecycleStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val parentWidthSpec = exactly(500)
-    val parentHeightSpec = exactly(500)
-    val childWidthSpec = exactly(600)
-    val childHeightSpec = exactly(600)
-    val root = createComponent(
-        c,
-        lifecycleStepsInfo,
-        mountableLifecycleTracker,
-        parentWidthSpec,
-        parentHeightSpec,
-        childWidthSpec,
-        childHeightSpec,
-        true,
-        true,
-        true,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(lifecycleStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val lifecycleStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val parentWidthSpec = exactly(500)
+      val parentHeightSpec = exactly(500)
+      val childWidthSpec = exactly(600)
+      val childHeightSpec = exactly(600)
+      val root = createComponent(
+          c,
+          lifecycleStepsInfo,
+          mountableLifecycleTracker,
+          parentWidthSpec,
+          parentHeightSpec,
+          childWidthSpec,
+          childHeightSpec,
+          true,
+          true,
+          true,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(lifecycleStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1245,46 +1276,50 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecUsingMeasureApiInsideAnotherMeasureCallWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        true,
-        false,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          true,
+          false,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1300,46 +1335,50 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecUsingMeasureApiInsideAnotherMeasureCallWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        true,
-        false,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          true,
+          false,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1355,52 +1394,56 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecInsideLayoutWithSizeSpecMeasuringOCLWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        false,
-        true,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          false,
+          true,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1416,52 +1459,56 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecInsideLayoutWithSizeSpecMeasuringOCLWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        false,
-        true,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_CREATE_LAYOUT,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_EVENT_VISIBLE,
-            LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
-            LifecycleStep.ON_VISIBILITY_CHANGED,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          false,
+          true,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_CREATE_LAYOUT,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_EVENT_VISIBLE,
+              LifecycleStep.ON_FULL_IMPRESSION_VISIBLE_EVENT,
+              LifecycleStep.ON_VISIBILITY_CHANGED,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1600,46 +1647,50 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecWhichMeasuresAnotherComponentWithSizeSpecWithCompatibleSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        false,
-        false,
-    )
-    val lithoViewWidthSpec = exactly(500)
-    val lithoViewHeightSpec = exactly(500)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          false,
+          false,
+      )
+      val lithoViewWidthSpec = exactly(500)
+      val lithoViewHeightSpec = exactly(500)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*
@@ -1655,46 +1706,50 @@ class NestedTreeResolutionTest {
   */
   @Test
   fun measureComponentWithSizeSpecWhichMeasuresAnotherComponentWithSizeSpecWithDifferentSizeSpecs() {
-    val c = lithoTestRule.context
-    val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
-    val mountableLifecycleTracker = LifecycleTracker()
-    val widthSpec = exactly(500)
-    val heightSpec = exactly(500)
-    val root = createComponent(
-        c,
-        layoutWithSizeSpecStepsInfo,
-        mountableLifecycleTracker,
-        widthSpec,
-        heightSpec,
-        widthSpec,
-        heightSpec,
-        true,
-        false,
-        false,
-    )
-    val lithoViewWidthSpec = exactly(300)
-    val lithoViewHeightSpec = exactly(300)
-    lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) { root }
-    val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
-    assertThat(stepsInfo)
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        )
-    assertThat(mountableLifecycleTracker.steps)
-        .describedAs("Should call the lifecycle methods in expected order")
-        .containsExactly(
-            LifecycleStep.ON_CREATE_INITIAL_STATE,
-            LifecycleStep.ON_CREATE_TREE_PROP,
-            LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-            LifecycleStep.ON_PREPARE,
-            LifecycleStep.ON_MEASURE,
-            LifecycleStep.ON_BOUNDS_DEFINED,
-            LifecycleStep.ON_ATTACHED,
-            LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-            LifecycleStep.ON_MOUNT,
-            LifecycleStep.ON_BIND,
-        )
+    allowingMeasureInResolve {
+      val c = lithoTestRule.context
+      val layoutWithSizeSpecStepsInfo: List<StepInfo> = ArrayList()
+      val mountableLifecycleTracker = LifecycleTracker()
+      val widthSpec = exactly(500)
+      val heightSpec = exactly(500)
+      val root = createComponent(
+          c,
+          layoutWithSizeSpecStepsInfo,
+          mountableLifecycleTracker,
+          widthSpec,
+          heightSpec,
+          widthSpec,
+          heightSpec,
+          true,
+          false,
+          false,
+      )
+      val lithoViewWidthSpec = exactly(300)
+      val lithoViewHeightSpec = exactly(300)
+      lithoTestRule.render(widthSpec = lithoViewHeightSpec, heightSpec = lithoViewHeightSpec) {
+        root
+      }
+      val stepsInfo = LifecycleStep.getSteps(layoutWithSizeSpecStepsInfo)
+      assertThat(stepsInfo)
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          )
+      assertThat(mountableLifecycleTracker.steps)
+          .describedAs("Should call the lifecycle methods in expected order")
+          .containsExactly(
+              LifecycleStep.ON_CREATE_INITIAL_STATE,
+              LifecycleStep.ON_CREATE_TREE_PROP,
+              LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+              LifecycleStep.ON_PREPARE,
+              LifecycleStep.ON_MEASURE,
+              LifecycleStep.ON_BOUNDS_DEFINED,
+              LifecycleStep.ON_ATTACHED,
+              LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+              LifecycleStep.ON_MOUNT,
+              LifecycleStep.ON_BIND,
+          )
+    }
   }
 
   /*

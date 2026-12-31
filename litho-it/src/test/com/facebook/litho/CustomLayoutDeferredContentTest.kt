@@ -91,67 +91,71 @@ class CustomLayoutDeferredContentTest {
    */
   @Test
   fun `content measured at render under a copied child keeps the size it was measured at`() {
-    val placesIfItFits = LayoutFunctionN { ms, c ->
-      val ps = ms.map { it.measure(SizeConstraints(maxWidth = SizeConstraints.Infinity)) }
-      layout(c.maxWidth, ps.maxOf { it.height }) {
-        var x = 0
-        for (p in ps) {
-          if (x + p.width <= c.maxWidth) {
-            p.place(x, 0)
-            x += p.width
+    allowingMeasureInResolve {
+      val placesIfItFits = LayoutFunctionN { ms, c ->
+        val ps = ms.map { it.measure(SizeConstraints(maxWidth = SizeConstraints.Infinity)) }
+        layout(c.maxWidth, ps.maxOf { it.height }) {
+          var x = 0
+          for (p in ps) {
+            if (x + p.width <= c.maxWidth) {
+              p.place(x, 0)
+              x += p.width
+            }
           }
         }
       }
-    }
-    val fills = LayoutFunctionN { ms, c ->
-      val w = if (c.hasBoundedWidth) c.maxWidth else 300
-      val ps = ms.map { it.measure(SizeConstraints(minWidth = w, maxWidth = w)) }
-      layout(w, ps.sumOf { it.height }) {
-        var y = 0
-        for (p in ps) {
-          p.place(0, y)
-          y += p.height
+      val fills = LayoutFunctionN { ms, c ->
+        val w = if (c.hasBoundedWidth) c.maxWidth else 300
+        val ps = ms.map { it.measure(SizeConstraints(minWidth = w, maxWidth = w)) }
+        layout(w, ps.sumOf { it.height }) {
+          var y = 0
+          for (p in ps) {
+            p.place(0, y)
+            y += p.height
+          }
         }
       }
-    }
-    val tree = {
-      Layout(
-          listOf(
-              Column(style = Style.width(120.px).height(20.px)),
-              Layout(
-                  listOf(
-                      Row {
-                        child(
-                            ComponentWithMeasureCall.create(lithoTestRule.context)
-                                .component(
-                                    MeasuredContentPrimitive(
-                                        Style.padding(all = 7.px).wrapInView().viewTag("measured"),
-                                    ),
-                                )
-                                .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
-                                .heightSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
-                                .shouldCacheResult(true)
-                                .build(),
-                        )
-                        child(Column(style = Style.width(10.px).height(200.px)))
-                      },
-                  ),
-                  layout = fills,
-              ),
-          ),
-          layout = placesIfItFits,
-      )
-    }
-    val fresh =
-        frameOf(lithoTestRule.render(widthPx = 480, heightPx = VIEWPORT) { tree() }, "measured")
-    assertThat(fresh).describedAs("a fresh render").isEqualTo(Rect(120, 0, 220, 200))
-    val view = lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { tree() }
+      val tree = {
+        Layout(
+            listOf(
+                Column(style = Style.width(120.px).height(20.px)),
+                Layout(
+                    listOf(
+                        Row {
+                          child(
+                              ComponentWithMeasureCall.create(lithoTestRule.context)
+                                  .component(
+                                      MeasuredContentPrimitive(
+                                          Style.padding(all = 7.px)
+                                              .wrapInView()
+                                              .viewTag("measured"),
+                                      ),
+                                  )
+                                  .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
+                                  .heightSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
+                                  .shouldCacheResult(true)
+                                  .build(),
+                          )
+                          child(Column(style = Style.width(10.px).height(200.px)))
+                        },
+                    ),
+                    layout = fills,
+                ),
+            ),
+            layout = placesIfItFits,
+        )
+      }
+      val fresh =
+          frameOf(lithoTestRule.render(widthPx = 480, heightPx = VIEWPORT) { tree() }, "measured")
+      assertThat(fresh).describedAs("a fresh render").isEqualTo(Rect(120, 0, 220, 200))
+      val view = lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { tree() }
 
-    view.setSizePx(480, VIEWPORT).measure().layout()
+      view.setSizePx(480, VIEWPORT).measure().layout()
 
-    assertThat(frameOf(view, "measured"))
-        .describedAs("after a resize, as a fresh render")
-        .isEqualTo(fresh)
+      assertThat(frameOf(view, "measured"))
+          .describedAs("after a resize, as a fresh render")
+          .isEqualTo(fresh)
+    }
   }
 
   /**
@@ -162,14 +166,17 @@ class CustomLayoutDeferredContentTest {
    */
   @Test
   fun `a grown Primitive in content measured at render, unplaced, is measured again once placed`() {
-    val view = lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { grownInUnplacedContent() }
-    assertThat(frameOf(view, "measured")).describedAs("not placed").isNull()
+    allowingMeasureInResolve {
+      val view =
+          lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { grownInUnplacedContent() }
+      assertThat(frameOf(view, "measured")).describedAs("not placed").isNull()
 
-    view.setSizePx(480, VIEWPORT).measure().layout()
+      view.setSizePx(480, VIEWPORT).measure().layout()
 
-    assertThat(frameOf(view, "measured"))
-        .describedAs("placed after a resize")
-        .isEqualTo(Rect(120, 0, 220, 50))
+      assertThat(frameOf(view, "measured"))
+          .describedAs("placed after a resize")
+          .isEqualTo(Rect(120, 0, 220, 50))
+    }
   }
 
   /**
@@ -179,14 +186,17 @@ class CustomLayoutDeferredContentTest {
    */
   @Test
   fun `a pass that places kept content lays out its own copy of it`() {
-    val view = lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { grownInUnplacedContent() }
-    view.setSizePx(480, VIEWPORT).measure().layout()
-    val committed = keptContentOf(view)
+    allowingMeasureInResolve {
+      val view =
+          lithoTestRule.render(widthPx = 240, heightPx = VIEWPORT) { grownInUnplacedContent() }
+      view.setSizePx(480, VIEWPORT).measure().layout()
+      val committed = keptContentOf(view)
 
-    view.setSizePx(470, VIEWPORT).measure().layout()
+      view.setSizePx(470, VIEWPORT).measure().layout()
 
-    assertThat(keptContentOf(view)).isNotSameAs(committed)
-    assertThat(frameOf(view, "measured")).isEqualTo(Rect(120, 0, 220, 50))
+      assertThat(keptContentOf(view)).isNotSameAs(committed)
+      assertThat(frameOf(view, "measured")).isEqualTo(Rect(120, 0, 220, 50))
+    }
   }
 
   private fun keptContentOf(view: TestLithoView): LithoLayoutResult {
@@ -253,42 +263,44 @@ class CustomLayoutDeferredContentTest {
    */
   @Test
   fun `an unplaced child with content measured at render is laid out again on its state change`() {
-    var width: State<Int>? = null
-    val probesWidth = LayoutFunctionN { measurables, constraints ->
-      val probed = measurables[0].measure(SizeConstraints(maxWidth = SizeConstraints.Infinity))
-      layout(probed.width, 10) {}
-    }
-    val tree = {
-      Row {
-        child(
-            Layout(
-                style = Style.wrapInView().viewTag("probe"),
-                components =
-                    listOf(
-                        Row {
-                          child(
-                              ComponentWithMeasureCall.create(lithoTestRule.context)
-                                  .component(MeasuredContentPrimitive(Style))
-                                  .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
-                                  .heightSpec(SizeSpec.makeSizeSpec(20, SizeSpec.EXACTLY))
-                                  .shouldCacheResult(true)
-                                  .build(),
-                          )
-                          child(LayoutStateWidth { width = it })
-                        },
-                    ),
-                layout = probesWidth,
-            ),
-        )
+    allowingMeasureInResolve {
+      var width: State<Int>? = null
+      val probesWidth = LayoutFunctionN { measurables, constraints ->
+        val probed = measurables[0].measure(SizeConstraints(maxWidth = SizeConstraints.Infinity))
+        layout(probed.width, 10) {}
       }
+      val tree = {
+        Row {
+          child(
+              Layout(
+                  style = Style.wrapInView().viewTag("probe"),
+                  components =
+                      listOf(
+                          Row {
+                            child(
+                                ComponentWithMeasureCall.create(lithoTestRule.context)
+                                    .component(MeasuredContentPrimitive(Style))
+                                    .widthSpec(SizeSpec.makeSizeSpec(100, SizeSpec.EXACTLY))
+                                    .heightSpec(SizeSpec.makeSizeSpec(20, SizeSpec.EXACTLY))
+                                    .shouldCacheResult(true)
+                                    .build(),
+                            )
+                            child(LayoutStateWidth { width = it })
+                          },
+                      ),
+                  layout = probesWidth,
+              ),
+          )
+        }
+      }
+      val view = lithoTestRule.render(widthPx = 480, heightPx = VIEWPORT) { tree() }
+      assertThat(frameOf(view, "probe")?.width()).describedAs("before").isEqualTo(110)
+
+      lithoTestRule.act(view) { checkNotNull(width).update(30) }
+      lithoTestRule.idle()
+
+      assertThat(frameOf(view, "probe")?.width()).describedAs("after the update").isEqualTo(130)
     }
-    val view = lithoTestRule.render(widthPx = 480, heightPx = VIEWPORT) { tree() }
-    assertThat(frameOf(view, "probe")?.width()).describedAs("before").isEqualTo(110)
-
-    lithoTestRule.act(view) { checkNotNull(width).update(30) }
-    lithoTestRule.idle()
-
-    assertThat(frameOf(view, "probe")?.width()).describedAs("after the update").isEqualTo(130)
   }
 
   /** Its holder places deferred content at its margins, as it places a Yoga root's. */
@@ -376,16 +388,18 @@ class CustomLayoutDeferredContentTest {
    */
   @Test
   fun `content measured at render under nested Layouts renders once per level`() {
-    val renders =
-        (1..6).map { depth ->
-          val count = intArrayOf(0)
-          lithoTestRule.render(widthPx = 360, heightPx = VIEWPORT) {
-            nestedMeasured(depth, measuresUnboundedThenExactly(placesLatest = true), count)
+    allowingMeasureInResolve {
+      val renders =
+          (1..6).map { depth ->
+            val count = intArrayOf(0)
+            lithoTestRule.render(widthPx = 360, heightPx = VIEWPORT) {
+              nestedMeasured(depth, measuresUnboundedThenExactly(placesLatest = true), count)
+            }
+            count[0]
           }
-          count[0]
-        }
 
-    assertThat(renders).describedAs("renders by depth").containsExactly(1, 2, 3, 4, 5, 6)
+      assertThat(renders).describedAs("renders by depth").containsExactly(1, 2, 3, 4, 5, 6)
+    }
   }
 
   /** The same chain six deep runs as many functions and lays out as many children either way. */

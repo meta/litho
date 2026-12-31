@@ -23,6 +23,7 @@ import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
 import com.facebook.litho.Size
 import com.facebook.litho.State
+import com.facebook.litho.allowingMeasureInResolve
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.kotlin.widget.Text
 import com.facebook.litho.onCleanup
@@ -481,25 +482,27 @@ abstract class LazyListChildGroupSkippingTestCases(enableNewCollection: Boolean)
 
   @Test
   fun `a discarded measurement cannot supply a replayable group to the mounted list`() {
-    val runs = AtomicInteger()
-    class Owner : KComponent() {
-      override fun ComponentScope.render(): Component {
-        val list = LazyList {
-          childGroup(id = "group", deps = arrayOf()) {
-            val run = runs.incrementAndGet()
-            child(id = "run:$run", component = Text("row"))
+    allowingMeasureInResolve {
+      val runs = AtomicInteger()
+      class Owner : KComponent() {
+        override fun ComponentScope.render(): Component {
+          val list = LazyList {
+            childGroup(id = "group", deps = arrayOf()) {
+              val run = runs.incrementAndGet()
+              child(id = "run:$run", component = Text("row"))
+            }
           }
+          list.measure(context, exactly(500), exactly(1000), Size(), false)
+          return list
         }
-        list.measure(context, exactly(500), exactly(1000), Size(), false)
-        return list
       }
-    }
-    val view = rule.render(widthPx = 500, heightPx = 1000) { Owner() }
-    rule.idle()
+      val view = rule.render(widthPx = 500, heightPx = 1000) { Owner() }
+      rule.idle()
 
-    assertThat(runs.get()).isGreaterThanOrEqualTo(2)
-    assertThat(view.collectionRowIds()).doesNotContain(ChildGroupRowId("group", "run:1"))
-    assertThat(view.collectionRowIds()).contains(ChildGroupRowId("group", "run:${runs.get()}"))
+      assertThat(runs.get()).isGreaterThanOrEqualTo(2)
+      assertThat(view.collectionRowIds()).doesNotContain(ChildGroupRowId("group", "run:1"))
+      assertThat(view.collectionRowIds()).contains(ChildGroupRowId("group", "run:${runs.get()}"))
+    }
   }
 }
 

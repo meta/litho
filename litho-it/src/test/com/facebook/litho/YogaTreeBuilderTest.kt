@@ -185,29 +185,31 @@ class YogaTreeBuilderTest {
    */
   @Test
   fun `a discarded tree holding content measured at render is written to the layout cache`() {
-    val context = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
-    val (builder, box, layoutCache) =
-        builderUnder(
-            Row {
-              child(
-                  ComponentWithMeasureCall.create(context)
-                      .component(SimpleMountSpecTester(style = Style.width(30.px).height(20.px)))
-                      .widthSpec(SizeSpec.makeSizeSpec(30, SizeSpec.EXACTLY))
-                      .heightSpec(SizeSpec.makeSizeSpec(20, SizeSpec.EXACTLY))
-                      .shouldCacheResult(true)
-                      .build(),
-              )
-            },
-            atMost(300, 300),
-        )
+    allowingMeasureInResolve {
+      val context = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
+      val (builder, box, layoutCache) =
+          builderUnder(
+              Row {
+                child(
+                    ComponentWithMeasureCall.create(context)
+                        .component(SimpleMountSpecTester(style = Style.width(30.px).height(20.px)))
+                        .widthSpec(SizeSpec.makeSizeSpec(30, SizeSpec.EXACTLY))
+                        .heightSpec(SizeSpec.makeSizeSpec(20, SizeSpec.EXACTLY))
+                        .shouldCacheResult(true)
+                        .build(),
+                )
+              },
+              atMost(300, 300),
+          )
 
-    builder.measure(box)
-    builder.discard()
+      builder.measure(box)
+      builder.discard()
 
-    // Not only the measured content, which `Component.measure` caches itself: the tree's root.
-    assertThat(cachedResults(layoutCache).map { (it as LithoLayoutResult).node.headComponent })
-        .describedAs("the discarded tree's root")
-        .anyMatch { it.simpleName == "Row" }
+      // Not only the measured content, which `Component.measure` caches itself: the tree's root.
+      assertThat(cachedResults(layoutCache).map { (it as LithoLayoutResult).node.headComponent })
+          .describedAs("the discarded tree's root")
+          .anyMatch { it.simpleName == "Row" }
+    }
   }
 
   // Its lifetime

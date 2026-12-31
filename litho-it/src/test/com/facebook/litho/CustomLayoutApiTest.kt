@@ -1900,50 +1900,52 @@ class CustomLayoutApiTest {
    */
   @Test
   fun `a deferred descendant may build a container while one is being placed`() {
-    val stack = LayoutFunctionN { measurables, _ ->
-      val placeables = measurables.map {
-        it.measure(SizeConstraints(maxWidth = CHILD, maxHeight = CHILD))
-      }
-      layout(CHILD, CHILD) { placeables.forEach { it.place(x = 0, y = 0) } }
-    }
-    val inner =
-        Layout(listOf(Column(style = Style.width(CHILD.px).height(CHILD.px))), layout = stack)
-    val deferred =
-        ComponentWithMeasureCall.create(lithoTestRule.context)
-            .component(inner)
-            .widthSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
-            .heightSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
-            .shouldCacheResult(true)
-            .build()
-
-    val reentering =
-        Layout(listOf(deferred), style = Style.width(CHILD.px).height(CHILD.px), layout = stack)
-    val following = container(childCount = 1, layout = stack)
-
-    val testView =
-        lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
-          wrap(
-              Column {
-                child(reentering)
-                child(following)
-              },
-          )
+    allowingMeasureInResolve {
+      val stack = LayoutFunctionN { measurables, _ ->
+        val placeables = measurables.map {
+          it.measure(SizeConstraints(maxWidth = CHILD, maxHeight = CHILD))
         }
-    val column =
-        (checkNotNull(testView.componentTree.mainThreadLayoutState?.rootLayoutResult)
-                as LithoLayoutResult)
-            .getChildAt(0)
-    val result = column.getChildAt(0)
+        layout(CHILD, CHILD) { placeables.forEach { it.place(x = 0, y = 0) } }
+      }
+      val inner =
+          Layout(listOf(Column(style = Style.width(CHILD.px).height(CHILD.px))), layout = stack)
+      val deferred =
+          ComponentWithMeasureCall.create(lithoTestRule.context)
+              .component(inner)
+              .widthSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
+              .heightSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
+              .shouldCacheResult(true)
+              .build()
 
-    assertThat(result.childCount)
-        .describedAs("the outer container still holds its child after the re-entrant build")
-        .isEqualTo(1)
-    assertThat(result.getChildAt(0).width)
-        .describedAs("and the deferred child was laid out rather than left at zero")
-        .isEqualTo(CHILD)
-    assertThat(column.getChildAt(1).getChildAt(0).width)
-        .describedAs("and the container after it in the walk was still placed")
-        .isEqualTo(CHILD)
+      val reentering =
+          Layout(listOf(deferred), style = Style.width(CHILD.px).height(CHILD.px), layout = stack)
+      val following = container(childCount = 1, layout = stack)
+
+      val testView =
+          lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
+            wrap(
+                Column {
+                  child(reentering)
+                  child(following)
+                },
+            )
+          }
+      val column =
+          (checkNotNull(testView.componentTree.mainThreadLayoutState?.rootLayoutResult)
+                  as LithoLayoutResult)
+              .getChildAt(0)
+      val result = column.getChildAt(0)
+
+      assertThat(result.childCount)
+          .describedAs("the outer container still holds its child after the re-entrant build")
+          .isEqualTo(1)
+      assertThat(result.getChildAt(0).width)
+          .describedAs("and the deferred child was laid out rather than left at zero")
+          .isEqualTo(CHILD)
+      assertThat(column.getChildAt(1).getChildAt(0).width)
+          .describedAs("and the container after it in the walk was still placed")
+          .isEqualTo(CHILD)
+    }
   }
 
   /**
@@ -1967,56 +1969,61 @@ class CustomLayoutApiTest {
    */
   @Test
   fun `a nested pass leaves a container its caller has not sized yet`() {
-    // Right-aligns, so where the child lands reports which width the container was placed against.
-    val rightAlign = LayoutFunctionN { measurables, constraints ->
-      val placeable = measurables[0].measure(SizeConstraints.exact(NARROW, CHILD))
-      layout(constraints.maxWidth, CHILD) {
-        placeable.place(x = constraints.maxWidth - NARROW, y = 0)
-      }
-    }
-    val stack = LayoutFunctionN { measurables, _ ->
-      val placeables = measurables.map {
-        it.measure(SizeConstraints(maxWidth = CHILD, maxHeight = CHILD))
-      }
-      layout(CHILD, CHILD) { placeables.forEach { it.place(x = 0, y = 0) } }
-    }
-    val deferred =
-        ComponentWithMeasureCall.create(lithoTestRule.context)
-            .component(
-                Layout(
-                    listOf(Column(style = Style.width(CHILD.px).height(CHILD.px))),
-                    layout = stack,
-                ),
-            )
-            .widthSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
-            .heightSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
-            .shouldCacheResult(true)
-            .build()
-
-    // No width of its own, so Yoga settles it by stretching, and only once the sibling above has
-    // been measured. Its child is the only one [NARROW] wide, which is how it is found again below:
-    // the container the deferred subtree builds is stretched to the viewport too.
-    val container =
-        Layout(listOf(Column(style = Style.width(NARROW.px).height(CHILD.px))), layout = rightAlign)
-
-    val testView =
-        lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
-          Column {
-            child(deferred)
-            child(container)
-          }
+    allowingMeasureInResolve {
+      // Right-aligns, so where the child lands reports which width the container was placed
+      // against.
+      val rightAlign = LayoutFunctionN { measurables, constraints ->
+        val placeable = measurables[0].measure(SizeConstraints.exact(NARROW, CHILD))
+        layout(constraints.maxWidth, CHILD) {
+          placeable.place(x = constraints.maxWidth - NARROW, y = 0)
         }
-    val root =
-        checkNotNull(testView.componentTree.mainThreadLayoutState?.rootLayoutResult)
-            as LithoLayoutResult
-    val result = checkNotNull(findNarrowContainer(root)) { "container under test not found" }
+      }
+      val stack = LayoutFunctionN { measurables, _ ->
+        val placeables = measurables.map {
+          it.measure(SizeConstraints(maxWidth = CHILD, maxHeight = CHILD))
+        }
+        layout(CHILD, CHILD) { placeables.forEach { it.place(x = 0, y = 0) } }
+      }
+      val deferred =
+          ComponentWithMeasureCall.create(lithoTestRule.context)
+              .component(
+                  Layout(
+                      listOf(Column(style = Style.width(CHILD.px).height(CHILD.px))),
+                      layout = stack,
+                  ),
+              )
+              .widthSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
+              .heightSpec(SizeSpec.makeSizeSpec(MEASURED, SizeSpec.EXACTLY))
+              .shouldCacheResult(true)
+              .build()
 
-    assertThat(result.width)
-        .describedAs("the container stretched to the viewport")
-        .isEqualTo(VIEWPORT)
-    assertThat(result.getXForChildAtIndex(0))
-        .describedAs("and was placed against that width, not one the enclosing pass had not set")
-        .isEqualTo(VIEWPORT - NARROW)
+      // No width of its own, so Yoga settles it by stretching, and only once the sibling above has
+      // been measured. Its child is the only one [NARROW] wide, which is how it is found again
+      // below: the container the deferred subtree builds is stretched to the viewport too.
+      val container = Layout(
+          listOf(Column(style = Style.width(NARROW.px).height(CHILD.px))),
+          layout = rightAlign,
+      )
+
+      val testView =
+          lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
+            Column {
+              child(deferred)
+              child(container)
+            }
+          }
+      val root =
+          checkNotNull(testView.componentTree.mainThreadLayoutState?.rootLayoutResult)
+              as LithoLayoutResult
+      val result = checkNotNull(findNarrowContainer(root)) { "container under test not found" }
+
+      assertThat(result.width)
+          .describedAs("the container stretched to the viewport")
+          .isEqualTo(VIEWPORT)
+      assertThat(result.getXForChildAtIndex(0))
+          .describedAs("and was placed against that width, not one the enclosing pass had not set")
+          .isEqualTo(VIEWPORT - NARROW)
+    }
   }
 
   private fun findNarrowContainer(result: LithoLayoutResult): LithoLayoutResult? {

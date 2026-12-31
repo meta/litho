@@ -800,47 +800,49 @@ class CustomLayoutStateReadTest {
 
   @Test
   fun `content measured at render reads its state after an unrelated sibling update`() {
-    var width: State<Int>? = null
+    allowingMeasureInResolve {
+      var width: State<Int>? = null
 
-    class StateWidth : KComponent() {
-      override fun ComponentScope.render(): Component {
-        val state = useState { CHILD }
-        width = state
-        return Column(
-            style = Style.width(state.value.px).height(CHILD.px).wrapInView().viewTag("measured"),
-        )
-      }
-    }
-
-    val testView =
-        lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
-          Column(alignItems = YogaAlign.FLEX_START) {
-            child(
-                Layout(
-                    listOf(
-                        Row {
-                          child(
-                              ComponentWithMeasureCall.create(lithoTestRule.context)
-                                  .component(StateWidth())
-                                  .widthSpec(SizeSpec.makeSizeSpec(VIEWPORT, SizeSpec.AT_MOST))
-                                  .shouldCacheResult(true)
-                                  .build(),
-                          )
-                        },
-                    ),
-                    layout = tallAsChild,
-                ),
-            )
-            child(Bump())
-          }
+      class StateWidth : KComponent() {
+        override fun ComponentScope.render(): Component {
+          val state = useState { CHILD }
+          width = state
+          return Column(
+              style = Style.width(state.value.px).height(CHILD.px).wrapInView().viewTag("measured"),
+          )
         }
-    assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD)
+      }
 
-    lithoTestRule.act(testView) { checkNotNull(bump).update(1) }
-    assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD)
+      val testView =
+          lithoTestRule.render(widthPx = VIEWPORT, heightPx = VIEWPORT) {
+            Column(alignItems = YogaAlign.FLEX_START) {
+              child(
+                  Layout(
+                      listOf(
+                          Row {
+                            child(
+                                ComponentWithMeasureCall.create(lithoTestRule.context)
+                                    .component(StateWidth())
+                                    .widthSpec(SizeSpec.makeSizeSpec(VIEWPORT, SizeSpec.AT_MOST))
+                                    .shouldCacheResult(true)
+                                    .build(),
+                            )
+                          },
+                      ),
+                      layout = tallAsChild,
+                  ),
+              )
+              child(Bump())
+            }
+          }
+      assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD)
 
-    lithoTestRule.act(testView) { checkNotNull(width).update(CHILD * 2) }
-    assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD * 2)
+      lithoTestRule.act(testView) { checkNotNull(bump).update(1) }
+      assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD)
+
+      lithoTestRule.act(testView) { checkNotNull(width).update(CHILD * 2) }
+      assertThat(testView.lithoView.findViewWithTag<View>("measured").width).isEqualTo(CHILD * 2)
+    }
   }
 
   private inline fun withSubtreeCaching(block: () -> Unit) {

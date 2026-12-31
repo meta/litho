@@ -75,122 +75,124 @@ class NestedTreeResolutionWithStateTest {
    */
   @Test
   fun test_OCL_OCL_OCL() {
-    // Mid and bot steps will be the same on preUpdate
-    val expectedStepsForMidAndBotPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT,
-        LifecycleStep.ON_ATTACHED,
-    )
+    allowingMeasureInResolve {
+      // Mid and bot steps will be the same on preUpdate
+      val expectedStepsForMidAndBotPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT,
+          LifecycleStep.ON_ATTACHED,
+      )
 
-    // Mid and bot steps will be the same on update 1
-    val expectedStepsForMidAndBotUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT,
-    )
+      // Mid and bot steps will be the same on update 1
+      val expectedStepsForMidAndBotUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT,
+      )
 
-    // Testing OCL -> OCL -> OCL
-    TestHierarchyBuilder.create(this, true, true, true)
-        .setRootStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-                LifecycleStep.ON_ATTACHED,
-            ),
-        )
-        .setMidStepsPreUpdate(expectedStepsForMidAndBotPreUpdate)
-        .setBotStepsPreUpdate(expectedStepsForMidAndBotPreUpdate)
-        .setMountSpecStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.ON_ATTACHED,
-                LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMidStepsUpdate1(expectedStepsForMidAndBotUpdate1)
-        .setBotStepsUpdate1(expectedStepsForMidAndBotUpdate1)
-        .setMountSpecStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.SHOULD_UPDATE,
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate2(arrayOf())
-        .setMidStepsUpdate2(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setBotStepsUpdate2(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMountSpecStepsUpdate2(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.SHOULD_UPDATE, // TODO(T160790123): Why?
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate3(arrayOf())
-        .setMidStepsUpdate3(arrayOf()) // empty
-        .setBotStepsUpdate3(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMountSpecStepsUpdate3(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.SHOULD_UPDATE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .test()
+      // Testing OCL -> OCL -> OCL
+      TestHierarchyBuilder.create(this, true, true, true)
+          .setRootStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+                  LifecycleStep.ON_ATTACHED,
+              ),
+          )
+          .setMidStepsPreUpdate(expectedStepsForMidAndBotPreUpdate)
+          .setBotStepsPreUpdate(expectedStepsForMidAndBotPreUpdate)
+          .setMountSpecStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.ON_ATTACHED,
+                  LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMidStepsUpdate1(expectedStepsForMidAndBotUpdate1)
+          .setBotStepsUpdate1(expectedStepsForMidAndBotUpdate1)
+          .setMountSpecStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.SHOULD_UPDATE,
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate2(arrayOf())
+          .setMidStepsUpdate2(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setBotStepsUpdate2(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMountSpecStepsUpdate2(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.SHOULD_UPDATE, // TODO(T160790123): Why?
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate3(arrayOf())
+          .setMidStepsUpdate3(arrayOf()) // empty
+          .setBotStepsUpdate3(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMountSpecStepsUpdate3(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.SHOULD_UPDATE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .test()
+    }
   }
 
   /**
@@ -285,109 +287,111 @@ class NestedTreeResolutionWithStateTest {
    */
   @Test
   fun test_OCL_OCLWSS_OCL() {
-    val midStepsPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        LifecycleStep.ON_ATTACHED,
-    )
-    val botStepsPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT,
-        LifecycleStep.ON_ATTACHED,
-    )
-    val mountSpecStepsPreUpdate = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.ON_ATTACHED,
-        LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
-    val midStepsForUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val botStepsForUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT,
-    )
-    val mountSpecStepsForUpdate1 = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.SHOULD_UPDATE,
-        LifecycleStep.ON_UNBIND,
-        LifecycleStep.ON_UNMOUNT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
-    val rootStepsForUpdate2And3 = arrayOf<LifecycleStep?>()
-    val midStepsForUpdate2And3 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val botStepsForUpdate2And3 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT,
-    )
-    val mountSpecStepsForUpdate2And3 = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.SHOULD_UPDATE,
-        LifecycleStep.ON_UNBIND,
-        LifecycleStep.ON_UNMOUNT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
+    allowingMeasureInResolve {
+      val midStepsPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          LifecycleStep.ON_ATTACHED,
+      )
+      val botStepsPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT,
+          LifecycleStep.ON_ATTACHED,
+      )
+      val mountSpecStepsPreUpdate = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.ON_ATTACHED,
+          LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
+      val midStepsForUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val botStepsForUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT,
+      )
+      val mountSpecStepsForUpdate1 = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.SHOULD_UPDATE,
+          LifecycleStep.ON_UNBIND,
+          LifecycleStep.ON_UNMOUNT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
+      val rootStepsForUpdate2And3 = arrayOf<LifecycleStep?>()
+      val midStepsForUpdate2And3 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val botStepsForUpdate2And3 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT,
+      )
+      val mountSpecStepsForUpdate2And3 = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.SHOULD_UPDATE,
+          LifecycleStep.ON_UNBIND,
+          LifecycleStep.ON_UNMOUNT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
 
-    // Testing OCL -> OCLWSS -> OCL
-    TestHierarchyBuilder.create(this, true, false, true)
-        .setRootStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-                LifecycleStep.ON_ATTACHED,
-            ),
-        )
-        .setMidStepsPreUpdate(midStepsPreUpdate)
-        .setBotStepsPreUpdate(botStepsPreUpdate)
-        .setMountSpecStepsPreUpdate(mountSpecStepsPreUpdate)
-        .setRootStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMidStepsUpdate1(midStepsForUpdate1)
-        .setBotStepsUpdate1(botStepsForUpdate1)
-        .setMountSpecStepsUpdate1(mountSpecStepsForUpdate1)
-        .setRootStepsUpdate2(rootStepsForUpdate2And3)
-        .setMidStepsUpdate2(midStepsForUpdate2And3)
-        .setBotStepsUpdate2(botStepsForUpdate2And3)
-        .setMountSpecStepsUpdate2(mountSpecStepsForUpdate2And3)
-        .setRootStepsUpdate3(rootStepsForUpdate2And3)
-        .setMidStepsUpdate3(midStepsForUpdate2And3)
-        .setBotStepsUpdate3(botStepsForUpdate2And3)
-        .setMountSpecStepsUpdate3(mountSpecStepsForUpdate2And3)
-        .test()
+      // Testing OCL -> OCLWSS -> OCL
+      TestHierarchyBuilder.create(this, true, false, true)
+          .setRootStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+                  LifecycleStep.ON_ATTACHED,
+              ),
+          )
+          .setMidStepsPreUpdate(midStepsPreUpdate)
+          .setBotStepsPreUpdate(botStepsPreUpdate)
+          .setMountSpecStepsPreUpdate(mountSpecStepsPreUpdate)
+          .setRootStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMidStepsUpdate1(midStepsForUpdate1)
+          .setBotStepsUpdate1(botStepsForUpdate1)
+          .setMountSpecStepsUpdate1(mountSpecStepsForUpdate1)
+          .setRootStepsUpdate2(rootStepsForUpdate2And3)
+          .setMidStepsUpdate2(midStepsForUpdate2And3)
+          .setBotStepsUpdate2(botStepsForUpdate2And3)
+          .setMountSpecStepsUpdate2(mountSpecStepsForUpdate2And3)
+          .setRootStepsUpdate3(rootStepsForUpdate2And3)
+          .setMidStepsUpdate3(midStepsForUpdate2And3)
+          .setBotStepsUpdate3(botStepsForUpdate2And3)
+          .setMountSpecStepsUpdate3(mountSpecStepsForUpdate2And3)
+          .test()
+    }
   }
 
   /**
@@ -397,132 +401,134 @@ class NestedTreeResolutionWithStateTest {
    */
   @Test
   fun test_OCL_OCL_OCLWSS() {
-    val botStepsPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        LifecycleStep.ON_ATTACHED,
-    )
-    val botStepsForUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val botStepsForUpdate2 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
+    allowingMeasureInResolve {
+      val botStepsPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          LifecycleStep.ON_ATTACHED,
+      )
+      val botStepsForUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val botStepsForUpdate2 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
 
-    // Testing OCL -> OCL -> OCLWSS
-    TestHierarchyBuilder.create(this, true, true, false)
-        .setRootStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-                LifecycleStep.ON_ATTACHED,
-            ),
-        )
-        .setMidStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-                LifecycleStep.ON_ATTACHED,
-            ),
-        )
-        .setBotStepsPreUpdate(botStepsPreUpdate)
-        .setMountSpecStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.ON_ATTACHED,
-                LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMidStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setBotStepsUpdate1(botStepsForUpdate1)
-        .setMountSpecStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.SHOULD_UPDATE,
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate2(arrayOf())
-        .setMidStepsUpdate2(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setBotStepsUpdate2(botStepsForUpdate2)
-        .setMountSpecStepsUpdate2(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.SHOULD_UPDATE, // TODO(T160790123): WHY?
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .setRootStepsUpdate3(arrayOf())
-        .setMidStepsUpdate3(arrayOf()) // empty
-        .setBotStepsUpdate3(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-            ),
-        )
-        .setMountSpecStepsUpdate3(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_PREPARE,
-                LifecycleStep.SHOULD_UPDATE,
-                LifecycleStep.ON_MEASURE,
-                LifecycleStep.ON_BOUNDS_DEFINED,
-                LifecycleStep.ON_UNBIND,
-                LifecycleStep.ON_UNMOUNT,
-                LifecycleStep.ON_MOUNT,
-                LifecycleStep.ON_BIND,
-            ),
-        )
-        .test()
+      // Testing OCL -> OCL -> OCLWSS
+      TestHierarchyBuilder.create(this, true, true, false)
+          .setRootStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+                  LifecycleStep.ON_ATTACHED,
+              ),
+          )
+          .setMidStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+                  LifecycleStep.ON_ATTACHED,
+              ),
+          )
+          .setBotStepsPreUpdate(botStepsPreUpdate)
+          .setMountSpecStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.ON_ATTACHED,
+                  LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMidStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setBotStepsUpdate1(botStepsForUpdate1)
+          .setMountSpecStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.SHOULD_UPDATE,
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate2(arrayOf())
+          .setMidStepsUpdate2(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setBotStepsUpdate2(botStepsForUpdate2)
+          .setMountSpecStepsUpdate2(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.SHOULD_UPDATE, // TODO(T160790123): WHY?
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .setRootStepsUpdate3(arrayOf())
+          .setMidStepsUpdate3(arrayOf()) // empty
+          .setBotStepsUpdate3(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+              ),
+          )
+          .setMountSpecStepsUpdate3(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_PREPARE,
+                  LifecycleStep.SHOULD_UPDATE,
+                  LifecycleStep.ON_MEASURE,
+                  LifecycleStep.ON_BOUNDS_DEFINED,
+                  LifecycleStep.ON_UNBIND,
+                  LifecycleStep.ON_UNMOUNT,
+                  LifecycleStep.ON_MOUNT,
+                  LifecycleStep.ON_BIND,
+              ),
+          )
+          .test()
+    }
   }
 
   /**
@@ -725,109 +731,111 @@ class NestedTreeResolutionWithStateTest {
    */
   @Test
   fun test_OCL_OCLWSS_OCLWSS() {
-    val midStepsPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        LifecycleStep.ON_ATTACHED,
-    )
-    val botStepsPreUpdate = arrayOf(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-        LifecycleStep.ON_ATTACHED,
-    )
-    val mountSpecStepsPreUpdate = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_INITIAL_STATE,
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.ON_ATTACHED,
-        LifecycleStep.ON_CREATE_MOUNT_CONTENT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
-    val midStepsForUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val botStepsForUpdate1 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val mountSpecStepsForUpdate1 = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.SHOULD_UPDATE,
-        LifecycleStep.ON_UNBIND,
-        LifecycleStep.ON_UNMOUNT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
-    val rootStepsForUpdate2And3 = arrayOf<LifecycleStep?>()
-    val midStepsForUpdate2And3 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val botStepsForUpdate2And3 = arrayOf(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-        LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
-    )
-    val mountSpecStepsForUpdate2And3 = arrayOf<LifecycleStep?>(
-        LifecycleStep.ON_CREATE_TREE_PROP,
-        LifecycleStep.ON_PREPARE,
-        LifecycleStep.ON_MEASURE,
-        LifecycleStep.ON_BOUNDS_DEFINED,
-        LifecycleStep.SHOULD_UPDATE,
-        LifecycleStep.ON_UNBIND,
-        LifecycleStep.ON_UNMOUNT,
-        LifecycleStep.ON_MOUNT,
-        LifecycleStep.ON_BIND,
-    )
+    allowingMeasureInResolve {
+      val midStepsPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          LifecycleStep.ON_ATTACHED,
+      )
+      val botStepsPreUpdate = arrayOf(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+          LifecycleStep.ON_ATTACHED,
+      )
+      val mountSpecStepsPreUpdate = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_INITIAL_STATE,
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.ON_ATTACHED,
+          LifecycleStep.ON_CREATE_MOUNT_CONTENT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
+      val midStepsForUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val botStepsForUpdate1 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val mountSpecStepsForUpdate1 = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.SHOULD_UPDATE,
+          LifecycleStep.ON_UNBIND,
+          LifecycleStep.ON_UNMOUNT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
+      val rootStepsForUpdate2And3 = arrayOf<LifecycleStep?>()
+      val midStepsForUpdate2And3 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val botStepsForUpdate2And3 = arrayOf(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+          LifecycleStep.ON_CREATE_LAYOUT_WITH_SIZE_SPEC,
+      )
+      val mountSpecStepsForUpdate2And3 = arrayOf<LifecycleStep?>(
+          LifecycleStep.ON_CREATE_TREE_PROP,
+          LifecycleStep.ON_PREPARE,
+          LifecycleStep.ON_MEASURE,
+          LifecycleStep.ON_BOUNDS_DEFINED,
+          LifecycleStep.SHOULD_UPDATE,
+          LifecycleStep.ON_UNBIND,
+          LifecycleStep.ON_UNMOUNT,
+          LifecycleStep.ON_MOUNT,
+          LifecycleStep.ON_BIND,
+      )
 
-    // Testing OCL -> OCLWSS -> OCLWSS
-    TestHierarchyBuilder.create(this, true, false, false)
-        .setRootStepsPreUpdate(
-            arrayOf(
-                LifecycleStep.ON_CREATE_INITIAL_STATE,
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-                LifecycleStep.ON_ATTACHED,
-            ),
-        )
-        .setMidStepsPreUpdate(midStepsPreUpdate)
-        .setBotStepsPreUpdate(botStepsPreUpdate)
-        .setMountSpecStepsPreUpdate(mountSpecStepsPreUpdate)
-        .setRootStepsUpdate1(
-            arrayOf(
-                LifecycleStep.ON_CREATE_TREE_PROP,
-                LifecycleStep.ON_CALCULATE_CACHED_VALUE,
-                LifecycleStep.ON_CREATE_LAYOUT,
-            ),
-        )
-        .setMidStepsUpdate1(midStepsForUpdate1)
-        .setBotStepsUpdate1(botStepsForUpdate1)
-        .setMountSpecStepsUpdate1(mountSpecStepsForUpdate1)
-        .setRootStepsUpdate2(rootStepsForUpdate2And3)
-        .setMidStepsUpdate2(midStepsForUpdate2And3)
-        .setBotStepsUpdate2(botStepsForUpdate2And3)
-        .setMountSpecStepsUpdate2(mountSpecStepsForUpdate2And3)
-        .setRootStepsUpdate3(rootStepsForUpdate2And3)
-        .setMidStepsUpdate3(midStepsForUpdate2And3)
-        .setBotStepsUpdate3(botStepsForUpdate2And3)
-        .setMountSpecStepsUpdate3(mountSpecStepsForUpdate2And3)
-        .test()
+      // Testing OCL -> OCLWSS -> OCLWSS
+      TestHierarchyBuilder.create(this, true, false, false)
+          .setRootStepsPreUpdate(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_INITIAL_STATE,
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+                  LifecycleStep.ON_ATTACHED,
+              ),
+          )
+          .setMidStepsPreUpdate(midStepsPreUpdate)
+          .setBotStepsPreUpdate(botStepsPreUpdate)
+          .setMountSpecStepsPreUpdate(mountSpecStepsPreUpdate)
+          .setRootStepsUpdate1(
+              arrayOf(
+                  LifecycleStep.ON_CREATE_TREE_PROP,
+                  LifecycleStep.ON_CALCULATE_CACHED_VALUE,
+                  LifecycleStep.ON_CREATE_LAYOUT,
+              ),
+          )
+          .setMidStepsUpdate1(midStepsForUpdate1)
+          .setBotStepsUpdate1(botStepsForUpdate1)
+          .setMountSpecStepsUpdate1(mountSpecStepsForUpdate1)
+          .setRootStepsUpdate2(rootStepsForUpdate2And3)
+          .setMidStepsUpdate2(midStepsForUpdate2And3)
+          .setBotStepsUpdate2(botStepsForUpdate2And3)
+          .setMountSpecStepsUpdate2(mountSpecStepsForUpdate2And3)
+          .setRootStepsUpdate3(rootStepsForUpdate2And3)
+          .setMidStepsUpdate3(midStepsForUpdate2And3)
+          .setBotStepsUpdate3(botStepsForUpdate2And3)
+          .setMountSpecStepsUpdate3(mountSpecStepsForUpdate2And3)
+          .test()
+    }
   }
 
   /**

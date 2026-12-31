@@ -32,6 +32,7 @@ import com.facebook.litho.SizeSpec.makeSizeSpec
 import com.facebook.litho.StateContainer
 import com.facebook.litho.StateHandler
 import com.facebook.litho.TreeState
+import com.facebook.litho.allowingMeasureInResolve
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.state.ComponentState
@@ -511,12 +512,16 @@ class StateUpdateTest {
 
   @Test
   fun testStateUpdateComponentMeasureDoNotCacheResult() {
-    testStateUpdateComponentMeasure(false)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasure(false)
+    }
   }
 
   @Test
   fun testStateUpdateComponentMeasureCacheResult() {
-    testStateUpdateComponentMeasure(true)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasure(true)
+    }
   }
 
   /**
@@ -544,12 +549,16 @@ class StateUpdateTest {
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeDoNotCacheResult() {
-    testStateUpdateComponentMeasureNestedTree(false)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTree(false)
+    }
   }
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeCacheResult() {
-    testStateUpdateComponentMeasureNestedTree(true)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTree(true)
+    }
   }
 
   /**
@@ -580,12 +589,16 @@ class StateUpdateTest {
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeWithNestedChildDoNotCacheResult() {
-    testStateUpdateComponentMeasureNestedTreeWithNestedChild(false)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTreeWithNestedChild(false)
+    }
   }
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeWithNestedChildCacheResult() {
-    testStateUpdateComponentMeasureNestedTreeWithNestedChild(true)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTreeWithNestedChild(true)
+    }
   }
 
   /**
@@ -622,12 +635,16 @@ class StateUpdateTest {
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumnDoNotCacheResult() {
-    testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumn(false)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumn(false)
+    }
   }
 
   @Test
   fun testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumnCacheResult() {
-    testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumn(true)
+    allowingMeasureInResolve {
+      testStateUpdateComponentMeasureNestedTreeWithNestedChildWithoutColumn(true)
+    }
   }
 
   /**

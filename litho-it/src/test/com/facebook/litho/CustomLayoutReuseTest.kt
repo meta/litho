@@ -139,40 +139,45 @@ class CustomLayoutReuseTest {
 
   @Test
   fun `a child's tree dropped into the layout cache holds no builder`() {
-    // Measures its child and doesn't place it: the child's tree is dropped, not built.
-    val measuresOnly = LayoutFunctionN { measurables, constraints ->
-      measurables[0].measure(constraints)
-      layout(constraints.maxWidth, 0) {}
-    }
-    // Content `Component.measure` sized at render: the dropped tree is written to the cache.
-    val view =
-        render(width = 300) {
-          Layout(
-              listOf(
-                  Column {
-                    child(
-                        Layout(emptyList(), layout = LayoutFunctionN { _, _ -> layout(10, 10) {} }),
-                    )
-                    child(
-                        ComponentWithMeasureCall.create(lithoTestRule.context)
-                            .component(
-                                SimpleMountSpecTester(style = Style.width(10.px).height(10.px)),
-                            )
-                            .widthSpec(SizeSpec.makeSizeSpec(10, SizeSpec.EXACTLY))
-                            .heightSpec(SizeSpec.makeSizeSpec(10, SizeSpec.EXACTLY))
-                            .shouldCacheResult(true)
-                            .build(),
-                    )
-                  },
-              ),
-              layout = measuresOnly,
-          )
-        }
-    val cachedTree = checkNotNull(lastLayoutOfChild(view).get())
-    val layoutResult = cachedTree.getChildAt(0)
+    allowingMeasureInResolve {
+      // Measures its child and doesn't place it: the child's tree is dropped, not built.
+      val measuresOnly = LayoutFunctionN { measurables, constraints ->
+        measurables[0].measure(constraints)
+        layout(constraints.maxWidth, 0) {}
+      }
+      // Content `Component.measure` sized at render: the dropped tree is written to the cache.
+      val view =
+          render(width = 300) {
+            Layout(
+                listOf(
+                    Column {
+                      child(
+                          Layout(
+                              emptyList(),
+                              layout = LayoutFunctionN { _, _ -> layout(10, 10) {} },
+                          ),
+                      )
+                      child(
+                          ComponentWithMeasureCall.create(lithoTestRule.context)
+                              .component(
+                                  SimpleMountSpecTester(style = Style.width(10.px).height(10.px)),
+                              )
+                              .widthSpec(SizeSpec.makeSizeSpec(10, SizeSpec.EXACTLY))
+                              .heightSpec(SizeSpec.makeSizeSpec(10, SizeSpec.EXACTLY))
+                              .shouldCacheResult(true)
+                              .build(),
+                      )
+                    },
+                ),
+                layout = measuresOnly,
+            )
+          }
+      val cachedTree = checkNotNull(lastLayoutOfChild(view).get())
+      val layoutResult = cachedTree.getChildAt(0)
 
-    assertThat(layoutResult.node.layoutFunction).describedAs("the cached Layout").isNotNull()
-    assertThat(layoutResult.defaultLayoutBuilder).describedAs("its builder").isNull()
+      assertThat(layoutResult.node.layoutFunction).describedAs("the cached Layout").isNotNull()
+      assertThat(layoutResult.defaultLayoutBuilder).describedAs("its builder").isNull()
+    }
   }
 
   /** The child's layout the layout cache kept from this pass, held weakly. */
