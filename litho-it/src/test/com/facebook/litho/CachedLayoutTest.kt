@@ -17,6 +17,7 @@
 package com.facebook.litho
 
 import com.facebook.litho.LifecycleStep.StepInfo
+import com.facebook.litho.layout.RenderWithConstraints
 import com.facebook.litho.layout.flexbox.Column
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
@@ -112,7 +113,7 @@ class CachedLayoutTest {
       private val sizeSpec: Size,
       private val assertion: ((List<StepInfo>) -> Unit)?,
   ) : KComponent() {
-    override fun ComponentScope.render(): Component {
+    override fun ComponentScope.render(): Component = RenderWithConstraints {
       val mountSpec =
           MountSpecLifecycleTester.create(context)
               .intrinsicSize(Size(100, 100))
@@ -129,7 +130,7 @@ class CachedLayoutTest {
 
       assertion?.let { it(steps) }
 
-      return Column {
+      Column {
         child(layoutSpec)
         child(mountSpec)
       }

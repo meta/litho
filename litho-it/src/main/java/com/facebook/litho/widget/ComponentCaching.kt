@@ -20,6 +20,7 @@ import com.facebook.litho.Component
 import com.facebook.litho.ComponentScope
 import com.facebook.litho.KComponent
 import com.facebook.litho.Size
+import com.facebook.litho.layout.RenderWithConstraints
 import com.facebook.litho.layout.flexbox.Column
 
 class ComponentCaching(
@@ -28,9 +29,8 @@ class ComponentCaching(
     private val heightSpec: Int,
 ) : KComponent() {
 
-  override fun ComponentScope.render(): Component {
-
+  override fun ComponentScope.render(): Component = RenderWithConstraints {
     component.measure(context, widthSpec, heightSpec, Size())
-    return Column { child(component) }
+    Column { child(component) }
   }
 }

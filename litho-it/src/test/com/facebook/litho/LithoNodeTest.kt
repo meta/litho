@@ -325,7 +325,7 @@ class LithoNodeTest {
     val baseContext = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
     val componentTree = ComponentTree.create(baseContext).build()
     val c = componentTree.context
-    val resolveContext = c.setRenderStateContextForTests()
+    val resolveContext = c.setRenderStateContextForTests(isInLayout = true)
     val resultCache = resolveContext.cache
     val unspecifiedSizeSpec = unspecified(0)
     val exactSizeSpec = exactly(50)
@@ -346,7 +346,7 @@ class LithoNodeTest {
     val baseContext = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
     val componentTree = ComponentTree.create(baseContext).build()
     val c = componentTree.context
-    val resolveContext = c.setRenderStateContextForTests()
+    val resolveContext = c.setRenderStateContextForTests(isInLayout = true)
     val resultCache = resolveContext.cache
     val unspecifiedSizeSpec = unspecified(0)
     val exactSizeSpec = exactly(50)

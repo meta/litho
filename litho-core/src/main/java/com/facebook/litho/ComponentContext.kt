@@ -231,10 +231,12 @@ open class ComponentContext {
   /**
    * For test usage. This method will ensure this ComponentContext has a RenderStateContex. This is
    * critical for tests that trigger layout calculation functionality outside of a LayoutState
-   * calculation (i.e., including willRender, Layout API, caching, etc).
+   * calculation (i.e., including willRender, Layout API, caching, etc). Pass [isInLayout] `true` to
+   * act as the nested resolve that runs during layout, where measuring a component is allowed.
    */
   @VisibleForTesting
-  fun setRenderStateContextForTests(): ResolveContext {
+  @JvmOverloads
+  fun setRenderStateContextForTests(isInLayout: Boolean = false): ResolveContext {
     val resolveContext = ResolveContext(
         if (lithoTree != null) lithoTree.id else -1,
         MeasuredResultCache(),
@@ -244,7 +246,7 @@ open class ComponentContext {
         true,
         null,
         null,
-        false,
+        isInLayout,
     )
     renderStateContext = resolveContext
 

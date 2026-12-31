@@ -968,7 +968,7 @@ class LayoutStateCalculateTest {
     val baseContext = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
     val componentTree = ComponentTree.create(baseContext).build()
     val componentContext = componentTree.context
-    val resolveContext = componentContext.setRenderStateContextForTests()
+    val resolveContext = componentContext.setRenderStateContextForTests(isInLayout = true)
     val size = Size()
     val innerComponent =
         TestDrawableComponent.create(componentContext, 0, 0, true, true, false, false).build()
@@ -1008,7 +1008,7 @@ class LayoutStateCalculateTest {
     val componentTree = ComponentTree.create(baseContext).build()
     val componentContext = componentTree.context
 
-    val resolveContext = componentContext.setRenderStateContextForTests()
+    val resolveContext = componentContext.setRenderStateContextForTests(isInLayout = true)
     val size = Size()
     val innerComponent =
         TestDrawableComponent.create(componentContext, 0, 0, true, true, false, false).build()
@@ -1047,7 +1047,7 @@ class LayoutStateCalculateTest {
     val baseContext = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
     val componentTree = ComponentTree.create(baseContext).build()
     val componentContext = componentTree.context
-    val resolveContext = componentContext.setRenderStateContextForTests()
+    val resolveContext = componentContext.setRenderStateContextForTests(isInLayout = true)
     val size = Size()
     val innerComponent =
         TestDrawableComponent.create(componentContext, 0, 0, true, true, false, false).build()
@@ -1084,7 +1084,7 @@ class LayoutStateCalculateTest {
     val baseContext = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
     val componentTree = ComponentTree.create(baseContext).build()
     val treeContext = componentTree.context
-    val resolveContext = treeContext.setRenderStateContextForTests()
+    val resolveContext = treeContext.setRenderStateContextForTests(isInLayout = true)
     val size = Size()
     val innerComponent =
         TestDrawableComponent.create(treeContext, 0, 0, true, true, false, false).build()

@@ -431,8 +431,9 @@ class LithoViewTestHelperTest {
         .containsPattern(
             """
             litho.MeasuringComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-              litho.Text\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key, key=null}
-                litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
+              litho.RenderWithConstraints\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                litho.Text\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key, key=null}
+                  litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
 
             """
                 .trimIndent(),
@@ -462,9 +463,10 @@ class LithoViewTestHelperTest {
         .containsPattern(
             """
             litho.MeasuringComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-              litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                  litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
+              litho.RenderWithConstraints\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                  litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                    litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
             """
                 .trimIndent(),
         )
@@ -489,9 +491,10 @@ class LithoViewTestHelperTest {
             """
             litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
               litho.MeasuringComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                litho.TextHolderComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                  litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                    litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
+                litho.RenderWithConstraints\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                  litho.TextHolderComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                    litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                      litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
             """
                 .trimIndent(),
         )
@@ -530,9 +533,10 @@ class LithoViewTestHelperTest {
             litho.Column\{\w+ V.E...... .. 0,0-1080,41, key=null}
               litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
                 litho.MeasuringComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                  litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                    litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
-                      litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
+                  litho.RenderWithConstraints\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                    litho.DelegatingComponent\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                      litho.Text\{\w+ V.E...... .. 0,0-1080,41, key=null}
+                        litho.TextComponent\{\w+ V.E...... .. 0,0-1080,41 litho:id/test-key text="hello", key=null}
             """
                 .trimIndent(),
         )
@@ -557,9 +561,9 @@ class LithoViewTestHelperTest {
   }
 
   class MeasuringComponent(val component: Component) : KComponent() {
-    override fun ComponentScope.render(): Component {
+    override fun ComponentScope.render(): Component = RenderWithConstraints {
       component.measure(context, unspecified(), unspecified(), Size())
-      return component
+      component
     }
   }
 

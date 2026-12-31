@@ -48,7 +48,7 @@ class ComponentShallowCopyTest {
     val componentTree = ComponentTree.create(context).build()
     context = fromComponentTree(componentTree)
     val c = ComponentContext(context)
-    val resolveContext = c.setRenderStateContextForTests()
+    val resolveContext = c.setRenderStateContextForTests(isInLayout = true)
     val resultCache = resolveContext.cache
     val component = SimpleMountSpecTester()
     component.measure(c, 100, 100, Size())
@@ -67,7 +67,7 @@ class ComponentShallowCopyTest {
     val c1 = fromComponentTree(componentTree)
     val c2 = fromComponentTree(componentTree)
 
-    val rsc1 = c1.setRenderStateContextForTests()
+    val rsc1 = c1.setRenderStateContextForTests(isInLayout = true)
     val rsc2 = c2.setRenderStateContextForTests()
     val resultCache1 = rsc1.cache
     val resultCache2 = rsc2.cache
