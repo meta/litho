@@ -207,6 +207,38 @@ object TestLayoutState {
     }
   }
 
+  /**
+   * Renders a size-spec component the way layout does in production: in a nested resolve that runs
+   * during layout, where measuring a child is allowed.
+   */
+  private fun renderInLayout(
+      resolveContext: ResolveContext,
+      c: ComponentContext,
+      widthSpec: Int,
+      heightSpec: Int,
+      component: Component,
+  ): RenderResult<Component?> {
+    val layoutRsc = ResolveContext(
+        treeId = resolveContext.treeId,
+        cache = resolveContext.cache,
+        treeState = resolveContext.treeState,
+        layoutVersion = resolveContext.layoutVersion,
+        rootComponentId = resolveContext.rootComponentId,
+        isAccessibilityEnabled = resolveContext.isAccessibilityEnabled,
+        treeFuture = null,
+        currentResolveResult = null,
+        isInLayout = true,
+    )
+    val prevContext = c.calculationStateContext
+    c.renderStateContext = layoutRsc
+    return try {
+      component.render(layoutRsc, c, widthSpec, heightSpec)
+    } finally {
+      c.calculationStateContext = prevContext
+      CalculationContext.recordEventHandlers(layoutRsc, resolveContext)
+    }
+  }
+
   private fun createImmediateLayout(
       resolveContext: ResolveContext,
       c: ComponentContext,
@@ -252,7 +284,12 @@ object TestLayoutState {
       }
       Component.isMountSpec(component) -> node = createInternalNode()
       else -> {
-        val renderResult = component.render(resolveContext, c, widthSpec, heightSpec)
+        val renderResult =
+            if (Component.isLayoutSpecWithSizeSpec(component)) {
+              renderInLayout(resolveContext, c, widthSpec, heightSpec, component)
+            } else {
+              component.render(resolveContext, c, widthSpec, heightSpec)
+            }
         val root = renderResult.value
         node =
             if (root == null || root.instanceId <= 0) {
