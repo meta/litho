@@ -23,8 +23,10 @@ import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClas
 import com.facebook.primitive.canvas.CanvasState
 import com.facebook.primitive.canvas.addArc
 import com.facebook.primitive.utils.types.FillRule
-import com.facebook.primitive.utils.types.Point
-import com.facebook.primitive.utils.types.Size
+import com.facebook.rendercore.ErrorReporter
+import com.facebook.rendercore.LogLevel
+import com.facebook.rendercore.geometry.Point
+import com.facebook.rendercore.geometry.Size
 
 sealed interface CanvasPathModel : CanvasShape {
   fun toAndroidPath(state: CanvasState): Path
@@ -33,6 +35,15 @@ sealed interface CanvasPathModel : CanvasShape {
 sealed interface CanvasPathChildModel {
   fun applyTo(androidPath: Path, state: CanvasState)
 }
+
+/**
+ * The number of [CanvasState] path cache entries used to create this path: the path itself and the
+ * sources of its [CanvasPathAdd] children.
+ */
+internal fun CanvasPathModel.cachedPathCount(): Int =
+    when (this) {
+      is CanvasPath -> countCachedPaths()
+    }
 
 /**
  * A definition for a path which contains a mathematical description of shapes or lines to be drawn
@@ -46,8 +57,12 @@ sealed interface CanvasPathChildModel {
 @DataClassGenerate
 data class CanvasPath(
     private val fillRule: FillRule,
-    private val children: List<CanvasPathChildModel>
+    private val children: List<CanvasPathChildModel>,
 ) : CanvasPathModel {
+  // Paths are cache keys, hashed on every draw. The model is immutable, so the deep hash of the
+  // children is computed once.
+  private val cachedHashCode: Int = 31 * fillRule.hashCode() + children.hashCode()
+
   override fun toAndroidPath(state: CanvasState): Path {
     return Path().apply {
       fillRule.applyTo(this)
@@ -55,6 +70,21 @@ data class CanvasPath(
         children[i].applyTo(this, state)
       }
     }
+  }
+
+  override fun hashCode(): Int = cachedHashCode
+
+  internal fun countCachedPaths(): Int {
+    var count = 1
+    for (i in children.indices) {
+      val child = children[i]
+      if (child is CanvasPathAdd) {
+        count += child.countCachedPaths()
+      } else if (child is CanvasPathAddUnion) {
+        count += child.countCachedPaths()
+      }
+    }
+    return count
   }
 }
 
@@ -119,11 +149,17 @@ data class CanvasPathQuadTo(private val controlPoint: Point, private val endPoin
 data class CanvasPathCubicTo(
     private val controlPoint1: Point,
     private val controlPoint2: Point,
-    private val endPoint: Point
+    private val endPoint: Point,
 ) : CanvasPathChildModel {
   override fun applyTo(androidPath: Path, state: CanvasState) {
     androidPath.cubicTo(
-        controlPoint1.x, controlPoint1.y, controlPoint2.x, controlPoint2.y, endPoint.x, endPoint.y)
+        controlPoint1.x,
+        controlPoint1.y,
+        controlPoint2.x,
+        controlPoint2.y,
+        endPoint.x,
+        endPoint.y,
+    )
   }
 }
 
@@ -155,21 +191,28 @@ data class CanvasPathArc(
  *
  * @property topLeft The coordinates of the top left point of the rectangle
  * @property size The size of the rectangle
- * @property cornerRadius The radius of the rounded corners
+ * @property cornerRadiusX The horizontal radius of the rounded corners
+ * @property cornerRadiusY The vertical radius of the rounded corners (elliptical corners when it
+ *   differs from [cornerRadiusX]). As with [Path.addRoundRect], radii too large for the rectangle
+ *   are scaled down together, keeping their ratio
  */
 @SuppressLint("NotInvokedPrivateMethod")
 @DataClassGenerate
-data class CanvasPathRect(
+data class CanvasPathRect
+@JvmOverloads
+constructor(
     private val topLeft: Point,
     private val size: Size,
-    private val cornerRadius: Float
+    private val cornerRadiusX: Float,
+    private val cornerRadiusY: Float = cornerRadiusX,
 ) : CanvasPathChildModel {
   override fun applyTo(androidPath: Path, state: CanvasState) {
     androidPath.addRoundRect(
         RectF(topLeft.x, topLeft.y, topLeft.x + size.width, topLeft.y + size.height),
-        cornerRadius,
-        cornerRadius,
-        Path.Direction.CW)
+        cornerRadiusX,
+        cornerRadiusY,
+        Path.Direction.CW,
+    )
   }
 }
 
@@ -186,7 +229,8 @@ data class CanvasPathEllipse(private val topLeft: Point, private val size: Size)
   override fun applyTo(androidPath: Path, state: CanvasState) {
     androidPath.addOval(
         RectF(topLeft.x, topLeft.y, topLeft.x + size.width, topLeft.y + size.height),
-        Path.Direction.CW)
+        Path.Direction.CW,
+    )
   }
 }
 
@@ -227,13 +271,57 @@ object CanvasPathClose : CanvasPathChildModel {
 @DataClassGenerate
 data class CanvasPathAdd(
     private val src: CanvasPathModel,
-    private val transformModel: CanvasTransformModel
+    private val transformModel: CanvasTransformModel,
 ) : CanvasPathChildModel {
   override fun applyTo(androidPath: Path, state: CanvasState) {
-    val srcPath =
-        state.getOrCreatePath(src, transformModel).apply {
-          state.getMatrix(transformModel) { matrix -> transform(matrix) }
-        }
-    androidPath.addPath(srcPath)
+    val srcPath = state.getOrCreatePath(src)
+    state.getMatrix(transformModel) { matrix -> androidPath.addPath(srcPath, matrix) }
+  }
+
+  internal fun countCachedPaths(): Int = src.cachedPathCount()
+}
+
+/**
+ * A definition for a child path which replaces the current path with its union with a copy of src,
+ * transformed by transformModel. Unlike [CanvasPathAdd], which appends src's contours to be filled
+ * with the current path's fill type, each operand keeps its own fill type, so the result covers
+ * exactly the area either path fills. A union that the path ops cannot compute (for example, with
+ * non-finite coordinates) appends src instead, filled with the current path's fill type, and the
+ * first such fallback is reported through [ErrorReporter].
+ *
+ * @property src The path to unite with the current path
+ * @property transformModel The transform that will be applied to the src before the union
+ */
+@SuppressLint("NotInvokedPrivateMethod")
+@DataClassGenerate
+data class CanvasPathAddUnion(
+    private val src: CanvasPathModel,
+    private val transformModel: CanvasTransformModel,
+) : CanvasPathChildModel {
+  override fun applyTo(androidPath: Path, state: CanvasState) {
+    val operand = Path(state.getOrCreatePath(src))
+    state.getMatrix(transformModel) { matrix -> operand.transform(matrix) }
+    if (!androidPath.op(operand, Path.Op.UNION)) {
+      reportUnionFallback()
+      androidPath.addPath(operand)
+    }
+  }
+
+  internal fun countCachedPaths(): Int = src.cachedPathCount()
+
+  private companion object {
+    @Volatile private var unionFallbackReported = false
+
+    fun reportUnionFallback() {
+      if (unionFallbackReported) {
+        return
+      }
+      unionFallbackReported = true
+      ErrorReporter.report(
+          LogLevel.ERROR,
+          "com.facebook.primitive.canvas.model.CanvasPathAddUnion",
+          "Path union failed; appending the path instead, filled with the current path's fill type",
+      )
+    }
   }
 }

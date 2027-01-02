@@ -18,7 +18,7 @@ package com.facebook.litho.testing.testrunner;
 
 import com.facebook.infer.annotation.Nullsafe;
 import com.facebook.rendercore.RenderCoreSystrace;
-import com.facebook.rendercore.Systracer;
+import com.meta.systrace.Systracer;
 
 @Nullsafe(Nullsafe.Mode.LOCAL)
 public class NoOpComponentsSystrace implements Systracer {
@@ -35,7 +35,7 @@ public class NoOpComponentsSystrace implements Systracer {
   public void beginAsyncSection(String name, int cookie) {}
 
   @Override
-  public ArgsBuilder beginSectionWithArgs(String name) {
+  public Systracer.ArgsBuilder beginSectionWithArgs(String name) {
     return RenderCoreSystrace.NO_OP_ARGS_BUILDER;
   }
 

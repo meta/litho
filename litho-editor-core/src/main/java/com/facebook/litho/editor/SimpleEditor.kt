@@ -77,12 +77,13 @@ object SimpleEditor {
   // Write data
   private fun <T> writeMutable(
       propertyEditor: MutablePropertyEditor<T>,
-      value: T
+      value: T,
   ): DefaultEditorVisitor {
     return object : DefaultEditorVisitor() {
-      override fun isShape(shape: EditorShape): Void? {
+      @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
+      override fun isShape(`object`: EditorShape): Void? {
         val properties = propertyEditor.readProperties(value)
-        val updates = shape.value
+        val updates = `object`.value
         for ((key, value1) in updates) {
           val newValue = SimpleEditorValue.fromEditorValueOrNull(value1)
           val oldValue = properties[key]
@@ -115,7 +116,8 @@ object SimpleEditor {
                       propertyEditor.writePickProperty(value, key, pick.selected)
                       return false
                     }
-                  })
+                  },
+              )
             }
           }
         }
@@ -128,10 +130,11 @@ object SimpleEditor {
       f: Field,
       node: Any?,
       propertyEditor: ImmutablePropertyEditor<T>,
-      value: T
+      value: T,
   ): EditorValue.EditorVisitor<Void?> {
     return object : DefaultEditorVisitor() {
-      override fun isShape(shape: EditorShape): Void? {
+      @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
+      override fun isShape(`object`: EditorShape): Void? {
         val properties = propertyEditor.readProperties(value)
         val stringProperties: MutableMap<String, String> = HashMap()
         val numberProperties: MutableMap<String, Number> = HashMap()
@@ -140,9 +143,15 @@ object SimpleEditor {
         for ((key, value1) in properties) {
           value1.value.whenPrimitive(
               classifyValue(
-                  key, stringProperties, numberProperties, boolProperties, pickProperties))
+                  key,
+                  stringProperties,
+                  numberProperties,
+                  boolProperties,
+                  pickProperties,
+              ),
+          )
         }
-        val updates = shape.value
+        val updates = `object`.value
         for ((propertyKey, value1) in updates) {
           val newValue = SimpleEditorValue.fromEditorValueOrNull(value1)
           val oldValue = properties[propertyKey]
@@ -155,13 +164,20 @@ object SimpleEditor {
                       stringProperties,
                       numberProperties,
                       boolProperties,
-                      pickProperties))
+                      pickProperties,
+                  ),
+              )
             }
           }
         }
         val newValue =
             propertyEditor.writeProperties(
-                value, stringProperties, numberProperties, boolProperties, pickProperties)
+                value,
+                stringProperties,
+                numberProperties,
+                boolProperties,
+                pickProperties,
+            )
         setValueUNSAFE(f, node, newValue)
         return null
       }
@@ -172,7 +188,7 @@ object SimpleEditor {
   // and we have to apply the value to the old Pick
   private fun maybePickFromString(
       oldValue: SimpleEditorValue,
-      newValue: SimpleEditorValue
+      newValue: SimpleEditorValue,
   ): SimpleEditorValue {
     if (oldValue.type != PRIMITIVE_TYPE_PICK || newValue.type != PRIMITIVE_TYPE_STRING) {
       return newValue
@@ -187,10 +203,12 @@ object SimpleEditor {
                     ref.set(SimpleEditorValue.pick(pick.values, string.value))
                     return null
                   }
-                })
+                },
+            )
           }
-        })
-    return ref.get()
+        },
+    )
+    return ref.get() ?: newValue
   }
 
   private fun classifyValue(
@@ -198,7 +216,7 @@ object SimpleEditor {
       stringProperties: MutableMap<String, String>,
       numberProperties: MutableMap<String, Number>,
       boolProperties: MutableMap<String, Boolean>,
-      pickProperties: MutableMap<String, String>
+      pickProperties: MutableMap<String, String>,
   ): EditorPrimitiveVisitor {
     return object : EditorPrimitiveVisitor {
       override fun isNumber(path: Array<String>, number: EditorNumber): Boolean {
@@ -234,7 +252,7 @@ object SimpleEditor {
   private const val PRIMITIVE_TYPE_PICK = 3
 
   // Types
-  interface PropertyReader<T> {
+  fun interface PropertyReader<T> {
     fun readProperties(value: T): Map<String, SimpleEditorValue>
   }
 
@@ -264,7 +282,7 @@ object SimpleEditor {
         newStringValues: Map<String, String>,
         newNumberValues: Map<String, Number>,
         newBoolValues: Map<String, Boolean>,
-        newPickValues: Map<String, String>
+        newPickValues: Map<String, String>,
     ): T
   }
 
@@ -320,8 +338,9 @@ object SimpleEditor {
               return number(number.value)
             }
 
-            override fun isColor(color: EditorColor): SimpleEditorValue? {
-              return color(color.color)
+            @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
+            override fun isColor(number: EditorColor): SimpleEditorValue? {
+              return color(number.color)
             }
 
             override fun isString(string: EditorString): SimpleEditorValue? {

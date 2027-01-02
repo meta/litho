@@ -1,4 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?><!--
+<?xml version="1.0" encoding="utf-8"?>
+<!--
   ~ Copyright (c) Meta Platforms, Inc. and affiliates.
   ~
   ~ Licensed under the Apache License, Version 2.0 (the "License");
@@ -43,6 +44,11 @@
             android:name=".ComponentDemoActivity"
             android:exported="true" />
         <activity
+            android:name=".FullScreenComponentDemoActivity"
+            android:theme="@style/FullScreenTheme"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true" />
+        <activity
             android:name=".java.lithography.LithographyActivity"
             android:exported="true" />
         <activity
@@ -52,28 +58,13 @@
             android:name=".java.hscroll.HorizontalScrollWithSnapActivity"
             android:exported="true" />
         <activity
-            android:name=".java.animations.expandableelement.ExpandableElementActivity"
-            android:exported="true" />
-        <activity
-            android:name=".java.animations.commondynamicprops.CommonDynamicPropsAnimationActivity"
-            android:exported="true" />
-        <activity
-            android:name=".java.animations.animationcookbook.AnimationCookBookActivity"
-            android:exported="true" />
-        <activity
-            android:name=".java.animations.transitions.TransitionsActivity"
-            android:exported="true" />
-        <activity
             android:name=".playground.XMLPlaygroundActivity"
             android:exported="true" />
         <activity
-            android:name=".java.animations.animationcallbacks.AnimationCallbacksActivity"
+            android:name=".playground.HostPlaygroundActivity"
             android:exported="true" />
         <activity
-            android:name=".java.animations.sharedelements.DetailActivity"
-            android:exported="true" />
-        <activity
-            android:name=".java.animations.sharedelements.SharedElementsFragmentActivity"
+            android:name=".playground.SaveableStatePlaygroundActivity"
             android:exported="true" />
         <activity
             android:name=".java.dynamicprops.DynamicPropsActivity"
@@ -127,9 +118,6 @@
             android:name=".java.lifecycle.LifecycleFragmentActivity"
             android:exported="true" />
         <activity
-            android:name=".java.animations.sharedelements.SharedDetailActivityElementsFragmentActivity"
-            android:exported="true" />
-        <activity
             android:name=".java.editor.SimpleEditorExampleActivity"
             android:exported="true" />
         <activity
@@ -149,12 +137,6 @@
             android:name=".kotlin.errors.ErrorHandlingKotlinActivity"
             android:exported="true" />
         <activity
-            android:name=".kotlin.animations.animatedcounter.AnimatedCounterActivity"
-            android:exported="true" />
-        <activity
-            android:name=".kotlin.logging.LoggingActivity"
-            android:exported="true" />
-        <activity
             android:name=".kotlin.visibility.SetVisibilityActivity"
             android:exported="true" />
         <activity
@@ -166,6 +148,21 @@
         <activity
             android:name=".kotlin.visibility.VisibilityBoundsTransformerActivity"
             android:exported="true" />
+        <activity
+            android:name=".kotlin.collection.RangeManagerActivity"
+            android:exported="true" />
+        <activity
+            android:name=".kotlin.collection.RangeManagerFeedActivity"
+            android:exported="true" />
+        <activity
+            android:name=".kotlin.mountandvisibility.ViewPagerIncrementalMountActivity"
+            android:exported="true" />
+        <activity
+            android:name=".kotlin.mountandvisibility.ViewPager2IncrementalMountActivity"
+            android:exported="true" />
+        <activity
+            android:name=".kotlin.mountandvisibility.IncrementalMountManualTriggerActivity"
+            android:exported="true" />
 
     </application>
     <uses-permission android:name="android.permission.INTERNET" />
@@ -174,7 +171,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <uses-sdk
-        android:minSdkVersion="24"
+        android:minSdkVersion="23"
         android:targetSdkVersion="33" />
 
 

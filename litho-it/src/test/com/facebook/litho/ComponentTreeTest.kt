@@ -22,7 +22,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.test.core.app.ApplicationProvider
-import com.facebook.litho.ComponentTree.SIZE_UNINITIALIZED
+import com.facebook.litho.ComponentTree.Companion.SIZE_UNINITIALIZED
 import com.facebook.litho.SizeSpec.AT_MOST
 import com.facebook.litho.SizeSpec.EXACTLY
 import com.facebook.litho.SizeSpec.UNSPECIFIED
@@ -30,7 +30,13 @@ import com.facebook.litho.SizeSpec.getMode
 import com.facebook.litho.SizeSpec.getSize
 import com.facebook.litho.SizeSpec.makeSizeSpec
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.core.height
+import com.facebook.litho.core.width
+import com.facebook.litho.debug.LithoDebugEvent
+import com.facebook.litho.debug.LithoDebugEventAttributes
+import com.facebook.litho.flexbox.flex
 import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.testing.BackgroundLayoutLooperRule
 import com.facebook.litho.testing.LithoStatsRule
 import com.facebook.litho.testing.LithoTestRule
@@ -50,6 +56,11 @@ import com.facebook.litho.widget.SimpleMountSpecTester
 import com.facebook.litho.widget.SimpleStateUpdateEmulator
 import com.facebook.litho.widget.SimpleStateUpdateEmulatorSpec
 import com.facebook.rendercore.RunnableHandler
+import com.facebook.rendercore.debug.DebugEvent
+import com.facebook.rendercore.debug.DebugEventAttribute
+import com.facebook.rendercore.debug.DebugEventBus
+import com.facebook.rendercore.debug.DebugEventSubscriber
+import com.facebook.rendercore.px
 import java.lang.Exception
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -65,8 +76,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Shadows
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowLooper
 
 @LooperMode(LooperMode.Mode.LEGACY)
@@ -84,21 +95,47 @@ class ComponentTreeTest {
   private var heightSpec: Int = 0
   private var heightSpec2: Int = 0
 
-  @get:Rule val mLithoTestRule = LithoTestRule()
+  @get:Rule val lithoTestRule = LithoTestRule()
 
   @Before
   fun setup() {
     context = ComponentContext(ApplicationProvider.getApplicationContext<Context>())
-    component = SimpleMountSpecTester.create(context).build()
+    component = SimpleMountSpecTester()
     layoutThreadShadowLooper =
-        Shadows.shadowOf(
+        Shadow.extract(
             Whitebox.invokeMethod<Any>(ComponentTree::class.java, "getDefaultLayoutThreadLooper")
-                as Looper)
+                as Looper,
+        )
     widthSpec = makeSizeSpec(39, EXACTLY)
     widthSpec2 = makeSizeSpec(40, EXACTLY)
     heightSpec = makeSizeSpec(41, EXACTLY)
     heightSpec2 = makeSizeSpec(42, EXACTLY)
   }
+
+  private fun captureRenderOnMainThreadStarted(
+      componentTree: ComponentTree,
+      block: () -> Unit,
+  ): DebugEvent {
+    val events = mutableListOf<DebugEvent>()
+    val subscriber =
+        object : DebugEventSubscriber(LithoDebugEvent.RenderOnMainThreadStarted) {
+          override fun onEvent(event: DebugEvent) {
+            if (event.renderStateId == componentTree.id.toString()) {
+              events.add(event)
+            }
+          }
+        }
+    DebugEventBus.subscribe(subscriber)
+    try {
+      block()
+    } finally {
+      DebugEventBus.unsubscribe(subscriber)
+    }
+    return events.single()
+  }
+
+  private fun sizeSpecsToString(widthSpec: Int, heightSpec: Int): String =
+      "w: ${SizeSpec.toSimpleString(widthSpec)}, h: ${SizeSpec.toSimpleString(heightSpec)}"
 
   private fun runToEndOfTasks() {
     layoutThreadShadowLooper.runToEndOfTasks()
@@ -125,16 +162,20 @@ class ComponentTreeTest {
   private fun postSizeSpecChecks(
       componentTree: ComponentTree,
       widthSpec: Int = this.widthSpec,
-      heightSpec: Int = this.heightSpec
+      heightSpec: Int = this.heightSpec,
   ) {
     // Spec specified in create
     assertThat(componentTreeHasSizeSpec(componentTree)).isTrue
     val mainThreadLayoutState = componentTree.mainThreadLayoutState
-    val committedLayoutState = componentTree.committedLayoutState
+    val committedLayoutState = componentTree.getCommittedLayoutState()
     assertThat(mainThreadLayoutState).isEqualTo(committedLayoutState)
     assertThat(
-            mainThreadLayoutState?.isCompatibleComponentAndSpec(
-                component.instanceId, widthSpec, heightSpec))
+        mainThreadLayoutState?.isCompatibleComponentAndSpec(
+            component.instanceId,
+            widthSpec,
+            heightSpec,
+        ),
+    )
         .isTrue
   }
 
@@ -145,7 +186,7 @@ class ComponentTreeTest {
 
     // Both the main thread and the background layout state shouldn't be calculated yet.
     assertNull(componentTree.mainThreadLayoutState)
-    assertNull(componentTree.committedLayoutState)
+    assertNull(componentTree.getCommittedLayoutState())
     assertFalse(componentTreeHasSizeSpec(componentTree))
   }
 
@@ -173,7 +214,7 @@ class ComponentTreeTest {
     // Only fields changed but no layout is done yet.
     assertThat(componentTreeHasSizeSpec(componentTree)).isTrue
     assertNull(componentTree.mainThreadLayoutState)
-    assertNull(componentTree.committedLayoutState)
+    assertNull(componentTree.getCommittedLayoutState())
 
     // Now the background thread run the queued task.
     runOneTask()
@@ -208,7 +249,7 @@ class ComponentTreeTest {
         layoutVersion: Int,
         width: Int,
         height: Int,
-        stateUpdate: Boolean
+        stateUpdate: Boolean,
     ) {
       this.width = width
       this.height = height
@@ -232,7 +273,13 @@ class ComponentTreeTest {
         object : InlineLayoutSpec() {
           override fun onCreateLayout(c: ComponentContext): Component? {
             innerComponentTree.setVersionedRootAndSizeSpec(
-                object : InlineLayoutSpec() {}, widthSpec, heightSpec, null, null, c.layoutVersion)
+                object : InlineLayoutSpec() {},
+                widthSpec,
+                heightSpec,
+                null,
+                null,
+                c.layoutVersion,
+            )
             return super.onCreateLayout(c)
           }
         }
@@ -249,7 +296,8 @@ class ComponentTreeTest {
                 asyncHeightSpec,
                 null,
                 null,
-                c.layoutVersion)
+                c.layoutVersion,
+            )
             return super.onCreateLayout(c)
           }
         }
@@ -286,15 +334,23 @@ class ComponentTreeTest {
   fun testSetRootSynchThenAsyncThenSync() {
     val componentTree = ComponentTree.create(context).build()
     componentTree.setRootAndSizeSpecSync(
-        SimpleMountSpecTester.create(context).widthPx(200).heightPx(200).build(),
+        SimpleMountSpecTester(style = Style.width(200.px).height(200.px)),
         makeSizeSpec(0, UNSPECIFIED),
-        makeSizeSpec(0, UNSPECIFIED))
-    val newComponent = SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).build()
+        makeSizeSpec(0, UNSPECIFIED),
+    )
+    val newComponent = SimpleMountSpecTester(style = Style.width(100.px).height(100.px))
     componentTree.setRootAndSizeSpecAsync(
-        newComponent, makeSizeSpec(0, UNSPECIFIED), makeSizeSpec(0, UNSPECIFIED))
+        newComponent,
+        makeSizeSpec(0, UNSPECIFIED),
+        makeSizeSpec(0, UNSPECIFIED),
+    )
     val size = Size()
     componentTree.setRootAndSizeSpecSync(
-        newComponent, makeSizeSpec(0, UNSPECIFIED), makeSizeSpec(0, UNSPECIFIED), size)
+        newComponent,
+        makeSizeSpec(0, UNSPECIFIED),
+        makeSizeSpec(0, UNSPECIFIED),
+        size,
+    )
     assertThat(size.width).isEqualTo(100)
     assertThat(size.height).isEqualTo(100)
   }
@@ -371,10 +427,11 @@ class ComponentTreeTest {
     val firstLayoutState = componentTree.mainThreadLayoutState
     assertThat(firstLayoutState).isNotNull
     componentTree.setRootAndSizeSpecSync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        size)
+        size,
+    )
     Assert.assertNotEquals(firstLayoutState, componentTree.mainThreadLayoutState)
   }
 
@@ -385,11 +442,12 @@ class ComponentTreeTest {
     val treePropContainer = TreePropContainer()
     treePropContainer.put(Any::class.java, "hello world")
     componentTree.setRootAndSizeSpecSync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
         size,
-        treePropContainer)
+        treePropContainer,
+    )
     val c = componentTree.mainThreadLayoutState!!.componentContext
     assertThat(c.treePropContainer?.get(Any::class.java)).isEqualTo("hello world")
   }
@@ -412,13 +470,18 @@ class ComponentTreeTest {
     val treePropContainer = TreePropContainer()
     treePropContainer.put(Any::class.java, "hello world")
     componentTree.setRootAndSizeSpecAsync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        treePropContainer)
-    assertThat(componentTree.committedLayoutState).isNull()
+        treePropContainer,
+    )
+    assertThat(componentTree.getCommittedLayoutState()).isNull()
     componentTree.measure(
-        makeSizeSpec(100, EXACTLY), makeSizeSpec(100, EXACTLY), IntArray(2), false)
+        makeSizeSpec(100, EXACTLY),
+        makeSizeSpec(100, EXACTLY),
+        IntArray(2),
+        false,
+    )
     val c = componentTree.mainThreadLayoutState!!.componentContext
 
     assertThat(c.treePropContainer).isNotNull
@@ -434,11 +497,12 @@ class ComponentTreeTest {
     val treePropContainer = TreePropContainer()
     treePropContainer.put(Any::class.java, "hello world")
     componentTree.setRootAndSizeSpecAsync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        treePropContainer)
-    assertThat(componentTree.committedLayoutState).isNull()
+        treePropContainer,
+    )
+    assertThat(componentTree.getCommittedLayoutState()).isNull()
     componentTree.setSizeSpec(makeSizeSpec(200, EXACTLY), makeSizeSpec(200, EXACTLY))
     val c = componentTree.mainThreadLayoutState!!.componentContext
     assertThat(c.treePropContainer).isNotNull
@@ -454,15 +518,17 @@ class ComponentTreeTest {
     val treePropContainer = TreePropContainer()
     treePropContainer.put(Any::class.java, "hello world")
     componentTree.setRootAndSizeSpecAsync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        treePropContainer)
-    assertThat(componentTree.committedLayoutState).isNull()
+        treePropContainer,
+    )
+    assertThat(componentTree.getCommittedLayoutState()).isNull()
     componentTree.setRootAndSizeSpecSync(
-        SimpleMountSpecTester.create(context).build(),
+        SimpleMountSpecTester(),
         makeSizeSpec(200, EXACTLY),
-        makeSizeSpec(200, EXACTLY))
+        makeSizeSpec(200, EXACTLY),
+    )
     val c = componentTree.mainThreadLayoutState!!.componentContext
     assertThat(c.treePropContainer).isNotNull
     assertThat(c.treePropContainer?.get(Any::class.java))
@@ -474,7 +540,9 @@ class ComponentTreeTest {
     val caller = SimpleStateUpdateEmulatorSpec.Caller()
     val componentTree =
         ComponentTree.create(
-                context, SimpleStateUpdateEmulator.create(context).caller(caller).build())
+                context,
+                SimpleStateUpdateEmulator.create(context).caller(caller).build(),
+            )
             .build()
     componentTree.setLithoView(LithoView(context))
     componentTree.attach()
@@ -482,14 +550,16 @@ class ComponentTreeTest {
         SimpleStateUpdateEmulator.create(context).caller(caller).build(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        Size())
+        Size(),
+    )
     val treePropContainer = TreePropContainer()
     treePropContainer.put(Any::class.java, "hello world")
     componentTree.setRootAndSizeSpecAsync(
         SimpleStateUpdateEmulator.create(context).caller(caller).build(),
         makeSizeSpec(100, EXACTLY),
         makeSizeSpec(100, EXACTLY),
-        treePropContainer)
+        treePropContainer,
+    )
     caller.increment()
     ShadowLooper.runUiThreadTasks()
     val c = componentTree.mainThreadLayoutState!!.componentContext
@@ -505,16 +575,16 @@ class ComponentTreeTest {
     componentTree.root = this.component
     creationCommonChecks(componentTree)
     assertNull(componentTree.mainThreadLayoutState)
-    assertNull(componentTree.committedLayoutState)
+    assertNull(componentTree.getCommittedLayoutState())
     componentTree.setSizeSpec(widthSpec, heightSpec)
     postSizeSpecChecks(componentTree)
   }
 
   @Test
   fun testSetComponentFromView() {
-    val component1 = SimpleMountSpecTester.create(context).build()
+    val component1 = SimpleMountSpecTester()
     val componentTree1 = ComponentTree.create(context, component1).build()
-    val component2 = SimpleMountSpecTester.create(context).build()
+    val component2 = SimpleMountSpecTester()
     val componentTree2 = ComponentTree.create(context, component2).build()
     assertNull(componentTree1.lithoView)
     assertNull(componentTree2.lithoView)
@@ -529,7 +599,7 @@ class ComponentTreeTest {
 
   @Test
   fun testComponentTreeReleaseClearsView() {
-    val component = SimpleMountSpecTester.create(context).build()
+    val component = SimpleMountSpecTester()
     val componentTree = ComponentTree.create(context, component).build()
     val lithoView = LithoView(context)
     lithoView.componentTree = componentTree
@@ -540,7 +610,7 @@ class ComponentTreeTest {
 
   @Test
   fun testSetTreeToTwoViewsBothAttached() {
-    val component = SimpleMountSpecTester.create(context).build()
+    val component = SimpleMountSpecTester()
     val componentTree = ComponentTree.create(context, component).build()
 
     // Attach first view.
@@ -559,7 +629,7 @@ class ComponentTreeTest {
 
   @Test
   fun testSettingNewViewToTree() {
-    val component = SimpleMountSpecTester.create(context).build()
+    val component = SimpleMountSpecTester()
     val componentTree = ComponentTree.create(context, component).build()
 
     // Attach first view.
@@ -583,7 +653,7 @@ class ComponentTreeTest {
     componentTree.setLithoView(LithoView(context))
     componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
     componentTree.attach()
-    val newComponent: Component = SimpleMountSpecTester.create(context).color(1_234).build()
+    val newComponent: Component = SimpleMountSpecTester(color = 1_234)
     componentTree.setRootAsync(newComponent)
     assertThat(componentTree.root).isEqualTo(newComponent)
     componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
@@ -594,12 +664,339 @@ class ComponentTreeTest {
   }
 
   @Test
+  fun `measure at another unspecified height during an async root keeps the committed layout`() {
+    val componentTree = asyncRootAfterUnspecifiedHeightMeasure(ignoreUnspecifiedSize = true)
+
+    assertThat(componentTree.mainThreadLayoutState?.isForComponentId(component.instanceId)).isTrue
+    runToEndOfTasks()
+    assertThat(
+        componentTree.mainThreadLayoutState?.isForComponentId(componentTree.root!!.instanceId),
+    )
+        .isTrue
+  }
+
+  @Test
+  fun `measure at another unspecified height during an async root lays out again without the config`() {
+    val componentTree = asyncRootAfterUnspecifiedHeightMeasure(ignoreUnspecifiedSize = false)
+
+    assertThat(
+        componentTree.mainThreadLayoutState?.isForComponentId(componentTree.root!!.instanceId),
+    )
+        .isTrue
+    runToEndOfTasks()
+  }
+
+  @Test
+  fun `measure at the same unspecified height during an async root lays out again without the config`() {
+    val componentTree =
+        asyncRootAfterUnspecifiedHeightMeasure(ignoreUnspecifiedSize = false, firstHeight = 1_208)
+
+    // SizeConstraints keep no size for UNSPECIFIED, so even the same spec misses the check.
+    assertThat(
+        componentTree.mainThreadLayoutState?.isForComponentId(componentTree.root!!.instanceId),
+    )
+        .isTrue
+    runToEndOfTasks()
+  }
+
+  private fun asyncRootAfterUnspecifiedHeightMeasure(
+      ignoreUnspecifiedSize: Boolean,
+      firstHeight: Int = 0,
+  ): ComponentTree {
+    val componentTree =
+        ComponentTree.create(context, component)
+            .componentsConfiguration(
+                ComponentsConfiguration.defaultInstance.copy(
+                    exactSameSpecsCheckIgnoresUnspecifiedSize = ignoreUnspecifiedSize,
+                ),
+            )
+            .build()
+    componentTree.setLithoView(LithoView(context))
+    componentTree.measure(
+        widthSpec,
+        SizeSpec.makeSizeSpec(firstHeight, SizeSpec.UNSPECIFIED),
+        IntArray(2),
+        false,
+    )
+    componentTree.attach()
+    componentTree.setRootAsync(SimpleMountSpecTester(color = 1_234))
+    componentTree.measure(
+        widthSpec,
+        SizeSpec.makeSizeSpec(1_208, SizeSpec.UNSPECIFIED),
+        IntArray(2),
+        false,
+    )
+    return componentTree
+  }
+
+  @Test
+  fun `measure with the same specs during a state update's layout does not lay out again`() {
+    val caller = SimpleStateUpdateEmulatorSpec.Caller()
+    val componentTree = stateUpdateTree(caller, skipRedundantAsyncMeasureLayout = true)
+
+    measureWhileStateUpdateLayoutRuns(componentTree, caller)
+
+    assertThat(lithoStatsRule.componentCalculateLayoutCount)
+        .describedAs("The initial layout and the state update's layout.")
+        .isEqualTo(2)
+    assertThat(componentTree.mainThreadLayoutState?.rootComponent?.instanceId)
+        .isEqualTo(componentTree.root?.instanceId)
+  }
+
+  @Test
+  fun `measure with the same specs during a state update's layout lays out again without the config`() {
+    val caller = SimpleStateUpdateEmulatorSpec.Caller()
+    val componentTree = stateUpdateTree(caller, skipRedundantAsyncMeasureLayout = false)
+
+    measureWhileStateUpdateLayoutRuns(componentTree, caller)
+
+    assertThat(lithoStatsRule.componentCalculateLayoutCount)
+        .describedAs(
+            "The initial layout, the state update's layout, and the measure's async layout.",
+        )
+        .isEqualTo(3)
+    assertThat(componentTree.mainThreadLayoutState?.rootComponent?.instanceId)
+        .isEqualTo(componentTree.root?.instanceId)
+  }
+
+  @Test
+  fun `same-spec measure while the tree targets other specs still lays out at the measured specs`() {
+    val caller = SimpleStateUpdateEmulatorSpec.Caller()
+    val componentTree = stateUpdateTree(caller, skipRedundantAsyncMeasureLayout = true)
+
+    measureWhileStateUpdateLayoutRuns(componentTree, caller) {
+      componentTree.setSizeSpecAsync(widthSpec2, heightSpec2)
+    }
+
+    assertThat(componentTree.mainThreadLayoutState?.isCompatibleSpec(widthSpec, heightSpec))
+        .describedAs("The tree ends at the specs it was last measured with.")
+        .isTrue
+    assertThat(componentTree.mainThreadLayoutState?.rootComponent?.instanceId)
+        .isEqualTo(componentTree.root?.instanceId)
+  }
+
+  @Test
+  fun `same-spec measure re-renders the current root when an older root's layout was promoted`() {
+    val componentTree =
+        ComponentTree.create(context, SimpleMountSpecTester(color = 1))
+            .componentsConfiguration(
+                ComponentsConfiguration.defaultInstance.copy(
+                    skipRedundantAsyncMeasureLayout = true,
+                ),
+            )
+            .build()
+    componentTree.setLithoView(LithoView(context))
+    componentTree.attach()
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+
+    // The older root stays queued on the previous handler, resolves later with a newer version,
+    // and its layout is promoted while the newer root is the tree's root.
+    val olderRoot = SimpleMountSpecTester(color = 2)
+    val newerRoot = SimpleMountSpecTester(color = 3)
+    componentTree.setRootAsync(olderRoot)
+    val newLayoutThread = createAndStartNewHandlerThread()
+    componentTree.updateLayoutThreadHandler(RunnableHandler.DefaultHandler(newLayoutThread.looper))
+    componentTree.setRootAsync(newerRoot)
+    val newLayoutLooper = Shadow.extract<ShadowLooper>(newLayoutThread.looper)
+    newLayoutLooper.runToEndOfTasks()
+    runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+    assertThat(componentTree.mainThreadLayoutState?.isForComponentId(olderRoot.instanceId))
+        .describedAs("Asserting test setup: the older root's layout was promoted.")
+        .isTrue
+
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+    newLayoutLooper.runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+
+    assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newerRoot.instanceId)).isTrue
+    newLayoutThread.quit()
+  }
+
+  @Test
+  fun `an older root that resolves late on the previous handler is never laid out`() {
+    val componentTree =
+        ComponentTree.create(context, SimpleMountSpecTester(color = 1))
+            .componentsConfiguration(
+                ComponentsConfiguration.defaultInstance.copy(
+                    skipRedundantAsyncMeasureLayout = true,
+                    renderWithCurrentInputs = true,
+                ),
+            )
+            .build()
+    componentTree.setLithoView(LithoView(context))
+    componentTree.attach()
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+
+    // The older root stays queued on the previous handler and runs after the newer root resolved.
+    val olderRoot = SimpleMountSpecTester(color = 2)
+    val newerRoot = SimpleMountSpecTester(color = 3)
+    componentTree.setRootAsync(olderRoot)
+    val newLayoutThread = createAndStartNewHandlerThread()
+    componentTree.updateLayoutThreadHandler(RunnableHandler.DefaultHandler(newLayoutThread.looper))
+    componentTree.setRootAsync(newerRoot)
+    val newLayoutLooper = Shadow.extract<ShadowLooper>(newLayoutThread.looper)
+    newLayoutLooper.runToEndOfTasks()
+    runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+    assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newerRoot.instanceId)).isTrue
+
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+    newLayoutLooper.runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+
+    assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newerRoot.instanceId)).isTrue
+    newLayoutThread.quit()
+  }
+
+  /** An attached tree with one committed layout at [widthSpec] x [heightSpec]. */
+  private fun stateUpdateTree(
+      caller: SimpleStateUpdateEmulatorSpec.Caller,
+      skipRedundantAsyncMeasureLayout: Boolean,
+  ): ComponentTree {
+    val componentTree =
+        ComponentTree.create(
+                context,
+                SimpleStateUpdateEmulator.create(context).caller(caller).build(),
+            )
+            .componentsConfiguration(
+                ComponentsConfiguration.defaultInstance.copy(
+                    skipRedundantAsyncMeasureLayout = skipRedundantAsyncMeasureLayout,
+                ),
+            )
+            .build()
+    componentTree.setLithoView(LithoView(context))
+    componentTree.attach()
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+    assertThat(lithoStatsRule.componentCalculateLayoutCount)
+        .describedAs("Asserting test setup: one initial layout.")
+        .isEqualTo(1)
+    return componentTree
+  }
+
+  /**
+   * Measures with the tree's specs while the state update's layout is running on the layout thread,
+   * after the update cloned the root: the order seen on device when a parent measures the LithoView
+   * mid-update.
+   */
+  private fun measureWhileStateUpdateLayoutRuns(
+      componentTree: ComponentTree,
+      caller: SimpleStateUpdateEmulatorSpec.Caller,
+      beforeMeasure: () -> Unit = {},
+  ) {
+    val layoutStarted = CountDownLatch(1)
+    val measureDone = CountDownLatch(1)
+    componentTree.setFutureExecutionListener(
+        object : TreeFuture.FutureExecutionListener {
+          override fun onPreExecution(
+              version: Int,
+              futureExecutionType: TreeFuture.FutureExecutionType,
+              attribution: String,
+          ) {
+            if (attribution != LayoutTreeFuture.DESCRIPTION) {
+              return
+            }
+            componentTree.setFutureExecutionListener(null)
+            layoutStarted.countDown()
+            measureDone.await(5, TimeUnit.SECONDS)
+          }
+
+          override fun onPostExecution(version: Int, released: Boolean, attribution: String) = Unit
+        },
+    )
+
+    caller.incrementAsync()
+    val stateUpdateLayout = runOnBackgroundThread { runToEndOfTasks() }
+    assertThat(layoutStarted.await(5, TimeUnit.SECONDS)).isTrue
+
+    // Measure posts to the layout thread, which the blocked looper above cannot take.
+    val measureLayoutThread = createAndStartNewHandlerThread()
+    componentTree.updateLayoutThreadHandler(
+        RunnableHandler.DefaultHandler(measureLayoutThread.looper),
+    )
+    beforeMeasure()
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+    measureDone.countDown()
+
+    stateUpdateLayout.acquire()
+    Shadow.extract<ShadowLooper>(measureLayoutThread.looper).runToEndOfTasks()
+    ShadowLooper.runUiThreadTasks()
+  }
+
+  @Test
+  fun renderOnMainThreadStartedIncludesAllDiagnosticsForSizeSpecMismatch() {
+    val componentTree = ComponentTree.create(context, component).build()
+    componentTree.setLithoView(LithoView(context))
+    componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
+
+    val event =
+        captureRenderOnMainThreadStarted(componentTree) {
+          componentTree.measure(widthSpec2, heightSpec2, IntArray(2), false)
+        }
+
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.HasMainThreadLayoutState)).isTrue
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.SizeSpecsMatch)).isFalse
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.IdMatch)).isTrue
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentWidthSpec))
+        .isEqualTo(widthSpec)
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentHeightSpec))
+        .isEqualTo(heightSpec)
+    assertThat(event.attribute<String>(LithoDebugEventAttributes.CurrentSizeConstraint))
+        .isEqualTo(sizeSpecsToString(widthSpec, heightSpec))
+    assertThat(event.attribute<Int>(DebugEventAttribute.WidthSpec)).isEqualTo(widthSpec2)
+    assertThat(event.attribute<Int>(DebugEventAttribute.HeightSpec)).isEqualTo(heightSpec2)
+    assertThat(event.attribute<String>(LithoDebugEventAttributes.SizeConstraint))
+        .isEqualTo(sizeSpecsToString(widthSpec2, heightSpec2))
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentRootId))
+        .isEqualTo(component.instanceId)
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.RootId))
+        .isEqualTo(component.instanceId)
+  }
+
+  @Test
+  fun renderOnMainThreadStartedIncludesAllDiagnosticsForRootIdMismatch() {
+    val oldComponent = SimpleMountSpecTester(style = Style.width(100.px).height(100.px))
+    val componentTree = ComponentTree.create(context, oldComponent).build()
+    componentTree.setLithoView(LithoView(context))
+    val initialWidthSpec = makeSizeSpec(1_000, EXACTLY)
+    val initialHeightSpec = makeSizeSpec(1_000, AT_MOST)
+    val compatibleWidthSpec = makeSizeSpec(1_000, EXACTLY)
+    val compatibleHeightSpec = makeSizeSpec(500, AT_MOST)
+    componentTree.measure(initialWidthSpec, initialHeightSpec, IntArray(2), false)
+    val newComponent = SimpleMountSpecTester(style = Style.width(100.px).height(100.px))
+    componentTree.setRootAsync(newComponent)
+
+    val event =
+        captureRenderOnMainThreadStarted(componentTree) {
+          componentTree.measure(compatibleWidthSpec, compatibleHeightSpec, IntArray(2), false)
+        }
+
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.HasMainThreadLayoutState)).isTrue
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.SizeSpecsMatch)).isTrue
+    assertThat(event.attribute<Boolean>(LithoDebugEventAttributes.IdMatch)).isFalse
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentWidthSpec))
+        .isEqualTo(initialWidthSpec)
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentHeightSpec))
+        .isEqualTo(initialHeightSpec)
+    assertThat(event.attribute<String>(LithoDebugEventAttributes.CurrentSizeConstraint))
+        .isEqualTo(sizeSpecsToString(initialWidthSpec, initialHeightSpec))
+    assertThat(event.attribute<Int>(DebugEventAttribute.WidthSpec)).isEqualTo(compatibleWidthSpec)
+    assertThat(event.attribute<Int>(DebugEventAttribute.HeightSpec)).isEqualTo(compatibleHeightSpec)
+    assertThat(event.attribute<String>(LithoDebugEventAttributes.SizeConstraint))
+        .isEqualTo(sizeSpecsToString(compatibleWidthSpec, compatibleHeightSpec))
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.CurrentRootId))
+        .isEqualTo(oldComponent.instanceId)
+    assertThat(event.attribute<Int>(LithoDebugEventAttributes.RootId))
+        .isEqualTo(newComponent.instanceId)
+  }
+
+  @Test
   fun testSetRootAsyncFollowedByNonCompatibleMeasureComputesSyncLayout() {
     val componentTree = ComponentTree.create(context, component).build()
     componentTree.setLithoView(LithoView(context))
     componentTree.measure(widthSpec, heightSpec, IntArray(2), false)
     componentTree.attach()
-    val newComponent: Component = SimpleMountSpecTester.create(context).color(1_234).build()
+    val newComponent: Component = SimpleMountSpecTester(color = 1_234)
     componentTree.setRootAsync(newComponent)
     componentTree.measure(widthSpec2, heightSpec2, IntArray(2), false)
     assertThat(componentTree.root).isEqualTo(newComponent)
@@ -628,7 +1025,6 @@ class ComponentTreeTest {
    */
   @Test
   fun testSetRootAsyncFollowedByMeasurementInParentWithDoubleMeasure() {
-    // TODO (T134949954) reexamine need for this
     if (true) {
       return
     }
@@ -657,7 +1053,8 @@ class ComponentTreeTest {
     parent.requestLayout()
     parent.measure(
         View.MeasureSpec.makeMeasureSpec(1_000, View.MeasureSpec.EXACTLY),
-        View.MeasureSpec.makeMeasureSpec(1_000, View.MeasureSpec.EXACTLY))
+        View.MeasureSpec.makeMeasureSpec(1_000, View.MeasureSpec.EXACTLY),
+    )
     parent.layout(0, 0, 1_000, 1_000)
     blockInPrepare.allowPrepareToComplete()
     asyncLayout.acquire()
@@ -665,13 +1062,16 @@ class ComponentTreeTest {
     assertThat(lithoView.height).isEqualTo(1_000)
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(1_000)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a layout from measure.")
+            "We expect one initial layout, the async layout (thrown away), and a layout from measure.",
+        )
         .isEqualTo(3)
   }
 
@@ -698,11 +1098,12 @@ class ComponentTreeTest {
     val componentTree =
         ComponentTree.create(context)
             .componentsConfiguration(
-                ComponentsConfiguration.defaultInstance.copy(performExactSameSpecsCheck = false))
+                ComponentsConfiguration.defaultInstance.copy(performExactSameSpecsCheck = false),
+            )
             .build()
 
     val testLithoView =
-        mLithoTestRule.render(componentTree = componentTree) {
+        lithoTestRule.render(componentTree = componentTree) {
           TestDrawableComponent.create(context)
               .widthPx(100)
               .heightPx(firstIterationHeightPx)
@@ -744,7 +1145,7 @@ class ComponentTreeTest {
           override fun onPreExecution(
               version: Int,
               futureExecutionType: TreeFuture.FutureExecutionType,
-              attribution: String
+              attribution: String,
           ) {
             if (attribution == ResolveTreeFuture.DESCRIPTION) {
               blockInPrepare.allowPrepareToComplete()
@@ -756,26 +1157,30 @@ class ComponentTreeTest {
           override fun onPostExecution(version: Int, released: Boolean, attribution: String) {
             //
           }
-        })
+        },
+    )
 
     // Measure the parent.
     parent.requestLayout()
     parent.measure(exactly(2000), exactly(2000))
     parent.layout(0, 0, 2000, 2000)
 
-    mLithoTestRule.idle()
+    lithoTestRule.idle()
 
     assertThat(testLithoView.lithoView.width).isEqualTo(100)
     assertThat(testLithoView.lithoView.height).isEqualTo(200)
     assertThat(componentTree.root).isEqualTo(secondComponent)
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (secondComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (secondComponent as Component).instanceId,
+        ),
+    )
         .isTrue
 
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a layout from measure.")
+            "We expect one initial layout, the async layout (thrown away), and a layout from measure.",
+        )
         .isEqualTo(3)
   }
 
@@ -798,7 +1203,7 @@ class ComponentTreeTest {
     val heightSpec2 = makeSizeSpec(0, UNSPECIFIED)
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
-    val newComponent: Component = SimpleMountSpecTester.create(context).color(1_234).build()
+    val newComponent: Component = SimpleMountSpecTester(color = 1_234)
     componentTree.setRootAsync(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
         .describedAs("Asserting test setup, second set of specs should not be compatible.")
@@ -811,7 +1216,8 @@ class ComponentTreeTest {
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newComponent.instanceId))
         .describedAs(
-            "The old component spec is not compatible so we should do a sync layout with the new root.")
+            "The old component spec is not compatible so we should do a sync layout with the new root.",
+        )
         .isTrue
     backgroundLayoutLooperRule.runToEndOfTasksSync()
     ShadowLooper.runUiThreadTasks()
@@ -823,7 +1229,8 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(0)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout and one layout after measure. The async layout shouldn't happen.")
+            "We expect one initial layout and one layout after measure. The async layout shouldn't happen.",
+        )
         .isEqualTo(2)
   }
 
@@ -838,7 +1245,7 @@ class ComponentTreeTest {
   @Test
   fun testSetRootAsyncWithCompatibleMeasureBeforeStart() {
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -848,7 +1255,7 @@ class ComponentTreeTest {
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
     val newComponent: Component =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     componentTree.setRootAsync(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
         .describedAs("Asserting test setup, second set of specs should be compatible already.")
@@ -880,7 +1287,7 @@ class ComponentTreeTest {
   @Test
   fun testSetRootAsyncWithIncompatibleMeasureButCompatibleMeasureForExistingLayoutBeforeStart() {
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -890,7 +1297,7 @@ class ComponentTreeTest {
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
     val newComponent: Component =
-        SimpleMountSpecTester.create(context).flexGrow(1f).color(1_234).build()
+        SimpleMountSpecTester(style = Style.flex(grow = 1f), color = 1_234)
     componentTree.setRootAsync(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
         .describedAs("Asserting test setup, second set of specs should be compatible already.")
@@ -909,7 +1316,8 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout and one layout after measure. The async layout shouldn't happen.")
+            "We expect one initial layout and one layout after measure. The async layout shouldn't happen.",
+        )
         .isEqualTo(2)
   }
 
@@ -933,7 +1341,7 @@ class ComponentTreeTest {
     val heightSpec2 = makeSizeSpec(0, UNSPECIFIED)
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
-    val newComponent: Component = SimpleMountSpecTester.create(context).color(1_234).build()
+    val newComponent: Component = SimpleMountSpecTester(color = 1_234)
     componentTree.setRootAsync(newComponent)
     backgroundLayoutLooperRule.runToEndOfTasksSync()
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
@@ -945,11 +1353,13 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newComponent.instanceId))
         .isTrue
         .withFailMessage(
-            "The main thread should calculate a new layout synchronously because the async layout will not be used once it completes")
+            "The main thread should calculate a new layout synchronously because the async layout will not be used once it completes",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(0)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.")
+            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.",
+        )
         .isEqualTo(3)
   }
 
@@ -965,7 +1375,7 @@ class ComponentTreeTest {
   @Test
   fun testSetRootAsyncWithCompatibleMeasureAfterFinish() {
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -975,7 +1385,7 @@ class ComponentTreeTest {
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
     val newComponent: Component =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     componentTree.setRootAsync(newComponent)
     backgroundLayoutLooperRule.runToEndOfTasksSync()
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
@@ -987,7 +1397,8 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newComponent.instanceId))
         .isTrue
         .withFailMessage(
-            "The main thread should promote the committed layout to the UI thread in measure.")
+            "The main thread should promote the committed layout to the UI thread in measure.",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(100)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs("We expect one initial layout and the async layout.")
@@ -1006,7 +1417,7 @@ class ComponentTreeTest {
   @Test
   fun testSetRootAsyncWithIncompatibleMeasureButCompatibleMeasureForExistingLayoutAfterFinish() {
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -1016,7 +1427,7 @@ class ComponentTreeTest {
     componentTree.attach()
     componentTree.measure(widthSpec1, heightSpec1, IntArray(2), false)
     val newComponent: Component =
-        SimpleMountSpecTester.create(context).flexGrow(1f).color(1_234).build()
+        SimpleMountSpecTester(style = Style.flex(grow = 1f), color = 1_234)
     componentTree.setRootAsync(newComponent)
     backgroundLayoutLooperRule.runToEndOfTasksSync()
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
@@ -1028,11 +1439,13 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.isForComponentId(newComponent.instanceId))
         .isTrue
         .withFailMessage(
-            "The main thread will calculate a new layout synchronously because the background layout isn't compatible.")
+            "The main thread will calculate a new layout synchronously because the background layout isn't compatible.",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a final layout from measure.")
+            "We expect one initial layout, the async layout (thrown away), and a final layout from measure.",
+        )
         .isEqualTo(3)
   }
 
@@ -1048,7 +1461,6 @@ class ComponentTreeTest {
    */
   @Test
   fun testSetRootAsyncWithIncompatibleMeasureDuringLayout() {
-    // TODO (T134949954) reexamine need for this
     if (true) {
       return
     }
@@ -1079,11 +1491,14 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
         .withFailMessage(
-            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs")
+            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(0)
 
     // Finally, let the async layout finish and make sure it doesn't replace the layout from measure
@@ -1093,13 +1508,16 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(0)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.")
+            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.",
+        )
         .isEqualTo(3)
   }
 
@@ -1114,12 +1532,11 @@ class ComponentTreeTest {
    */
   @Test
   fun testSetRootAsyncWithCompatibleMeasureDuringLayout() {
-    // TODO (T134949954) reexamine need for this
     if (true) {
       return
     }
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -1147,7 +1564,7 @@ class ComponentTreeTest {
     // separately.
     val newHandlerThread = createAndStartNewHandlerThread()
     componentTree.updateLayoutThreadHandler(RunnableHandler.DefaultHandler(newHandlerThread.looper))
-    val newThreadLooper = Shadows.shadowOf(newHandlerThread.looper)
+    val newThreadLooper: ShadowLooper = Shadow.extract(newHandlerThread.looper)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
         .describedAs("Asserting test setup, second set of specs should be compatible already.")
         .isTrue
@@ -1155,11 +1572,14 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
         .withFailMessage(
-            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs")
+            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(100)
 
     // Finally, let the async layout finish and make sure it doesn't replace the layout from measure
@@ -1172,13 +1592,16 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(100)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.")
+            "We expect one initial layout, the async layout (thrown away), and a final layout after measure.",
+        )
         .isEqualTo(3)
     newHandlerThread.quit()
   }
@@ -1194,12 +1617,11 @@ class ComponentTreeTest {
    */
   @Test
   fun testSetRootAsyncWithIncompatibleMeasureButCompatibleMeasureForExistingLayoutDuringLayout() {
-    // TODO (T134949954) reexamine need for this
     if (true) {
       return
     }
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -1226,7 +1648,7 @@ class ComponentTreeTest {
     // separately.
     val newHandlerThread = createAndStartNewHandlerThread()
     componentTree.updateLayoutThreadHandler(RunnableHandler.DefaultHandler(newHandlerThread.looper))
-    val newThreadLooper = Shadows.shadowOf(newHandlerThread.looper)
+    val newThreadLooper: ShadowLooper = Shadow.extract(newHandlerThread.looper)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2))
         .describedAs("Asserting test setup, second set of specs should be compatible already.")
         .isTrue
@@ -1234,11 +1656,14 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
         .withFailMessage(
-            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs")
+            "The main thread should calculate a new layout synchronously because the async layout will not have compatible size specs",
+        )
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
 
     // Finally, let the async layout finish and make sure it doesn't replace the layout from measure
@@ -1251,25 +1676,27 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a final layout from measure.")
+            "We expect one initial layout, the async layout (thrown away), and a final layout from measure.",
+        )
         .isEqualTo(3)
     newHandlerThread.quit()
   }
 
   @Test
   fun testSetRootAndSetSizeSpecInParallelProduceCorrectResult() {
-    // TODO (T134949954) reexamine need for this
     if (true) {
       return
     }
     val oldComponent =
-        SimpleMountSpecTester.create(context).widthPx(100).heightPx(100).color(1_234).build()
+        SimpleMountSpecTester(style = Style.width(100.px).height(100.px), color = 1_234)
     val componentTree = ComponentTree.create(context, oldComponent).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -1298,13 +1725,16 @@ class ComponentTreeTest {
     assertThat(componentTree.root).isEqualTo(newComponent)
     assertThat(componentTree.hasCompatibleLayout(widthSpec2, heightSpec2)).isTrue
     assertThat(
-            componentTree.mainThreadLayoutState?.isForComponentId(
-                (newComponent as Component).instanceId))
+        componentTree.mainThreadLayoutState?.isForComponentId(
+            (newComponent as Component).instanceId,
+        ),
+    )
         .isTrue
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "We expect one initial layout, the async layout (thrown away), and a layout from setSizeSpec.")
+            "We expect one initial layout, the async layout (thrown away), and a layout from setSizeSpec.",
+        )
         .isEqualTo(3)
   }
 
@@ -1338,13 +1768,14 @@ class ComponentTreeTest {
     assertThat(componentTree.mainThreadLayoutState?.height).isEqualTo(500)
     assertThat(lithoStatsRule.componentCalculateLayoutCount)
         .describedAs(
-            "One from measure that will be thrown away and one from the background setRoot")
+            "One from measure that will be thrown away and one from the background setRoot",
+        )
         .isEqualTo(2)
   }
 
   @Test
   fun testSetSizeSpecAsyncFollowedBySetSizeSpecSyncBeforeStartReturnsCorrectSize() {
-    val component = SimpleMountSpecTester.create(context).flexGrow(1f).color(1_234).build()
+    val component = SimpleMountSpecTester(style = Style.flex(grow = 1f), color = 1_234)
     val componentTree = ComponentTree.create(context, component).build()
     componentTree.setLithoView(LithoView(context))
     val widthSpec1 = makeSizeSpec(1_000, EXACTLY)
@@ -1374,27 +1805,28 @@ class ComponentTreeTest {
     componentTree.release()
 
     // Verify we don't crash
-    componentTree.root = SimpleMountSpecTester.create(context).build()
+    componentTree.root = SimpleMountSpecTester()
   }
 
   @Test
   fun testCachedValues() {
     val componentTree = ComponentTree.create(context, component).build()
-    assertThat(componentTree.getCachedValue("globalKey", 0, "key1", false)).isNull()
-    componentTree.putCachedValue("globalKey", 0, "key1", "value1", false)
-    assertThat(componentTree.getCachedValue("globalKey", 0, "key1", false)).isEqualTo("value1")
-    assertThat(componentTree.getCachedValue("globalKey", 0, "key2", false)).isNull()
+    val cacheKey = HookGlobalKey(StringGlobalKey("globalKey"), 0, RenderScope.Resolve)
+    assertThat(componentTree.getCachedValue(cacheKey, "key1", false)).isNull()
+    componentTree.putCachedValue(cacheKey, "key1", "value1", false)
+    assertThat(componentTree.getCachedValue(cacheKey, "key1", false)).isEqualTo("value1")
+    assertThat(componentTree.getCachedValue(cacheKey, "key2", false)).isNull()
   }
 
   @Test
   fun testVersioningCalculate() {
-    val root1: Component = ComponentTreeTester.create(context).build()
+    val root1: Component = ComponentTreeTester()
     val componentTree = ComponentTree.create(context).build()
     componentTree.setVersionedRootAndSizeSpec(root1, widthSpec, heightSpec, Size(), null, 0)
     var layoutState = componentTree.mainThreadLayoutState
     junit.framework.Assert.assertEquals(root1.instanceId, layoutState?.rootComponent?.instanceId)
-    val root2: Component = ComponentTreeTester.create(context).build()
-    val root3: Component = ComponentTreeTester.create(context).build()
+    val root2: Component = ComponentTreeTester()
+    val root3: Component = ComponentTreeTester()
     componentTree.setVersionedRootAndSizeSpec(root3, widthSpec, heightSpec, Size(), null, 2)
     layoutState = componentTree.mainThreadLayoutState
     junit.framework.Assert.assertEquals(root3.instanceId, layoutState?.rootComponent?.instanceId)
@@ -1409,8 +1841,9 @@ class ComponentTreeTest {
     val lithoView = LithoView(context)
     val componentTree = ComponentTree.create(context, component).build()
     lithoView.componentTree = componentTree
-    componentTree.newLayoutStateReadyListener =
-        ComponentTree.NewLayoutStateReadyListener { lithoView.onAttachedToWindow() }
+    componentTree.newLayoutStateReadyListener = ComponentTree.NewLayoutStateReadyListener {
+      lithoView.onAttachedToWindow()
+    }
     componentTree.setRootAndSizeSpecSync(this.component, widthSpec, heightSpec)
   }
 
@@ -1501,31 +1934,32 @@ class ComponentTreeTest {
   companion object {
     private fun componentTreeHasSizeSpec(componentTree: ComponentTree): Boolean {
       synchronized(componentTree) {
-        return componentTree.widthSpec != SIZE_UNINITIALIZED &&
-            componentTree.heightSpec != SIZE_UNINITIALIZED
+        return componentTree.getWidthSpec() != SIZE_UNINITIALIZED &&
+            componentTree.getHeightSpec() != SIZE_UNINITIALIZED
       }
     }
 
     private fun runOnBackgroundThread(runnable: Runnable): TimeOutSemaphore {
       val latch = TimeOutSemaphore(0)
       Thread {
-            try {
-              runnable.run()
-            } catch (e: Exception) {
-              latch.setException(e)
-            } catch (e: AssertionFailedError) {
-              latch.setException(e)
-            }
-            latch.release()
-          }
+        try {
+          runnable.run()
+        } catch (e: Exception) {
+          latch.setException(e)
+        } catch (e: AssertionFailedError) {
+          latch.setException(e)
+        }
+        latch.release()
+      }
           .start()
       return latch
     }
 
     private fun createAndStartNewHandlerThread(): HandlerThread {
-      val newHandlerThread =
-          HandlerThread(
-              "test_handler_thread", ComponentsConfiguration.DEFAULT_BACKGROUND_THREAD_PRIORITY)
+      val newHandlerThread = HandlerThread(
+          "test_handler_thread",
+          ComponentsConfiguration.DEFAULT_BACKGROUND_THREAD_PRIORITY,
+      )
       newHandlerThread.start()
       return newHandlerThread
     }

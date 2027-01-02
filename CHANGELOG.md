@@ -5,7 +5,15 @@
 _release-date_
 
 * [NEW] Add new `useFirstDrawReporter` hook together with `Style.reportFirstContentDraw` for executing actions when related Component is fully rendered on the screen. Can be used to mark the end of TTRC or TTI markers.
+* [NEW] Add a `LithoView(componentTree)` constructor, deprecated as well: it's a convenience for code that hasn't moved to `setLithoContent` or `lithoHost` yet. The view uses the tree's Android `Context`, so a tree no longer needs its Context passed again, as `LithoView.create(context, componentTree)` does.
+* [Deprecated] Every `LithoView.create` overload, and `Activity.setContent`. Use `lithoHost` (`LithoHost.kt` in litho-surface) for a Fragment's or Activity's content, and `setLithoContent` (`LithoSurface.kt` in litho-surface) for other views.
 * [BREAKING] Remove `LegacyLithoViewRule` from `com.facebook.litho.testing`, please use `LithoTestRule` and `TestLithoView` instead.
+* [BREAKING] Replace `ComponentsConfiguration.useIncrementalMountGapWorker` and `enableGapWorkerIncrementalUnmount` with a single `gapWorkerMode: GapWorkerMode` (default `OFF`). Migrate `useIncrementalMountGapWorker(true)` to `gapWorkerMode(GapWorkerMode.PREMOUNT)`, or `COST_AWARE_PREMOUNT` / `COST_AWARE_PREMOUNT_WITH_INCREMENTAL_UNMOUNT`. `IncrementalMountExtensionConfigs.useGapWorker` and `useCostAwareGapWorkerPremount` are removed: the tree's mode alone decides the route.
+* [BREAKING] Remove the Unit-returning `Style.onPerformAccessibilityAction`, `Style.onRequestSendAccessibilityEvent` and `Style.onPerformActionForVirtualView`, please use `onPerformAccessibilityActionWithResult`, `onRequestSendAccessibilityEventWithResult` and `onPerformActionForVirtualViewWithResult` instead.
+* [BREAKING] `LithoLayoutResult.layoutOutput` is removed, and `YogaLayoutOutput` and `getYogaNode()` are internal. `LithoLayoutResult.measureOutput`, a new read-only sealed class `LithoMeasureOutput`, holds the node's geometry as its layout engine built it: `width`, `height`, padding, border and `layoutDirection`. The rest of what a pass records stays on the result itself: `widthSpec`, `heightSpec`, `contentWidth`, `contentHeight`, `lastMeasuredSize`, `cachedMeasuresValid`, `isDiffedLayout`, `isCachedLayout`, `diffNode`, `wasMeasured`, `measureHadExceptions`, `layoutData`, `delegate`, render units and `effects`: read `result.diffNode` instead of `result.layoutOutput.diffNode`. A node's position is its parent's: read `parent.getXForChildAtIndex(i)` instead of `layoutOutput.x`. The `LithoLayoutResult` and `DeferredLithoLayoutResult` constructors and `LithoNode.createLayoutResult` take a `LithoMeasureOutput`. `SpecGeneratedComponentLayout` takes the node's position and its measure output. `adjustedBounds` and `actualDeferredNodeResult` are internal: read `adjustedLeft()` to `adjustedBottom()`, and `DeferredLithoLayoutResult.result`. To inspect a result's margins or Yoga style, use `LithoLayoutResult.debugLayoutNode()` (`DebugLayoutNode`).
+* [BREAKING] `LithoStats.customLayoutLeafCount` is removed: a `Layout`'s leaves are counted in `customLayoutChildLayoutCount`.
+* [BREAKING] `ThreadLooperController` in `com.facebook.litho.testing` now takes the layout thread's `Looper` instead of its `ShadowLooper`: replace `ThreadLooperController(shadowLooper)` with `ThreadLooperController(looper)`. `ThreadLooperController()` and `layoutLooper` are unchanged.
+* [BREAKING] Remove `LayerTypeGuard.guardHardwareLayerForSize`. `ComponentHost` now drops a hardware layer bigger than `LayerTypeGuard.maxHardwareLayerSizePx` itself, and checks again when its size changes; views that are not a `ComponentHost` are no longer checked.
 
 ## Version 0.50.2
 _2024-10-07_
@@ -66,7 +74,7 @@ For more details, see the [full diff](https://github.com/facebook/litho/compare/
 _2023-08-25_
 
 * [NEW] Lots more code in Kotlin.
-* [NEW] Adds new [Primitive APIs](https://fblitho.com/docs/mainconcepts/primitivecomponents/overview/) (Kotlin APIs that replace MountSpecs) .
+* [NEW] Adds new [Primitive APIs](https://fblitho.com/docs/primitivecomponents/overview/) (Kotlin APIs that replace MountSpecs) .
 * [NEW] Bumps compile, min, target SDK, and builds tools versions.
 * [NEW] Bumps Yoga to version 2.0.0.
 * [NEW] Add litho-rendercore-glide package.

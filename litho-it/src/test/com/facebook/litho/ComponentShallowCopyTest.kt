@@ -19,16 +19,22 @@ package com.facebook.litho
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.facebook.litho.LithoTree.Companion.create
+import com.facebook.litho.config.LithoDebugConfigurations
+import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.widget.SimpleMountSpecTester
 import com.facebook.litho.widget.Text
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(LithoTestRunner::class)
 class ComponentShallowCopyTest {
+
+  @Rule @JvmField val lithoViewRule = LithoTestRule()
 
   private lateinit var context: ComponentContext
 
@@ -39,11 +45,12 @@ class ComponentShallowCopyTest {
 
   @Test
   fun testShallowCopyCachedLayoutSameLayoutState() {
-    context = context.makeNewCopy()
+    val componentTree = ComponentTree.create(context).build()
+    context = fromComponentTree(componentTree)
     val c = ComponentContext(context)
-    val resolveContext = c.setRenderStateContextForTests()
+    val resolveContext = c.setRenderStateContextForTests(isInLayout = true)
     val resultCache = resolveContext.cache
-    val component = SimpleMountSpecTester.create(context).build()
+    val component = SimpleMountSpecTester()
     component.measure(c, 100, 100, Size())
     assertThat(resultCache.getCachedResult(component)).isNotNull
     val copyComponent = component.makeShallowCopy()
@@ -60,11 +67,11 @@ class ComponentShallowCopyTest {
     val c1 = fromComponentTree(componentTree)
     val c2 = fromComponentTree(componentTree)
 
-    val rsc1 = c1.setRenderStateContextForTests()
+    val rsc1 = c1.setRenderStateContextForTests(isInLayout = true)
     val rsc2 = c2.setRenderStateContextForTests()
     val resultCache1 = rsc1.cache
     val resultCache2 = rsc2.cache
-    val component = SimpleMountSpecTester.create(context).build()
+    val component = SimpleMountSpecTester()
     component.measure(c1, 100, 100, Size())
     assertThat(resultCache1.getCachedResult(component)).isNotNull
     val copyComponent = component.makeShallowCopy()
@@ -81,6 +88,36 @@ class ComponentShallowCopyTest {
     assertThat(shallowCopy.hasManualKey()).isTrue
   }
 
+  @Test
+  fun shallowCopy_invokesDebugListenerAndPropagatesExceptions() {
+    val calls = mutableListOf<Pair<Component, Component>>()
+    val previous = LithoDebugConfigurations.shallowCopyListener
+    try {
+      LithoDebugConfigurations.shallowCopyListener = { original, copy ->
+        calls.add(original to copy)
+      }
+      val component = SimpleMountSpecTester()
+      val copy = component.makeShallowCopy()
+      assertThat(copy).isNotSameAs(component)
+      assertThat(calls).containsExactly(component to copy)
+
+      val copyWithNewId = component.makeShallowCopyWithNewId()
+      assertThat(copyWithNewId).isNotSameAs(component)
+      assertThat(calls).hasSize(2)
+      assertThat(calls[1].first).isSameAs(component)
+      assertThat(calls[1].second).isSameAs(copyWithNewId)
+
+      LithoDebugConfigurations.shallowCopyListener = { _, _ -> error("boom") }
+      assertThatThrownBy { component.makeShallowCopy() }
+          .isInstanceOf(IllegalStateException::class.java)
+          .hasMessage("boom")
+    } finally {
+      LithoDebugConfigurations.shallowCopyListener = previous
+    }
+    SimpleMountSpecTester().makeShallowCopy()
+    assertThat(calls).hasSize(2)
+  }
+
   private fun fromComponentTree(componentTree: ComponentTree): ComponentContext {
     val c = componentTree.context
     return ComponentContext(
@@ -88,9 +125,10 @@ class ComponentShallowCopyTest {
         c.treePropContainer,
         componentTree.lithoConfiguration,
         create(componentTree, componentTree),
-        c.mGlobalKey,
+        c.nullableGlobalKey,
         c.lithoVisibilityEventsController,
         null,
-        c.parentTreePropContainer)
+        c.parentTreePropContainer,
+    )
   }
 }

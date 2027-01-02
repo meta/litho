@@ -134,6 +134,13 @@ data class RecyclerBinderConfig(
      * orientation is horizontal.
      */
     @JvmField val wrapContent: Boolean = false,
+    /**
+     * If true, a vertical [wrapContent] list also re-measures when a state update inside one of its
+     * items commits a layout of a different height. Without it, the list re-measures only when a
+     * change set is applied, so an item that grows or shrinks on its own is clipped or leaves a
+     * gap.
+     */
+    @JvmField val remeasureOnItemHeightChange: Boolean = false,
     /** Specifies how a [Collection] will wrap its contents across the cross axis. */
     @JvmField val crossAxisWrapMode: CrossAxisWrapMode = CrossAxisWrapMode.NoWrap,
     /**
@@ -145,6 +152,80 @@ data class RecyclerBinderConfig(
     @JvmField
     @RecyclerBinder.RecyclingStrategy
     val recyclingStrategy: Int = RecyclerBinder.RecyclingStrategy.DEFAULT,
+    /**
+     * Temporary rollout flag for [RecyclerBinder.PaginationStrategy.SCROLL_TO_INSERT_POSITION].
+     * When true, the scroll target is resolved when the change set is committed rather than when
+     * the item is inserted, so removals later in the same change set cannot leave it at a stale
+     * index.
+     */
+    @JvmField val resolvePaginationTargetOnCommit: Boolean = false,
+    /**
+     * Keeps async insert layout listeners armed until their insert is applied and wakes ready
+     * batches after a promoted layout that does not dirty mount state.
+     */
+    @JvmField val enableAsyncInsertLivenessFix: Boolean = false,
+    /**
+     * Temporary rollout flag. When true, [RecyclerBinder.measure] and [RecyclerBinder.setSize] do
+     * not lay items out while they hold the binder lock. Under the lock, a measure finds the next
+     * item size its result needs at the current specs; it lays that item out without the lock, and
+     * repeats until it has every size it needs. It then runs the usual measure logic under the lock
+     * with those sizes, so it returns what the locked measure would. A background measure that
+     * makes no progress for a few rounds falls back to the locked measure. Range layouts are
+     * requested under the lock that read their specs, and each item's tree ignores a root request
+     * that is older than one it has already seen. If not set, the binder follows
+     * [ComponentsConfiguration.layoutItemsOutsideMeasureLock] of its configuration.
+     */
+    @JvmField val layoutItemsOutsideMeasureLock: Boolean? = null,
+    /**
+     * Overrides [ComponentsConfiguration.dispatchDataRenderedAfterLayout] for this binder. If not
+     * set, the binder follows its configuration.
+     */
+    @JvmField val dispatchDataRenderedAfterLayout: Boolean? = null,
+    /** Rebind component rows when their effective child size specs change on update. */
+    @JvmField val enableSizeSpecRebind: Boolean = false,
+    /**
+     * Temporary rollout flag. When true and [recyclingStrategy] is
+     * [RecyclerBinder.RecyclingStrategy.DEFAULT], a range computed on the main thread while the
+     * mounted [androidx.recyclerview.widget.RecyclerView] is scrolling does not release the trees
+     * of items that left the range. Once the list is idle, the binder recomputes the range in a
+     * separate main-thread message and releases the items that are still out of it. Suits paged
+     * lists, where the list goes idle after every page.
+     */
+    @JvmField val deferOutOfRangeTreeReleaseUntilScrollIdle: Boolean = false,
+    /**
+     * When true, [RecyclerBinder.detach] also releases the trees of inserts still waiting in an
+     * async change set, as it does for inserted items, so their effect cleanups run, and
+     * [RecyclerBinder.mount] lays them out again if the binder is mounted again.
+     */
+    @JvmField val releasePendingInsertsOnDetach: Boolean = false,
+    /**
+     * The [RecyclerBinder.CommitPolicy] that async change sets start with. With
+     * [RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT], an async insert is applied to the adapter
+     * only after its layout has completed (except where [layoutBeforeInsertOnlyInViewport] applies
+     * it without waiting), so the RecyclerView does not compute that layout on the main thread.
+     * [RecyclerBinder.setCommitPolicy] can still change it later.
+     */
+    @JvmField
+    @RecyclerBinder.CommitPolicy
+    val commitPolicy: Int = RecyclerBinder.CommitPolicy.IMMEDIATE,
+    /**
+     * With [RecyclerBinder.CommitPolicy.LAYOUT_BEFORE_INSERT], a change set waits only for the
+     * layouts of inserts at or before the end of the estimated viewport. Inserts after it are
+     * applied without waiting, and their layouts continue in the background. Until the viewport is
+     * known, only a change set with a single insert waits, and a change set that inserts an item
+     * with [RecyclerBinder.SKIP_LAYOUT_BEFORE_INSERT_CUSTOM_ATTR_KEY] never waits. Requires
+     * [enableAsyncInsertLivenessFix]: without it, a change set can stay pending forever.
+     */
+    @JvmField val layoutBeforeInsertOnlyInViewport: Boolean = false,
+    /**
+     * Temporary rollout option. When true, after the binder's own Choreographer frame callback
+     * applies an insert that affects the visible range, the binder requests a layout of the mounted
+     * [androidx.recyclerview.widget.RecyclerView] if it still has pending adapter updates. A
+     * fixed-size RecyclerView then binds the inserted items in that frame's traversal instead of
+     * waiting for the next frame's update pass. Inserts below the viewport, such as later pages,
+     * keep today's path.
+     */
+    @JvmField val requestLayoutForVisibleFrameCallbackInserts: Boolean = false,
 ) {
 
   init {
@@ -155,6 +236,9 @@ data class RecyclerBinderConfig(
     }
 
     require(rangeRatio >= 0) { "range ratio has to be bigger or equal to 0: $rangeRatio" }
+    require(!layoutBeforeInsertOnlyInViewport || enableAsyncInsertLivenessFix) {
+      "layoutBeforeInsertOnlyInViewport requires enableAsyncInsertLivenessFix"
+    }
   }
 
   companion object {
@@ -196,13 +280,26 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   private var recyclerViewItemPrefetch = configuration.recyclerViewItemPrefetch
   private var itemViewCacheSize = configuration.itemViewCacheSize
   private var componentsConfiguration = configuration.componentsConfiguration
+  private var enableAsyncInsertLivenessFix = configuration.enableAsyncInsertLivenessFix
+  private var enableSizeSpecRebind = configuration.enableSizeSpecRebind
   private var rangeRatio = configuration.rangeRatio
   private var layoutHandlerFactory = configuration.layoutHandlerFactory
   private var enableStableIds = configuration.enableStableIds
   private var wrapContent = configuration.wrapContent
+  private var remeasureOnItemHeightChange = configuration.remeasureOnItemHeightChange
   private var crossAxisWrapMode = configuration.crossAxisWrapMode
   private var paginationStrategy = configuration.paginationStrategy
   private var recyclingStrategy = configuration.recyclingStrategy
+  private var resolvePaginationTargetOnCommit = configuration.resolvePaginationTargetOnCommit
+  private var layoutItemsOutsideMeasureLock = configuration.layoutItemsOutsideMeasureLock
+  private var dispatchDataRenderedAfterLayout = configuration.dispatchDataRenderedAfterLayout
+  private var deferOutOfRangeTreeReleaseUntilScrollIdle =
+      configuration.deferOutOfRangeTreeReleaseUntilScrollIdle
+  private var releasePendingInsertsOnDetach = configuration.releasePendingInsertsOnDetach
+  private var commitPolicy = configuration.commitPolicy
+  private var layoutBeforeInsertOnlyInViewport = configuration.layoutBeforeInsertOnlyInViewport
+  private var requestLayoutForVisibleFrameCallbackInserts =
+      configuration.requestLayoutForVisibleFrameCallbackInserts
 
   fun isCircular(isCircular: Boolean): RecyclerBinderConfigBuilder = also {
     this.isCircular = isCircular
@@ -217,7 +314,7 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   }
 
   fun requestMountForPrefetchedItems(
-      requestMountForPrefetchedItems: Boolean
+      requestMountForPrefetchedItems: Boolean,
   ): RecyclerBinderConfigBuilder = also {
     this.requestMountForPrefetchedItems = requestMountForPrefetchedItems
   }
@@ -241,15 +338,23 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
   }
 
   fun componentsConfiguration(
-      componentsConfiguration: ComponentsConfiguration?
+      componentsConfiguration: ComponentsConfiguration?,
   ): RecyclerBinderConfigBuilder = also { this.componentsConfiguration = componentsConfiguration }
+
+  fun enableAsyncInsertLivenessFix(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    enableAsyncInsertLivenessFix = enabled
+  }
+
+  fun enableSizeSpecRebind(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    enableSizeSpecRebind = enabled
+  }
 
   fun rangeRatio(rangeRatio: Float): RecyclerBinderConfigBuilder = also {
     this.rangeRatio = rangeRatio
   }
 
   fun layoutHandlerFactory(
-      layoutHandlerFactory: LayoutHandlerFactory?
+      layoutHandlerFactory: LayoutHandlerFactory?,
   ): RecyclerBinderConfigBuilder = also { this.layoutHandlerFactory = layoutHandlerFactory }
 
   fun enableStableIds(enabled: Boolean): RecyclerBinderConfigBuilder = also {
@@ -260,17 +365,60 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
     this.wrapContent = wrapContent
   }
 
+  fun remeasureOnItemHeightChange(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    this.remeasureOnItemHeightChange = enabled
+  }
+
   fun paginationStrategy(strategy: Int): RecyclerBinderConfigBuilder = also {
     this.paginationStrategy = strategy
   }
 
   fun recyclingStrategy(
-      @RecyclerBinder.RecyclingStrategy strategy: Int
+      @RecyclerBinder.RecyclingStrategy strategy: Int,
   ): RecyclerBinderConfigBuilder = also { this.recyclingStrategy = strategy }
+
+  fun resolvePaginationTargetOnCommit(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    this.resolvePaginationTargetOnCommit = enabled
+  }
+
+  fun layoutItemsOutsideMeasureLock(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    this.layoutItemsOutsideMeasureLock = enabled
+  }
+
+  fun dispatchDataRenderedAfterLayout(enabled: Boolean?): RecyclerBinderConfigBuilder = also {
+    this.dispatchDataRenderedAfterLayout = enabled
+  }
+
+  fun deferOutOfRangeTreeReleaseUntilScrollIdle(enabled: Boolean): RecyclerBinderConfigBuilder =
+      also {
+        this.deferOutOfRangeTreeReleaseUntilScrollIdle = enabled
+      }
+
+  fun releasePendingInsertsOnDetach(enabled: Boolean): RecyclerBinderConfigBuilder = also {
+    this.releasePendingInsertsOnDetach = enabled
+  }
+
+  fun commitPolicy(@RecyclerBinder.CommitPolicy commitPolicy: Int): RecyclerBinderConfigBuilder =
+      also {
+        this.commitPolicy = commitPolicy
+      }
+
+  fun layoutBeforeInsertOnlyInViewport(
+      layoutBeforeInsertOnlyInViewport: Boolean,
+  ): RecyclerBinderConfigBuilder = also {
+    this.layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport
+  }
+
+  fun requestLayoutForVisibleFrameCallbackInserts(enabled: Boolean): RecyclerBinderConfigBuilder =
+      also {
+        this.requestLayoutForVisibleFrameCallbackInserts = enabled
+      }
 
   fun build(): RecyclerBinderConfig {
     return RecyclerBinderConfig(
         componentsConfiguration = componentsConfiguration,
+        enableAsyncInsertLivenessFix = enableAsyncInsertLivenessFix,
+        enableSizeSpecRebind = enableSizeSpecRebind,
         isCircular = isCircular,
         lithoViewFactory = lithoViewFactory,
         hScrollAsyncMode = hScrollAsyncMode,
@@ -283,9 +431,18 @@ class RecyclerBinderConfigBuilder internal constructor(configuration: RecyclerBi
         layoutHandlerFactory = layoutHandlerFactory,
         enableStableIds = enableStableIds,
         wrapContent = wrapContent,
+        remeasureOnItemHeightChange = remeasureOnItemHeightChange,
         crossAxisWrapMode = crossAxisWrapMode,
         paginationStrategy = paginationStrategy,
         recyclingStrategy = recyclingStrategy,
+        resolvePaginationTargetOnCommit = resolvePaginationTargetOnCommit,
+        layoutItemsOutsideMeasureLock = layoutItemsOutsideMeasureLock,
+        dispatchDataRenderedAfterLayout = dispatchDataRenderedAfterLayout,
+        deferOutOfRangeTreeReleaseUntilScrollIdle = deferOutOfRangeTreeReleaseUntilScrollIdle,
+        releasePendingInsertsOnDetach = releasePendingInsertsOnDetach,
+        commitPolicy = commitPolicy,
+        layoutBeforeInsertOnlyInViewport = layoutBeforeInsertOnlyInViewport,
+        requestLayoutForVisibleFrameCallbackInserts = requestLayoutForVisibleFrameCallbackInserts,
     )
   }
 }

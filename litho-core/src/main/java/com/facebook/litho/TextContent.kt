@@ -18,6 +18,7 @@ package com.facebook.litho
 
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.text.Layout
 import com.facebook.proguard.annotations.DoNotStrip
 
 /**
@@ -55,6 +56,31 @@ interface TextContent {
     val linesCount: Int
 
     val spannables: List<SpannableItem>
+
+    /**
+     * Whether this item does not draw all of its text ([fullText]): an ellipsis is drawn (a
+     * standard `maxLines` + `ellipsize` truncation, or a custom ellipsis such as "… See more",
+     * including one the framework re-ellipsized), or its layout's last line ends before its text
+     * does. Lines its bounds clip are not counted.
+     */
+    val isTruncated: Boolean
+
+    /**
+     * The complete text the component was given, before any truncation. For a standard ellipsize
+     * the drawn text keeps the full string (the ellipsis is applied only at draw time); for a
+     * custom ellipsis the framework pre-truncates and bakes the ellipsis into the drawn text, so
+     * [fullText] is the only place the original text survives.
+     */
+    val fullText: CharSequence
+
+    /**
+     * The text actually drawn on screen. For a standard ellipsize the ellipsized run is replaced
+     * with the ellipsis glyph ("…"), reconstructed from the layout's per-line ellipsis metadata
+     * (`getEllipsisStart`/`getEllipsisCount`) — exactly the substitution the platform makes when
+     * drawing the line. For a custom ellipsis it is the pre-truncated text with the custom ellipsis
+     * already baked in. Equals [fullText] when nothing is truncated.
+     */
+    val displayedText: CharSequence
   }
 
   interface SpannableItem {
@@ -65,5 +91,23 @@ interface TextContent {
     val text: String
 
     val bounds: Rect
+  }
+
+  companion object {
+
+    /**
+     * The text of mounted [content] (for example a visibility event's content): Litho's legacy text
+     * drawable, the text view of Litho's primitive Text, or any other [TextContent]. Null for other
+     * content, including the text views of direct RichText users, which are not Litho Text.
+     */
+    @JvmStatic fun of(content: Any?): TextContent? = ComponentHostUtils.asTextContent(content)
+
+    /**
+     * The [Layout] Litho Text draws as [content], under the same rule as [of], whichever text
+     * renderer is on. Null when [content] is not Litho Text or is not laid out.
+     */
+    @JvmStatic
+    fun textLayoutOf(content: Any?): Layout? =
+        (of(content)?.items?.singleOrNull() as? LayoutTextContentItem)?.layout
   }
 }

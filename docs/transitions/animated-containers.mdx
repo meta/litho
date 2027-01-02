@@ -1,0 +1,128 @@
+---
+id: animated-containers
+title: Animated Containers
+keywords:
+    - animations
+    - transitions
+    - enter transition
+    - exit transition
+    - AnimatedVisibility
+    - AnimatedContent
+    - fadeIn
+    - fadeOut
+    - litho animations
+---
+
+:::caution Experimental
+`AnimatedVisibility` and `AnimatedContent` are annotated `@ExperimentalLithoApi`. The API may change; opt in with `@OptIn(ExperimentalLithoApi::class)`.
+:::
+
+## Overview
+
+Animated containers help make UI changes feel intentional: panels can fade and expand into place, page-like content can slide between states, and surrounding layout can move with the content when that is the right effect.
+
+Most Litho animations describe how a property changes *while a component stays in the tree*. Animated containers handle the other case: animating content as it **enters** and **leaves** the tree.
+
+- [`AnimatedVisibility`](pathname:///javadoc/com/facebook/litho/animation/AnimatedVisibility.html) shows or hides a single piece of content with enter/exit transitions.
+- [`AnimatedContent`](pathname:///javadoc/com/facebook/litho/animation/AnimatedContent.html) swaps between content for different keyed states, cross-animating the outgoing and incoming content.
+
+Both are **container-owned**: the container keeps exiting content mounted in its own subtree until the exit transition settles, then unmounts it. There is no separate disappearing-host machinery to manage.
+
+## Behavior model
+
+Animated containers animate content they render themselves. They are a good fit for product surfaces like expandable panels, mode switches, cards, empty states, and keyed detail views. If a `LazyList` / Sections row disappears because its parent data set changed, that row is removed by the parent diff and is outside the container's retention boundary.
+
+Visual effects (`fadeIn`, `fadeOut`, `scaleIn`, `scaleOut`, and slides) are the default building blocks. They are ideal when the content should animate visually while the surrounding layout stays steady. Layout can still change at transition boundaries: `AnimatedVisibility` keeps exiting content laid out until its exit settles, then collapses it; `AnimatedContent` sizes itself to the target content.
+
+Size effects change layout as they run. Expand and shrink, and an `AnimatedContent` `sizeTransform`, animate the container's layout size, so its parent and siblings reflow every frame. The content inside keeps its full size throughout: it's placed against the effect's anchor (or `contentPosition`) and cropped to the container unless the effect sets `clip = false`. Content that sets its own position or position type stays where the container puts it instead of following the anchor. Adding or removing a size effect doesn't reset the content's state.
+
+A size effect runs as its layout mounts, whether or not the container itself is in view: content scrolled out of sight inside a view that's still showing keeps animating and reports completion. While a view is off screen and not mounted, its size doesn't move and its completion waits; the effect plays once the view mounts again.
+
+## Enter and exit transitions
+
+Enter and exit effects are values you compose, not view mutations. The building blocks are factory functions returning an `EnterTransition` or `ExitTransition`:
+
+| Effect | Enter | Exit |
+| --- | --- | --- |
+| Fade | `fadeIn()` | `fadeOut()` |
+| Scale | `scaleIn()` | `scaleOut()` |
+| Slide | `slideInVertically()`, `slideInHorizontally()` | `slideOutVertically()`, `slideOutHorizontally()` |
+| Expand / shrink | `expandVertically()`, `expandHorizontally()`, `expandIn()` | `shrinkVertically()`, `shrinkHorizontally()`, `shrinkOut()` |
+
+Each factory takes an `AnimationSpec` (defaulting to `spring()`); pass `tween(...)` or `snap()` for different timing. Expand and shrink animate a size, so their spec is a `FiniteAnimationSpec<IntSize>`: one spec moves both axes, and a `keyframes` spec can move them at different times. They also take the size they animate from or to, as a function of the content's full size (`initialHeight = { it / 2 }`), and an anchor, a `TransformOrigin` whose fractions place the content across the room it lacks: `0` keeps it against the start or top, `1` against the end or bottom, and anything between at that fraction. Reversing mid-animation into an effect with another anchor keeps the content where it is, then moves it to the new anchor as the size finishes. Combine effects with `+` — they run together:
+
+```kotlin
+enter = fadeIn() + slideInVertically()
+exit = fadeOut() + slideOutVertically()
+```
+
+## AnimatedVisibility
+
+Drive `AnimatedVisibility` with a `visible` boolean. When `visible` flips to `true` the content mounts and plays its `enter`; when it flips to `false` the content plays its `exit` and only then unmounts.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/AnimatedVisibilityDemoComponent.kt start=visibility_example_start end=visibility_example_end
+```
+
+The initial content (visible on first mount) appears without an enter animation by default, matching `AndroidX`/Compose `AnimatedVisibility`. Reversing mid-exit (flipping `visible` back to `true` before the exit settles) cancels the unmount, and a size effect grows back from the size on screen. While the content is shown, a change in its size is followed at once; only entering and exiting animate it.
+
+Set `animateInitialEnter = true` to play the initial enter transition. It starts when the content mounts, so content laid out before it's shown, such as a prefetched list item, still animates. The first committed render chooses this policy; changing the flag after mount has no effect. A new container lifetime replays the opted-in entrance.
+
+If `visible` is `true` and the content builder returns `null` on the first commit, a child that arrives while `visible` stays `true` appears at rest. To animate its arrival, drive visibility from the content, as in `visible = content != null`.
+
+The `style` applies to the container, so its background and padding fade, scale and slide with the content.
+
+## AnimatedContent
+
+`AnimatedContent` renders content for a `targetState`. When the state changes to one with a different `contentKey`, the new content enters while the previous content exits, both overlapping in the container until the exit settles. The `transitionSpec` lambda declares the transition by setting `enter` / `exit` on its [`AnimatedContentTransitionScope`](pathname:///javadoc/com/facebook/litho/animation/AnimatedContentTransitionScope.html), and exposes `initialState`/`targetState` so the transition can depend on direction.
+
+The card demo fades between pages and scales in the new content over a steady background. Navigating back reverses the scale direction.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/AnimatedContentDemoComponent.kt start=content_example_start end=content_example_end
+```
+
+`enter` sets how the target content enters and `exit` how the previous content exits; anything you don't set defaults to `None` (an empty `transitionSpec = {}` swaps instantly with no animation). Reusing the same `contentKey` does not play an enter or exit. The container sizes itself to the **target** content (the incoming content drives the container's size, not the outgoing one).
+
+Set `sizeTransform` to animate that size instead, as the example above does. The container's layout size then moves between the contents' sizes, including when the target content resizes under the same key, while each content keeps its own size, placed by `contentPosition`. Outgoing content keeps the size it had as the target until it leaves, however small the container gets. With a `sizeTransform`, the container animates size on its own, and size effects in `enter` and `exit` are ignored.
+
+## Completion callbacks
+
+Both containers accept an optional `onSettled` callback. It receives the latest committed `visible` or `targetState` value after the container's owned animations settle:
+
+| Container target | Completion waits for |
+| --- | --- |
+| `AnimatedVisibility(true)` | All enter effects, including its size |
+| `AnimatedVisibility(false)` | All exit effects, including its size, and a request to remove retained content |
+| `AnimatedContent(targetState)` | The prepared target's enter effects, all retained outgoing exits, the `sizeTransform`, and requests to remove completed exits. A `sizeTransform` that moves the container for content resized under the same key reports too. |
+
+```kotlin
+AnimatedVisibility(
+    visible = expanded,
+    onSettled = { settledVisible -> onExpansionSettled(settledVisible) },
+) { ExpandedContent() }
+
+AnimatedContent(
+    targetState = page,
+    onSettled = { settledPage -> onPageSettled(settledPage) },
+) { PageContent(it) }
+```
+
+Initial content is silent unless `AnimatedVisibility` first mounts visible with `animateInitialEnter = true`. That initial entrance notifies too, even without motion. A change of `visible` or `contentKey` notifies asynchronously on the main thread after animation invalidations flush, even without motion. Delivery uses the latest committed listener. A transition superseded before delivery, or a container unmounted before delivery, produces no notification for that transition.
+
+Explicit durations, delays, and keyframes between equal endpoints still count as work; a timed initial entrance waits while playback is paused.
+
+For `A -> B -> C`, C also waits for any still-exiting A content. Updating the payload under the same `contentKey` preserves content identity and animation progress, and creates another notification only when a `sizeTransform` moves the container. An outstanding completion receives the latest committed payload, including updates made after completion was queued. Callback-driven payload refreshes therefore do not produce more no-motion callbacks.
+
+Nested animations and unrelated style transitions do not participate. Completion means removal has been requested; it does not guarantee that removal has committed, content has physically unmounted, or a frame has been drawn.
+
+## Container-relative slides
+
+`slideIntoContainer(direction)` / `slideOutOfContainer(direction)` slide content across the **container's** bounds, rather than offsetting by the content's own size the way `slideInHorizontally()` and friends do. `direction` is the way the content moves; an optional offset lambda scales the full-slide distance.
+
+```kotlin
+val enter = fadeIn() + slideIntoContainer(towards) + scaleIn()
+val exit = fadeOut() + slideOutOfContainer(towards) + scaleOut()
+```
+
+## Choosing motion
+
+Start with the simplest motion that communicates the change. Fades, scales, and slides work well for content that appears over a stable layout. Use container-relative slides for page-like swaps where the old and new content should travel across the same frame.

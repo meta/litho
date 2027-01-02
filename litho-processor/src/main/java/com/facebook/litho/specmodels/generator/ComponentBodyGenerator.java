@@ -151,9 +151,6 @@ public class ComponentBodyGenerator {
     if (specModel.shouldGenerateIsEquivalentTo()) {
       builder.addMethod(generateIsEquivalentPropsMethod(specModel, runMode));
     }
-    if (specModel.shouldGenerateGetProps()) {
-      builder.addMethod(generateGetPropsMethod(specModel));
-    }
 
     if (specModel.shouldGenerateIsEquivalentTo()
         && specModel.getTreeProps() != null
@@ -524,6 +521,10 @@ public class ComponentBodyGenerator {
       typeSpecDataHolder.addField(
           FieldSpec.builder(
                   ClassNames.EVENT_TRIGGER, getEventTriggerInstanceName(eventMethodModel.name))
+              .addAnnotation(
+                  AnnotationSpec.builder(SuppressWarnings.class)
+                      .addMember("value", "$S", "rawtypes")
+                      .build())
               .build());
     }
 
@@ -567,32 +568,6 @@ public class ComponentBodyGenerator {
     return isEquivalentBuilder.build();
   }
 
-  static MethodSpec generateGetPropsMethod(SpecModel specModel) {
-    StringBuilder sb = new StringBuilder();
-    for (PropModel prop : specModel.getProps()) {
-      if (sb.length() != 0) sb.append(", ");
-      sb.append(prop.getName());
-    }
-    if (specModel.isStateful()) {
-      for (TreePropModel prop : specModel.getTreeProps()) {
-        if (sb.length() != 0) sb.append(", ");
-        sb.append(prop.getName());
-      }
-    }
-    MethodSpec.Builder builder =
-        MethodSpec.methodBuilder("getProps")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PROTECTED)
-            .addModifiers(Modifier.FINAL)
-            .returns(ArrayTypeName.of(Object.class));
-    if (sb.length() == 0) {
-      builder.addStatement("return $T.EMPTY_ARRAY", ClassNames.COMPONENT);
-    } else {
-      builder.addStatement("return new $T[] {$L}", Object.class, sb.toString());
-    }
-    return builder.build();
-  }
-
   static MethodSpec generateIsEquivalentPropsMethod(SpecModel specModel, EnumSet<RunMode> runMode) {
     final String className = specModel.getComponentName();
     final String instanceRefName = getInstanceRefName(specModel);
@@ -603,7 +578,6 @@ public class ComponentBodyGenerator {
             .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.BOOLEAN)
             .addParameter(specModel.getComponentClass(), "other")
-            .addParameter(TypeName.BOOLEAN, "shouldCompareCommonProps")
             .beginControlFlow("if (this == other)")
             .addStatement("return true")
             .endControlFlow()
@@ -839,14 +813,13 @@ public class ComponentBodyGenerator {
             .addParameter(ClassName.OBJECT, "value")
             .addParameter(ClassName.OBJECT, "mountedContent");
 
-    final String sourceDelegateAccessor = SpecModelUtils.getSpecAccessor(specModel);
-
     methodBuilder.beginControlFlow("switch (dynamicPropIndex)");
 
     for (int index = 0, size = dynamicProps.size(); index < size; index++) {
       final PropModel prop = dynamicProps.get(index);
       final SpecMethodModel<BindDynamicValueMethod, Void> delegate =
           SpecModelUtils.getBindDelegateMethodForDynamicProp(specModel, prop);
+      final String sourceDelegateAccessor = SpecModelUtils.getSpecAccessor(specModel, delegate);
 
       methodBuilder.addCode("case $L:\n", index);
       methodBuilder.addStatement(
@@ -983,7 +956,7 @@ public class ComponentBodyGenerator {
       case Comparable.COMPONENT:
         codeBlock
             .beginControlFlow(
-                "if ($L != null ? !$T.isEquivalent($L, $L, shouldCompareCommonProps) : $L != null)",
+                "if ($L != null ? !$T.isEquivalent($L, $L) : $L != null)",
                 firstComparator,
                 ClassName.bestGuess("com.facebook.litho.ComponentUtils"),
                 firstComparator,
@@ -1013,6 +986,17 @@ public class ComponentBodyGenerator {
                 firstComparator,
                 firstComparator,
                 secondComparator,
+                secondComparator)
+            .addStatement("return false")
+            .endControlFlow();
+        break;
+
+      case Comparable.CHARSEQUENCE:
+        codeBlock
+            .beginControlFlow(
+                "if (!$T.areObjectsEquivalent($L, $L))",
+                ClassName.bestGuess("com.facebook.rendercore.utils.EquivalenceUtils"),
+                firstComparator,
                 secondComparator)
             .addStatement("return false")
             .endControlFlow();
@@ -1078,6 +1062,8 @@ public class ComponentBodyGenerator {
     } else if (typeName instanceof ParameterizedTypeName
         && ((ParameterizedTypeName) typeName).rawType.equals(ClassNames.EVENT_HANDLER)) {
       return Comparable.EVENT_HANDLER_IN_PARAMETERIZED_TYPE;
+    } else if (typeName.equals(ClassName.get("java.lang", "CharSequence"))) {
+      return Comparable.CHARSEQUENCE;
     }
 
     return Comparable.OTHER;
@@ -1087,7 +1073,7 @@ public class ComponentBodyGenerator {
       String methodName,
       SpecModel specModel,
       MethodParamModel methodParamModel,
-      String contextParamName) {
+      @Nullable String contextParamName) {
     return getImplAccessor(methodName, specModel, methodParamModel, contextParamName, false);
   }
 
@@ -1095,7 +1081,7 @@ public class ComponentBodyGenerator {
       String methodName,
       SpecModel specModel,
       MethodParamModel methodParamModel,
-      String contextParamName,
+      @Nullable String contextParamName,
       boolean shallow) {
 
     return getImplAccessorFromContainer(
@@ -1106,7 +1092,7 @@ public class ComponentBodyGenerator {
       String methodName,
       SpecModel specModel,
       MethodParamModel methodParamModel,
-      String contextParamName,
+      @Nullable String contextParamName,
       @Nullable String cachedContainerVariableName) {
     return getImplAccessorFromContainer(
         methodName,
@@ -1202,7 +1188,7 @@ public class ComponentBodyGenerator {
       SpecModel specModel,
       DelegateMethodDescription methodDescription,
       MethodParamModel methodParamModel,
-      String contextParamName) {
+      @Nullable String contextParamName) {
     if (isOutputType(methodParamModel.getTypeName())) {
       if (methodDescription.optionalParameterTypes.contains(
               DelegateMethodDescription.OptionalParameterType.INTER_STAGE_OUTPUT)

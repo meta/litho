@@ -188,6 +188,7 @@ private class AnimatedSpringAnimation(val springAnimation: SpringAnimation) : An
     springAnimation.cancel()
   }
 
+  @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
   override fun addListener(animationFinishListener: AnimationFinishListener) {
     springAnimation.addEndListener { _, cancelled, _, _ ->
       animationFinishListener.onFinish(cancelled)
@@ -213,6 +214,7 @@ internal class AnimatorAnimation(val animator: ValueAnimator) : AnimatedAnimatio
     animator.cancel()
   }
 
+  @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
   override fun addListener(animatorFinishListener: AnimationFinishListener) {
     animator.addListener(
         object : AnimatorListenerAdapter() {
@@ -228,7 +230,8 @@ internal class AnimatorAnimation(val animator: ValueAnimator) : AnimatedAnimatio
           override fun onAnimationCancel(animation: Animator) {
             animatorFinishListener.onFinish(true)
           }
-        })
+        },
+    )
   }
 }
 
@@ -241,7 +244,7 @@ internal class AnimatorAnimation(val animator: ValueAnimator) : AnimatedAnimatio
  */
 class SpringConfig(
     var stiffness: Float = SpringForce.STIFFNESS_LOW,
-    var dampingRatio: Float = SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY
+    var dampingRatio: Float = SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY,
 )
 
 /** Bridge between Android [FloatValueHolder] and Litho DynamicValue<Float> */

@@ -16,21 +16,30 @@
 
 package com.facebook.litho
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.AttributeSet
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewParent
+import androidx.annotation.RestrictTo
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
+import androidx.collection.LongObjectMap
+import androidx.collection.MutableScatterSet
+import androidx.collection.ScatterSet
+import androidx.collection.mutableLongObjectMapOf
+import androidx.collection.mutableScatterSetOf
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.facebook.infer.annotation.ThreadConfined
 import com.facebook.litho.ComponentUtils.wrapWithMetadata
-import com.facebook.litho.ComponentsReporter.emitMessage
 import com.facebook.litho.ComponentsSystrace.systrace
 import com.facebook.litho.ComponentsSystrace.trace
 import com.facebook.litho.LithoMountData.Companion.getViewAttributeFlags
@@ -38,20 +47,40 @@ import com.facebook.litho.LithoViewTestHelper.toDebugString
 import com.facebook.litho.ThreadUtils.assertMainThread
 import com.facebook.litho.Transition.RootBoundsTransition
 import com.facebook.litho.TreeState.TreeMountInfo
-import com.facebook.litho.animation.AnimatedProperties
-import com.facebook.litho.animation.AnimatedProperty
+import com.facebook.litho.animation.StyleTransitionProperty
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.config.UnmountOnDetach
 import com.facebook.litho.debug.DebugOverlay
 import com.facebook.litho.debug.DebugOverlay.Companion.getDebugOverlay
+import com.facebook.litho.debug.LithoDebugEvent
+import com.facebook.litho.debug.LithoDebugEventAttributes
+import com.facebook.litho.debug.formatMountSummaryByComponent
+import com.facebook.litho.state.BinderUpdateTracer
+import com.facebook.litho.state.StateId
 import com.facebook.litho.state.UiStateReadRecords
 import com.facebook.litho.stats.LithoStats.incrementComponentMountCount
+import com.facebook.litho.utils.IncrementalMountUtils
+import com.facebook.rendercore.BinderId
+import com.facebook.rendercore.ErrorReporter
+import com.facebook.rendercore.LogLevel
 import com.facebook.rendercore.MountDelegateTarget
 import com.facebook.rendercore.MountState
 import com.facebook.rendercore.RenderCoreExtensionHost
 import com.facebook.rendercore.RenderTreeUpdateListener
+import com.facebook.rendercore.debug.DebugEventDispatcher
 import com.facebook.rendercore.extensions.RenderCoreExtension.Companion.onRegisterForPremount
 import com.facebook.rendercore.extensions.RenderCoreExtension.Companion.onUnregisterForPremount
+import com.facebook.rendercore.incrementalmount.EmptyVisibleRectIntent
+import com.facebook.rendercore.incrementalmount.GapWorkerMode
 import com.facebook.rendercore.transitions.AnimatedRootHost
+import com.facebook.rendercore.visibility.CachedVisibleRectProvider
+import com.facebook.rendercore.visibility.FocusedVisibleEvent
+import com.facebook.rendercore.visibility.FullImpressionVisibleEvent
+import com.facebook.rendercore.visibility.InvisibleEvent
+import com.facebook.rendercore.visibility.UnfocusedVisibleEvent
+import com.facebook.rendercore.visibility.VisibilityChangeReason
+import com.facebook.rendercore.visibility.VisibilityExtensionConfigs
+import com.facebook.rendercore.visibility.VisibilityMountExtension.Companion.isVisibleRectStillWholeOrCovered
 import com.facebook.rendercore.visibility.VisibilityMountExtension.VisibilityMountExtensionState
 import com.facebook.rendercore.visibility.VisibilityOutput
 import com.facebook.rendercore.visibility.VisibilityUtils.dispatchOnFocused
@@ -59,6 +88,7 @@ import com.facebook.rendercore.visibility.VisibilityUtils.dispatchOnFullImpressi
 import com.facebook.rendercore.visibility.VisibilityUtils.dispatchOnInvisible
 import com.facebook.rendercore.visibility.VisibilityUtils.dispatchOnUnfocused
 import com.facebook.rendercore.visibility.VisibilityUtils.dispatchOnVisible
+import com.facebook.rendercore.visibility.VisibleEvent
 import java.util.ArrayDeque
 import java.util.Deque
 
@@ -85,6 +115,19 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   val viewAttributeFlags: Int
 
   val previousMountBounds: Rect = Rect()
+
+  /**
+   * Whether the pass that set [previousMountBounds] also processed visibility, and the extensions
+   * still hold what it found. [isFullyShownAndMounted] and [isVisibilityProcessedOverNestedTrees]
+   * read it: full bounds alone don't show that `onVisible` was dispatched for them.
+   */
+  private var isVisibilityProcessedForMountBounds = false
+
+  /**
+   * The bounds of the mounted tree's nested trees, united, in this view's coordinates. Only a view
+   * whose transformer records at every pass keeps them, for [isVisibilityProcessedOverNestedTrees].
+   */
+  private val nestedTreeBounds = Rect()
 
   @get:VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
   val mountDelegateTarget: MountDelegateTarget
@@ -131,12 +174,11 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       return layoutState?.rootName ?: ""
     }
 
-  override val isReadTrackingEnabled: Boolean
-    get() = configuration?.enableStateReadTracking == true
-
   private var onDirtyMountListener: OnDirtyMountListener? = null
 
-  @get:JvmName("getUiStateReadRecords") internal val uiStateReadRecords = UiStateReadRecords(this)
+  @get:JvmName("getUiStateReadRecords")
+  internal val uiStateReadRecords: UiStateReadRecords =
+      UiStateReadRecords(this, BinderUpdateTracer())
 
   private val mountState = MountState(this, systrace, uiStateReadRecords)
 
@@ -152,18 +194,32 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
   private var visibilityHintIsVisible = false
 
+  /**
+   * Unfinished [startLeavingParent] calls on this view. Above 0, it and everything inside it pause.
+   */
+  private var leavingParentCount = 0
+
   private var skipMountingIfNotVisible = false
+
+  private var hasPendingPremountRegistration = false
+
+  private var hasPendingCatchUp = false
+
+  /**
+   * Tracks the most recent non-UNKNOWN visibility change reason. Used to propagate the correct
+   * reason when the view is detached (e.g., RecyclerView recycling a child after scroll).
+   */
+  private var lastVisibilityReason: VisibilityChangeReason = VisibilityChangeReason.UNKNOWN
 
   private val rect = Rect()
 
   @JvmOverloads
   constructor(
       context: Context,
-      attrs: AttributeSet? = null
+      attrs: AttributeSet? = null,
   ) : this(ComponentContext(context), attrs)
 
   init {
-    mountState.setEnsureParentMounted(true)
     viewAttributeFlags = getViewAttributeFlags(this)
   }
 
@@ -180,7 +236,11 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   }
 
   override fun performLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-    trace("BaseMountingView.performLayout") {
+    trace(
+        {
+          "BaseMountingView.performLayout[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+        },
+    ) {
       if (hasTree) {
         onBeforeLayout(l, t, r, b)
 
@@ -188,8 +248,8 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
         // If this happens the LithoView might have moved on Screen without a scroll event
         // triggering incremental mount. We trigger one here to be sure all the content is visible.
-        if (!wasMountTriggered) {
-          notifyVisibleBoundsChanged()
+        if (!wasMountTriggered && !IncrementalMountUtils.skipMountOnLayoutDuringScroll) {
+          notifyVisibleBoundsChanged(VisibilityChangeReason.MOUNT)
         }
 
         if (!wasMountTriggered || shouldAlwaysLayoutChildren()) {
@@ -218,13 +278,14 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     return false
   }
 
-  protected open fun onBeforeLayout(left: Int, top: Int, right: Int, bottom: Int) {}
+  protected open fun onBeforeLayout(left: Int, top: Int, right: Int, bottom: Int) = Unit
 
   protected abstract fun onLifecycleOwnerChanged(
       previousLifecycleOwner: LifecycleOwner?,
-      currentLifecycleOwner: LifecycleOwner?
+      currentLifecycleOwner: LifecycleOwner?,
   )
 
+  @SuppressLint("LambdaEquality")
   private fun attachLifecycleOwner() {
     val lifecycleOwner = getDefaultLifecycleOwner(this)
     if (lifecycleOwner != null && this.lifecycleOwner != lifecycleOwner) {
@@ -246,7 +307,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    * Invoke this before the result of currentLayoutState is about to change to a new non-null tree.
    */
   fun onBeforeSettingNewTree() {
-    clearVisibilityItems()
+    clearVisibilityItems(VisibilityChangeReason.MOUNT)
     clearLastMountedTree()
   }
 
@@ -277,6 +338,9 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       isAttached = true
       attachLifecycleOwner()
       onAttached()
+      // Here rather than in onAttached, which subclasses replace. Also covers a RecyclerView
+      // attached again, whose rows get no adapter callback, and the end of a temporary detach.
+      lithoHostListenerCoordinator?.onRootAttachedToWindow()
     }
   }
 
@@ -302,21 +366,36 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    */
   fun unbind() {
     mountState.detach()
+    isVisibilityProcessedForMountBounds = false
   }
 
   protected open fun onDetached() {
     maybeUnmountComponents()
     mountState.detach()
+    isVisibilityProcessedForMountBounds = false
   }
 
   private fun maybeUnmountComponents() {
-    val config = configuration
-    if (config != null &&
-        config.enableFixForIM &&
-        !isTemporaryDetached &&
-        !hasTransientState() &&
-        isIncrementalMountEnabled) {
-      notifyVisibleBoundsChanged(EMPTY_RECT)
+    if (
+        unmountsOnDetach &&
+            !isTemporaryDetached &&
+            !hasTransientState() &&
+            isIncrementalMountEnabled
+    ) {
+      if (configuration?.gapWorkerTracksTreeLifecycle == true) {
+        // Nothing is visible after a detach, whatever the reason of the last pass: a layout's
+        // reason must not turn this into a pass that keeps what is mounted.
+        if (currentLayoutState != null) {
+          mountComponent(
+              EMPTY_RECT,
+              true,
+              lastVisibilityReason,
+              EmptyVisibleRectIntent.NOTHING_VISIBLE,
+          )
+        }
+      } else {
+        notifyVisibleBoundsChanged(EMPTY_RECT, true, lastVisibilityReason)
+      }
     }
   }
 
@@ -343,7 +422,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
     if (hasTransientState) {
       if (transientStateCount == 0 && hasTree) {
-        notifyVisibleBoundsChanged(Rect(0, 0, width, height), false)
+        notifyVisibleBoundsChanged(Rect(0, 0, width, height), false, VisibilityChangeReason.UNKNOWN)
       }
       if (transientStateCount == 0) {
         this.hasTransientState = true
@@ -358,7 +437,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
         // We mounted everything when the transient state was set on this view. We need to do this
         // partly to unmount content that is not visible but mostly to get the correct visibility
         // events to be fired.
-        notifyVisibleBoundsChanged()
+        notifyVisibleBoundsChanged(VisibilityChangeReason.ANIMATION)
       }
       if (transientStateCount < 0) {
         transientStateCount = 0
@@ -366,30 +445,98 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     }
   }
 
-  override fun notifyVisibleBoundsChanged(visibleRect: Rect, processVisibilityOutputs: Boolean) {
+  override fun notifyVisibleBoundsChanged(
+      visibleRect: Rect,
+      processVisibilityOutputs: Boolean,
+      reason: VisibilityChangeReason,
+  ) {
     if (currentLayoutState == null) {
       return
     }
 
-    trace("BaseMountingView.notifyVisibleBoundsChangedWithRect") {
+    if (reason != VisibilityChangeReason.UNKNOWN) {
+      lastVisibilityReason = reason
+    }
+
+    trace(
+        {
+          "mount.notifyVisibleBoundsChangedWithRect[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+        },
+    ) {
       if (isIncrementalMountEnabled) {
-        mountComponent(visibleRect, processVisibilityOutputs)
+        mountComponent(visibleRect, processVisibilityOutputs, reason)
       } else if (processVisibilityOutputs) {
-        processVisibilityOutputs(visibleRect)
+        processVisibilityOutputs(visibleRect, reason)
       }
     }
   }
 
   @UiThread
   fun mountComponent(currentVisibleArea: Rect?, processVisibilityOutputs: Boolean) {
+    mountComponent(currentVisibleArea, processVisibilityOutputs, VisibilityChangeReason.MOUNT)
+  }
+
+  /** See [MountHelper.requestMountForExcludedItems]. */
+  @UiThread
+  internal fun requestMountForExcludedItems() {
+    mountComponent(
+        EMPTY_RECT,
+        false,
+        VisibilityChangeReason.MOUNT,
+        EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY,
+    )
+  }
+
+  /**
+   * What the empty rect of the premount registration's mount means: it only mounts what is excluded
+   * from incremental mount, and the view may be on screen, so with
+   * [ComponentsConfiguration.preciseVisibleBoundsRequests] it releases nothing.
+   */
+  private val mountExcludedOnlyIntent: EmptyVisibleRectIntent
+    get() =
+        if (configuration?.preciseVisibleBoundsRequests == true) {
+          EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY
+        } else {
+          EmptyVisibleRectIntent.UNSPECIFIED
+        }
+
+  @UiThread
+  internal fun mountComponent(
+      currentVisibleArea: Rect?,
+      processVisibilityOutputs: Boolean,
+      reason: VisibilityChangeReason,
+      emptyVisibleRectIntent: EmptyVisibleRectIntent = EmptyVisibleRectIntent.UNSPECIFIED,
+  ) {
     assertMainThread()
 
+    if (
+        configuration?.preciseVisibleBoundsRequests == true &&
+            carriesViewport(currentVisibleArea, emptyVisibleRectIntent)
+    ) {
+      // Requests still queued, from this mount or an earlier one, are older than this one. Applied
+      // after it, their rects would undo it, e.g. unmount what is now on screen, or mount items
+      // again after a detach.
+      reentrantMounts?.removeAll { queued -> queued.currentVisibleArea != null }
+    }
+
     if (isMounting) {
-      collectReentrantMount(ReentrantMount(currentVisibleArea, processVisibilityOutputs))
+      collectReentrantMount(
+          ReentrantMount(
+              currentVisibleArea,
+              processVisibilityOutputs,
+              reason,
+              emptyVisibleRectIntent,
+          ),
+      )
       return
     }
 
-    maybeMountOrNotifyVisibleBoundsChange(currentVisibleArea, processVisibilityOutputs)
+    maybeMountOrNotifyVisibleBoundsChange(
+        currentVisibleArea,
+        processVisibilityOutputs,
+        reason,
+        emptyVisibleRectIntent,
+    )
 
     consumeReentrantMounts()
   }
@@ -399,8 +546,11 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     previousMountBounds.setEmpty()
   }
 
-  /** Deprecated: Consider subscribing the BaseMountingView to a LithoLifecycleOwner instead. */
-  @Deprecated("")
+  /**
+   * Deprecated: Consider subscribing the ComponentTree to a [LithoVisibilityEventsController]
+   * instead.
+   */
+  @Deprecated("Subscribe the ComponentTree to a LithoVisibilityEventsController instead.")
   fun unmountAllItems() {
     mountState.unmountAllItems()
     lithoHostListenerCoordinator = null
@@ -424,25 +574,78 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   }
 
   private fun consumeReentrantMounts() {
-    if (reentrantMounts != null) {
+    // Not when it is empty: the copy below would allocate on every mount.
+    if (!reentrantMounts.isNullOrEmpty()) {
+      @Suppress("TYPE_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
       val requests: Deque<ReentrantMount> = ArrayDeque(reentrantMounts)
       requireNotNull(reentrantMounts).clear()
 
       while (!requests.isEmpty()) {
         val request = requireNotNull(requests.pollFirst())
-        setMountStateDirty()
-        mount(request.currentVisibleArea, request.processVisibilityOutputs)
+        if (configuration?.preciseVisibleBoundsRequests == true) {
+          // The path the request takes when it does not arrive during a mount, so that its rect is
+          // applied also when the tree did not change, which a mount alone would skip. A request
+          // that this replay queues waits for the next mountComponent.
+          if (willRemountCurrentTree()) {
+            setMountStateDirty()
+          }
+          maybeMountOrNotifyVisibleBoundsChange(
+              request.currentVisibleArea,
+              request.processVisibilityOutputs,
+              request.reason,
+              request.emptyVisibleRectIntent,
+          )
+        } else {
+          setMountStateDirty()
+          mount(
+              request.currentVisibleArea,
+              request.processVisibilityOutputs,
+              request.reason,
+              emptyVisibleRectIntent = request.emptyVisibleRectIntent,
+          )
+        }
       }
     }
   }
 
+  private fun willRemountCurrentTree(): Boolean {
+    val layoutState = currentLayoutState ?: return true
+    return mountState.willRemountWith(layoutState.toRenderTree())
+  }
+
+  /**
+   * Whether a request says where the viewport is: any rect, where an empty one says that nothing is
+   * visible, as a detach's does. The request for the excluded items says nothing about the
+   * viewport: its empty rect only means "mount nothing new".
+   */
+  private fun carriesViewport(
+      visibleRect: Rect?,
+      emptyVisibleRectIntent: EmptyVisibleRectIntent,
+  ): Boolean =
+      visibleRect != null && emptyVisibleRectIntent != EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY
+
   private fun maybeMountOrNotifyVisibleBoundsChange(
       actualVisibleRect: Rect?,
-      requestVisibilityEvents: Boolean
+      requestVisibilityEvents: Boolean,
+      reason: VisibilityChangeReason,
+      emptyVisibleRectIntent: EmptyVisibleRectIntent = EmptyVisibleRectIntent.UNSPECIFIED,
   ) {
     val layoutState = currentLayoutState ?: return
 
-    if (shouldPauseMountingWithVisibilityHintFalse()) {
+    if (isMountingPaused(actualVisibleRect)) {
+      return
+    }
+
+    // A mount of the excluded items only (a list's bind or a premount registration) has nothing to
+    // do on an unchanged tree: those items are mounted already. Returning before anything is
+    // recorded keeps the last
+    // visible rect, so a later detach still unmounts.
+    if (
+        emptyVisibleRectIntent == EmptyVisibleRectIntent.MOUNT_EXCLUDED_ONLY &&
+            actualVisibleRect?.isEmpty != false &&
+            !isMountStateDirty &&
+            !mountStateNeedsRemount()
+    ) {
       return
     }
 
@@ -460,7 +663,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       }
     } else {
       visibleRectToUse = actualVisibleRect
-      processVisibilityOutputs = requestVisibilityEvents
+      processVisibilityOutputs = requestVisibilityEvents && !isInsideLeavingParent()
     }
 
     if (visibleRectToUse == null) {
@@ -468,24 +671,39 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     } else {
       previousMountBounds.set(visibleRectToUse)
     }
+    isVisibilityProcessedForMountBounds = visibleRectToUse != null && processVisibilityOutputs
 
     val needsMount = isMountStateDirty || mountStateNeedsRemount()
     if (visibleRectToUse != null && !needsMount) {
       try {
         isMounting = true
         layoutState.setShouldProcessVisibilityOutputs(processVisibilityOutputs)
-        requireNotNull(mountState.getMountDelegate()).notifyVisibleBoundsChanged(visibleRectToUse)
+        withEmptyVisibleRectIntent(emptyVisibleRectIntent) {
+          requireNotNull(mountState.getMountDelegate())
+              .notifyVisibleBoundsChanged(visibleRectToUse, reason)
+        }
       } finally {
         isMounting = false
       }
     } else {
-      mount(visibleRectToUse, processVisibilityOutputs)
+      mount(
+          visibleRectToUse,
+          processVisibilityOutputs,
+          reason,
+          emptyVisibleRectIntent = emptyVisibleRectIntent,
+      )
     }
   }
 
-  private fun mount(visibleRect: Rect?, shouldProcessVisibilityEvents: Boolean) {
+  private fun mount(
+      visibleRect: Rect?,
+      shouldProcessVisibilityEvents: Boolean,
+      reason: VisibilityChangeReason,
+      isProbe: Boolean = false,
+      emptyVisibleRectIntent: EmptyVisibleRectIntent = EmptyVisibleRectIntent.UNSPECIFIED,
+  ) {
     val layoutState = currentLayoutState ?: return
-    if (shouldPauseMountingWithVisibilityHintFalse()) {
+    if (isMountingPaused(visibleRect)) {
       return
     }
 
@@ -493,38 +711,71 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     try {
       // If this is the first mount, we need to set the hasMounted flag on the TreeState.
 
+      // A probe mounts content the user cannot see, so it must not consume the first mount: that
+      // would suppress the root appear transition the real first mount is supposed to run.
       val mountInfo = mountInfo
-      if (mountInfo != null && !mountInfo.hasMounted) {
+      if (mountInfo != null && !mountInfo.hasMounted && !isProbe) {
         mountInfo.isFirstMount = true
         mountInfo.hasMounted = true
       }
 
       isMounting = true
 
+      val updatedStates = treeState?.consumeMountUpdates() ?: emptySet()
       val renderTree = layoutState.toRenderTree()
+      val dirtyBinders = uiStateReadRecords.getBindersToRebind(updatedStates)
       setupMountExtensions()
       val coordinator = requireNotNull(lithoHostListenerCoordinator)
 
-      val willRemount = mountState.willRemountWith(renderTree)
-      if (!willRemount) {
-        return
+      val treeChanged = mountState.willRemountWith(renderTree)
+      if (treeChanged) {
+        val onBeforeMountResult = onBeforeMount()
+
+        layoutState.setShouldProcessVisibilityOutputs(
+            shouldProcessVisibilityEvents && !isInsideLeavingParent(),
+        )
+
+        withEmptyVisibleRectIntent(emptyVisibleRectIntent) {
+          coordinator.beforeMount(layoutState, visibleRect)
+          updateNestedTreeBounds(layoutState)
+
+          mountState.mount(renderTree, dirtyBinders, reason)
+        }
+        incrementComponentMountCount()
+        drawDebugOverlay(this, layoutState.componentTreeId)
+
+        onAfterMount(onBeforeMountResult)
+
+        // Dispatch post-mount attributes for phase logging correlation
+        DebugEventDispatcher.dispatch(
+            type = LithoDebugEvent.MountEnd,
+            renderStateId = { layoutState.componentTreeId.toString() },
+        ) { attrs ->
+          attrs[LithoDebugEventAttributes.LayoutVersion] = layoutState.version
+          mountState.mountStats?.let { stats ->
+            attrs[LithoDebugEventAttributes.SummaryByComponent] =
+                formatMountSummaryByComponent(stats.summaryByComponent)
+          }
+        }
+
+        val treeState = this.treeState
+        if (isMountStateDirty && treeState != null) {
+          layoutState.recordRenderData()
+          treeState.recordRenderData(layoutState)
+        }
+      } else if (dirtyBinders.isNotEmpty()) {
+        // Fast path: tree is unchanged, only specific binders need rebinding.
+        // Use targeted O(K) rebindBinders instead of O(N) mount traversal.
+        val groupedBinders = mutableLongObjectMapOf<MutableScatterSet<BinderId>>()
+        dirtyBinders.forEach { binderId ->
+          groupedBinders.getOrPut(binderId.renderUnitId) { mutableScatterSetOf() }.add(binderId)
+        }
+        @Suppress("UNCHECKED_CAST")
+        mountState.rebindBinders(groupedBinders as LongObjectMap<ScatterSet<BinderId>>)
       }
-      val onBeforeMountResult = onBeforeMount()
-
-      layoutState.setShouldProcessVisibilityOutputs(shouldProcessVisibilityEvents)
-
-      coordinator.beforeMount(layoutState, visibleRect)
-
-      mountState.mount(renderTree)
-      incrementComponentMountCount()
-      drawDebugOverlay(this, layoutState.componentTreeId)
-
-      onAfterMount(onBeforeMountResult)
-
-      val treeState = this.treeState
-      if (isMountStateDirty && treeState != null) {
-        layoutState.recordRenderData()
-        treeState.recordRenderData(layoutState)
+      val dirtyHosts = uiStateReadRecords.getContentIdsToInvalidate(updatedStates)
+      if (dirtyHosts.isNotEmpty()) {
+        mountState.invalidateHosts(dirtyHosts)
       }
     } catch (e: Exception) {
       throw wrapWithMetadata(this, e)
@@ -536,6 +787,53 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
         onDirtyMountComplete()
       }
     }
+  }
+
+  /**
+   * Runs [pass] with [emptyVisibleRectIntent] set on this tree's incremental mount, and sets it
+   * back to [EmptyVisibleRectIntent.UNSPECIFIED] when [pass] ends, also when the pass returns early
+   * or throws: an intent never outlives the pass it was given for.
+   */
+  private inline fun withEmptyVisibleRectIntent(
+      emptyVisibleRectIntent: EmptyVisibleRectIntent,
+      pass: () -> Unit,
+  ) {
+    val coordinator = lithoHostListenerCoordinator
+    if (coordinator == null || emptyVisibleRectIntent == EmptyVisibleRectIntent.UNSPECIFIED) {
+      pass()
+      return
+    }
+    coordinator.setEmptyVisibleRectIntent(emptyVisibleRectIntent)
+    try {
+      pass()
+    } finally {
+      coordinator.setEmptyVisibleRectIntent(EmptyVisibleRectIntent.UNSPECIFIED)
+    }
+  }
+
+  /**
+   * Rebinds binders and invalidates hosts that read [dirtyStates]; returns true if anything was
+   * applied.
+   */
+  @Suppress("UNCHECKED_CAST")
+  fun applyChanges(dirtyStates: Set<StateId>): Boolean {
+    val binders = uiStateReadRecords.getBindersToRebind(dirtyStates)
+    val dirtyHosts = uiStateReadRecords.getContentIdsToInvalidate(dirtyStates)
+    if (binders.isEmpty() && dirtyHosts.isEmpty()) {
+      return false
+    }
+
+    if (binders.isNotEmpty()) {
+      val dirtyBinders = mutableLongObjectMapOf<MutableScatterSet<BinderId>>()
+      binders.forEach { binderId ->
+        dirtyBinders.getOrPut(binderId.renderUnitId) { mutableScatterSetOf() }.add(binderId)
+      }
+      mountState.rebindBinders(dirtyBinders as LongObjectMap<ScatterSet<BinderId>>)
+    }
+    if (dirtyHosts.isNotEmpty()) {
+      mountState.invalidateHosts(dirtyHosts)
+    }
+    return true
   }
 
   /**
@@ -554,13 +852,122 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    * @param fromOnBeforeMount this is whatever was returned by the onBeforMount call. The default is
    *   null.
    */
-  open fun onAfterMount(fromOnBeforeMount: Any?) {}
+  open fun onAfterMount(fromOnBeforeMount: Any?) = Unit
 
   // We pause mounting while the visibility hint is set to false, because the visible rect of
   // the BaseMountingView is not consistent with what's currently on screen.
   private fun shouldPauseMountingWithVisibilityHintFalse(): Boolean {
     return (pauseMountingWhileVisibilityHintFalse && hasVisibilityHint && !visibilityHintIsVisible)
   }
+
+  /**
+   * Marks this view as leaving its parent while the parent still draws it, e.g. a list item that
+   * animates out after it was removed. Until the matching [finishLeavingParent]:
+   * - this view and every [BaseMountingView] inside it get their invisible events now, as if they
+   *   were detached;
+   * - they keep mounting what comes into view, so the exit draws in full, but dispatch no
+   *   visibility events, including views attached inside it later, e.g. by a nested list that
+   *   scrolls;
+   * - starts can overlap, e.g. a nested item and the item around it both leaving: the view stays
+   *   paused until every start has its finish.
+   *
+   * Main thread only.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  fun startLeavingParent() {
+    assertMainThread()
+    leavingParentCount++
+    leavingParentCountInAllViews++
+    if (leavingParentCount == 1) {
+      clearVisibilityItemsInside()
+    }
+  }
+
+  /**
+   * Ends one [startLeavingParent]. Once every start has its finish, the view dispatches visibility
+   * events again from its next visible-bounds change. Throws if no start is unfinished.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  fun finishLeavingParent() {
+    assertMainThread()
+    check(leavingParentCount > 0) {
+      "finishLeavingParent() without a matching startLeavingParent()"
+    }
+    leavingParentCount--
+    leavingParentCountInAllViews--
+  }
+
+  private fun isInsideLeavingParent(): Boolean {
+    if (leavingParentCountInAllViews == 0) {
+      return false
+    }
+    var current: ViewParent? = this
+    while (current is View) {
+      if (current is BaseMountingView && current.leavingParentCount > 0) {
+        return true
+      }
+      current = current.parent
+    }
+    return false
+  }
+
+  // Invisible events can end the exit that started here, so stop once it has finished.
+  private fun clearVisibilityItemsInside() {
+    for (mountingView in mountingViewsInside(this)) {
+      if (leavingParentCount == 0) {
+        return
+      }
+      mountingView.clearVisibilityItems(VisibilityChangeReason.ANIMATION)
+    }
+  }
+
+  /**
+   * Whether a mount pass for [visibleRect] waits: while the visibility hint is false, or while
+   * [isHiddenUnderShownRoot] unless the pass can only unmount. A pass skipped while hidden is run
+   * once by [onVisibilityAggregated] when the view is shown; any pass that runs with a non-empty
+   * rect makes that catch-up unnecessary.
+   */
+  private fun isMountingPaused(visibleRect: Rect?): Boolean {
+    if (shouldPauseMountingWithVisibilityHintFalse()) {
+      return true
+    }
+    if (!isHiddenUnderShownRoot()) {
+      if (visibleRect?.isEmpty != true) {
+        hasPendingCatchUp = false
+      }
+      return false
+    }
+    if (canOnlyUnmount(visibleRect)) {
+      return false
+    }
+    hasPendingCatchUp = true
+    return true
+  }
+
+  /**
+   * With the per-tree [ComponentsConfiguration.pauseMountingWhileHidden], whether this attached
+   * view or an ancestor is not visible while the window's root view is. It is computed at each pass
+   * and not stored, so a hidden root view, as in a stopped Activity, never pauses mounting, and a
+   * view shown again mounts at its next pass even without [onVisibilityAggregated]. The visibility
+   * hint and the visibility items are left as they are: content that stays visible gets no new
+   * `onVisible`, and replaced content gets `onInvisible` at the catch-up mount. Before API 24
+   * nothing reports the view shown again, so it never counts as hidden there.
+   */
+  private fun isHiddenUnderShownRoot(): Boolean =
+      configuration?.pauseMountingWhileHidden == true &&
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+          isAttachedToWindow &&
+          !isShown &&
+          rootView.isShown
+
+  /**
+   * Whether a pass for [visibleRect] can only unmount: an empty rect, with incremental mount on and
+   * no output excluded from it.
+   */
+  private fun canOnlyUnmount(visibleRect: Rect?): Boolean =
+      visibleRect?.isEmpty == true &&
+          isIncrementalMountEnabled &&
+          currentLayoutState?.hasComponentsExcludedFromIncrementalMount != true
 
   /**
    * Dispatch a visibility events to all the components hosted in this BaseMountingView.
@@ -575,7 +982,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    *   VisibleEvent.class, InvisibleEvent.class, FocusedVisibleEvent.class,
    *   UnfocusedVisibleEvent.class, FullImpressionVisibleEvent.class.
    */
-  @Deprecated("")
+  @Deprecated("Experimental: only valid when incremental mount is disabled. Avoid new usages.")
   fun dispatchVisibilityEvent(visibilityEventType: Class<*>?) {
     check(!isIncrementalMountEnabled) {
       ("dispatchVisibilityEvent - " +
@@ -598,7 +1005,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
   private fun dispatchVisibilityEvent(
       visibilityOutput: VisibilityOutput,
-      visibilityEventType: Class<*>
+      visibilityEventType: Class<*>,
   ) {
     val content =
         if (visibilityOutput.hasMountableContent)
@@ -606,23 +1013,40 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
         else null
     if (visibilityEventType == VisibleEvent::class.java) {
       if (visibilityOutput.onVisible != null) {
-        dispatchOnVisible(requireNotNull(visibilityOutput.onVisible).callback, content)
+        dispatchOnVisible(
+            requireNotNull(visibilityOutput.onVisible).callback,
+            content,
+            VisibilityChangeReason.UNKNOWN,
+        )
       }
     } else if (visibilityEventType == InvisibleEvent::class.java) {
       if (visibilityOutput.onInvisible != null) {
-        dispatchOnInvisible(requireNotNull(visibilityOutput.onInvisible).callback)
+        dispatchOnInvisible(
+            requireNotNull(visibilityOutput.onInvisible).callback,
+            VisibilityChangeReason.UNKNOWN,
+        )
       }
     } else if (visibilityEventType == FocusedVisibleEvent::class.java) {
       if (visibilityOutput.onFocusedVisible != null) {
-        dispatchOnFocused(requireNotNull(visibilityOutput.onFocusedVisible).callback)
+        dispatchOnFocused(
+            requireNotNull(visibilityOutput.onFocusedVisible).callback,
+            VisibilityChangeReason.UNKNOWN,
+        )
       }
     } else if (visibilityEventType == UnfocusedVisibleEvent::class.java) {
       if (visibilityOutput.onUnfocusedVisible != null) {
-        dispatchOnUnfocused(requireNotNull(visibilityOutput.onUnfocusedVisible).callback)
+        dispatchOnUnfocused(
+            requireNotNull(visibilityOutput.onUnfocusedVisible).callback,
+            VisibilityChangeReason.UNKNOWN,
+        )
       }
     } else if (visibilityEventType == FullImpressionVisibleEvent::class.java) {
       if (visibilityOutput.onFullImpression != null) {
-        dispatchOnFullImpression(requireNotNull(visibilityOutput.onFullImpression).callback)
+        dispatchOnFullImpression(
+            requireNotNull(visibilityOutput.onFullImpression).callback,
+            content,
+            VisibilityChangeReason.UNKNOWN,
+        )
       }
     }
   }
@@ -650,22 +1074,38 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
             toDebugString(this) +
             ", component=" +
             (if (hasTree) treeName else null))
-    emitMessage(ComponentsReporter.LogLevel.FATAL, REENTRANT_MOUNTS_EXCEED_MAX_ATTEMPTS, message)
+    // Changed from FATAL to ERROR to prevent crashes during DebugInfoReporter migration
+    ErrorReporter.report(LogLevel.ERROR, REENTRANT_MOUNTS_EXCEED_MAX_ATTEMPTS, message)
   }
 
-  override fun notifyVisibleBoundsChanged() {
+  override fun notifyVisibleBoundsChanged(reason: VisibilityChangeReason) {
     if (currentLayoutState == null) {
       return
     }
 
-    trace("BaseMountingView.notifyVisibleBoundsChanged") { notifyVisibleBoundsChanged(null) }
+    trace("mount.notifyVisibleBoundsChanged") { notifyVisibleBoundsChanged(null, reason) }
   }
 
   override fun onRegisterForPremount(frameTimeMs: Long?) {
     val config = configuration
-    if (config != null && config.useIncrementalMountGapWorker) {
-      trace("BaseMountingView::onRegisterForPremount") {
-        mount(Rect(), false)
+    if (config != null && config.gapWorkerMode != GapWorkerMode.OFF) {
+      // Premounting mounts outside the paused passes, so it waits until the view is shown.
+      if (isHiddenUnderShownRoot()) {
+        hasPendingPremountRegistration = true
+        hasPendingCatchUp = true
+        return
+      }
+      trace(
+          {
+            "mount.onRegisterForPremount[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+          },
+      ) {
+        mount(
+            Rect(),
+            false,
+            VisibilityChangeReason.MOUNT,
+            emptyVisibleRectIntent = mountExcludedOnlyIntent,
+        )
         onRegisterForPremount(mountState, frameTimeMs)
       }
     }
@@ -673,8 +1113,15 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
   override fun onUnregisterForPremount() {
     val config = configuration
-    if (config != null && config.useIncrementalMountGapWorker) {
-      trace("BaseMountingView::onUnregisterForPremount") { onUnregisterForPremount(mountState) }
+    if (config != null && config.gapWorkerMode != GapWorkerMode.OFF) {
+      hasPendingPremountRegistration = false
+      trace(
+          {
+            "mount.onUnregisterForPremount[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+          },
+      ) {
+        onUnregisterForPremount(mountState)
+      }
     }
   }
 
@@ -693,12 +1140,14 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   }
 
   @UiThread
-  fun notifyVisibleBoundsChanged(rect: Rect?) {
+  fun notifyVisibleBoundsChanged(
+      rect: Rect?,
+      reason: VisibilityChangeReason,
+  ) {
     assertMainThread()
 
     val config = configuration
-    val mountWhenAttachAndDetach = (config != null) && config.enableFixForIM
-    if (!hasTree || (mountWhenAttachAndDetach && rect == previousMountBounds)) {
+    if (!hasTree || (unmountsOnDetach && rect == previousMountBounds)) {
       return
     }
 
@@ -714,6 +1163,13 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       val actualVisibleRect = Rect()
       areBoundsVisible = getLocalVisibleRect(actualVisibleRect)
       visibleRectToUse = actualVisibleRect
+      if (
+          areBoundsVisible &&
+              config?.skipMountWhenFullyShownAndMounted == true &&
+              isFullyShownAndMounted(actualVisibleRect)
+      ) {
+        return
+      }
     } else {
       // Since we don't have a reliable way to determine if the current view is visible or not, we
       // have to use an empty rect to unmount all components.
@@ -721,18 +1177,32 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       visibleRectToUse = Rect(rect)
     }
 
-    if (areBoundsVisible ||
-        (mountWhenAttachAndDetach && (rect != null && rect.isEmpty)) ||
-        hasComponentsExcludedFromIncrementalMount(
-            currentLayoutState) // It might not be yet visible but animating from 0
-        // height/width in
-        // which case we still
-        // need to mount them to trigger animation.
-        ||
-        animatingRootBoundsFromZero(visibleRectToUse)) {
-      mountComponent(visibleRectToUse, true)
+    if (
+        areBoundsVisible ||
+            (unmountsOnDetach && (rect != null && rect.isEmpty)) ||
+            hasComponentsExcludedFromIncrementalMount(currentLayoutState) ||
+            shouldMountForRootBoundsAnimation(visibleRectToUse) ||
+            reflowWaitingOnAnEmptyMount(visibleRectToUse)
+    ) {
+      mountComponent(visibleRectToUse, true, reason)
     }
   }
+
+  /**
+   * Whether [visibleRect] covers all of this view and the last mount already processed exactly that
+   * rect, so mounting again can't mount, unmount or dispatch anything. A visibility transformer can
+   * redefine the bounds without the view moving, so a view with one is never skipped.
+   */
+  private fun isFullyShownAndMounted(visibleRect: Rect): Boolean =
+      !visibleRect.isEmpty &&
+          visibleRect.left == 0 &&
+          visibleRect.top == 0 &&
+          visibleRect.right == width &&
+          visibleRect.bottom == height &&
+          visibleRect == previousMountBounds &&
+          isVisibilityProcessedForMountBounds &&
+          configuration?.visibilityBoundsTransformer == null &&
+          !mountStateNeedsRemount()
 
   // This is used to detect if the rect is visible or not, more details could be found at here:
   // https://developer.android.com/reference/android/view/View#getLocalVisibleRect(android.graphics.Rect)
@@ -754,8 +1224,9 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       return false
     }
 
-    if ((rect.left >= width && rect.right > width) ||
-        (rect.top >= height && rect.bottom > height)) {
+    if (
+        (rect.left >= width && rect.right > width) || (rect.top >= height && rect.bottom > height)
+    ) {
       // It means the view is outside of right or bottom of the screen.
       return false
     }
@@ -763,22 +1234,54 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     return true
   }
 
-  private fun animatingRootBoundsFromZero(currentVisibleArea: Rect): Boolean {
-    val layoutState = currentLayoutState
-
-    return (hasTree && !hasMountedAtLeastOnce()) &&
-        layoutState != null &&
-        ((layoutState.rootHeightAnimation != null && currentVisibleArea.height() == 0) ||
-            (layoutState.rootWidthAnimation != null && currentVisibleArea.width() == 0))
+  /**
+   * Whether to mount though nothing is visible, because only the mount starts a root bounds
+   * animation: a legacy root appearing from 0, or a root `Style.transition` whose size measure is
+   * holding (see [getInitialAnimatedMountingViewDimension]), which can be empty or offscreen.
+   */
+  private fun shouldMountForRootBoundsAnimation(currentVisibleArea: Rect): Boolean {
+    val layoutState = currentLayoutState ?: return false
+    if (!hasMountedAtLeastOnce()) {
+      return (layoutState.rootHeightAnimation != null && currentVisibleArea.height() == 0) ||
+          (layoutState.rootWidthAnimation != null && currentVisibleArea.width() == 0)
+    }
+    return isMountStateDirty &&
+        (styleTransitionWillAnimateRootSize(layoutState, StyleTransitionProperty.HEIGHT) ||
+            styleTransitionWillAnimateRootSize(layoutState, StyleTransitionProperty.WIDTH))
   }
 
+  private fun styleTransitionWillAnimateRootSize(
+      layoutState: LayoutState,
+      property: StyleTransitionProperty,
+  ): Boolean =
+      ComponentsConfiguration.enableStyleTransitionRootSizeHold &&
+          lithoHostListenerCoordinator?.styleTransitionWillAnimateRootSize(layoutState, property) ==
+              true
+
+  /**
+   * Whether to mount though nothing is visible, because a reflow animation in a layout not yet
+   * mounted waits on that mount: to retarget towards a new size, to seed a container's entrance, or
+   * to report its size. The animated size may be what leaves nothing visible.
+   */
+  private fun reflowWaitingOnAnEmptyMount(currentVisibleArea: Rect): Boolean =
+      currentVisibleArea.isEmpty &&
+          (isMountStateDirty || mountStateNeedsRemount()) &&
+          currentLayoutState?.let { StyleTransitionsExtension.hasUnsettledReflow(it) } == true
+
   @VisibleForTesting
-  fun processVisibilityOutputs(currentVisibleArea: Rect?) {
-    if (currentLayoutState == null || !isVisibilityProcessingEnabled) {
+  fun processVisibilityOutputs(
+      currentVisibleArea: Rect?,
+      reason: VisibilityChangeReason,
+  ) {
+    if (currentLayoutState == null || !isVisibilityProcessingEnabled || isInsideLeavingParent()) {
       return
     }
 
-    trace("BaseMountingView.processVisibilityOutputs") {
+    trace(
+        {
+          "BaseMountingView.processVisibilityOutputs[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+        },
+    ) {
       val layoutState = currentLayoutState
 
       if (layoutState == null) {
@@ -789,17 +1292,25 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       layoutState.setShouldProcessVisibilityOutputs(true)
 
       lithoHostListenerCoordinator?.processVisibilityOutputs(
-          requireNotNull(currentVisibleArea), isMountStateDirty)
+          requireNotNull(currentVisibleArea),
+          isMountStateDirty,
+          reason,
+      )
 
       previousMountBounds.set(requireNotNull(currentVisibleArea))
+      isVisibilityProcessedForMountBounds = true
     }
   }
 
   fun mountComponentIfNeeded(): Boolean {
     if (isMountStateDirty || mountStateNeedsRemount()) {
-      trace("BaseMountingView::mountComponentIfNeeded") {
+      trace(
+          {
+            "mount.mountComponentIfNeeded[${currentLayoutState?.rootComponent?.simpleName ?: "Unknown"}]"
+          },
+      ) {
         if (isIncrementalMountEnabled) {
-          notifyVisibleBoundsChanged(null)
+          notifyVisibleBoundsChanged(null, VisibilityChangeReason.MOUNT)
         } else {
           val visibleRect = Rect()
           getLocalVisibleRect(visibleRect)
@@ -819,6 +1330,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
 
       coordinator.enableNestedLithoViewsExtension()
       coordinator.enableTransitions()
+      coordinator.enableStyleTransitions()
 
       if (ComponentsConfiguration.isEndToEndTestRun) {
         coordinator.enableEndToEndTestProcessing()
@@ -833,8 +1345,11 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     if (hasTree) {
       if (isIncrementalMountEnabled) {
         val config = configuration
-        val useGapWorker = config != null && config.useIncrementalMountGapWorker
-        coordinator.enableIncrementalMount(useGapWorker)
+        coordinator.enableIncrementalMount(
+            config?.gapWorkerMode ?: GapWorkerMode.OFF,
+            config?.maxPendingOffscreenReleases,
+            config?.gapWorkerTracksTreeLifecycle == true,
+        )
       } else {
         coordinator.disableIncrementalMount()
       }
@@ -872,9 +1387,15 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   open protected fun resetVisibilityHint() {
     hasVisibilityHint = false
     pauseMountingWhileVisibilityHintFalse = false
+    if (configuration?.resetVisibilityHintOnTreeDetach == true) {
+      visibilityHintIsVisible = false
+    }
   }
 
-  open protected fun setVisibilityHintNonRecursive(isVisible: Boolean) {
+  open protected fun setVisibilityHintNonRecursive(
+      isVisible: Boolean,
+      reason: VisibilityChangeReason,
+  ) {
     assertMainThread()
 
     if (!hasTree) {
@@ -898,19 +1419,21 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     if (isVisible) {
       if (shouldDispatchVisibilityEvent()) {
         if (forceMount) {
-          notifyVisibleBoundsChanged()
-        } else if (getLocalVisibleRect(rect)) {
-          processVisibilityOutputs(rect)
+          notifyVisibleBoundsChanged(reason)
+        }
+        if (getLocalVisibleRect(rect)) {
+          processVisibilityOutputs(rect, reason)
         }
       }
     } else {
       // if false: no-op, doesn't have visible area, is not ready or not attached
-      clearVisibilityItems()
+      clearVisibilityItems(reason)
     }
   }
 
   /**
-   * Deprecated: Consider subscribing the LithoView to a LithoLifecycleOwner instead.
+   * Deprecated: Consider subscribing the ComponentTree to a [LithoVisibilityEventsController]
+   * instead.
    *
    * Call this to tell the LithoView whether it is visible or not. In general, you shouldn't require
    * this as the system will do this for you. However, when a new activity/fragment is added on top
@@ -924,29 +1447,37 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    * @param isVisible if true, this will find the current visible rect and process visibility
    *   outputs using it. If false, any invisible and unfocused events will be called.
    */
-  @Deprecated("")
+  @Deprecated("Subscribe the ComponentTree to a LithoVisibilityEventsController instead.")
   open fun setVisibilityHint(isVisible: Boolean) {
-    setVisibilityHintInternal(isVisible, true)
+    setVisibilityHintInternal(isVisible, true, VisibilityChangeReason.VISIBILITY_HINT)
   }
 
   /**
-   * Marked as @Deprecated. [.setVisibilityHint] should be used instead, which by default does not
-   * process new mount events while the visibility hint is set to false (skipMountingIfNotVisible
-   * should be set to true). This method should only be used to maintain the contract with the
-   * usages of setVisibilityHint before `skipMountingIfNotVisible` was made to default to true. All
-   * usages should be audited and migrated to [ ][.setVisibilityHint].
+   * Deprecated: Consider subscribing the ComponentTree to a [LithoVisibilityEventsController]
+   * instead.
+   *
+   * This method only maintains the contract with usages of setVisibilityHint from before
+   * `skipMountingIfNotVisible` defaulted to true.
    */
-  @Deprecated("")
+  @Deprecated("Subscribe the ComponentTree to a LithoVisibilityEventsController instead.")
   open fun setVisibilityHint(isVisible: Boolean, skipMountingIfNotVisible: Boolean) {
     if (this.skipMountingIfNotVisible) {
       setVisibilityHint(isVisible)
       return
     }
 
-    setVisibilityHintInternal(isVisible, skipMountingIfNotVisible)
+    setVisibilityHintInternal(
+        isVisible,
+        skipMountingIfNotVisible,
+        VisibilityChangeReason.VISIBILITY_HINT,
+    )
   }
 
-  private fun setVisibilityHintInternal(isVisible: Boolean, skipMountingIfNotVisible: Boolean) {
+  internal fun setVisibilityHintInternal(
+      isVisible: Boolean,
+      skipMountingIfNotVisible: Boolean,
+      reason: VisibilityChangeReason,
+  ) {
     assertMainThread()
     if (!hasTree) {
       return
@@ -965,21 +1496,23 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     if (isVisible) {
       if (shouldDispatchVisibilityEvent()) {
         if (forceMount) {
-          notifyVisibleBoundsChanged()
-        } else if (getLocalVisibleRect(rect)) {
-          processVisibilityOutputs(rect)
+          notifyVisibleBoundsChanged(reason)
+        }
+        if (getLocalVisibleRect(rect)) {
+          processVisibilityOutputs(rect, reason)
         }
         recursivelySetVisibleHint(true, skipMountingIfNotVisible)
       }
     } else {
       // if false: no-op, doesn't have visible area, is not ready or not attached
       recursivelySetVisibleHint(false, skipMountingIfNotVisible)
-      clearVisibilityItems()
+      clearVisibilityItems(reason)
     }
   }
 
-  private fun clearVisibilityItems() {
-    lithoHostListenerCoordinator?.clearVisibilityItems()
+  private fun clearVisibilityItems(reason: VisibilityChangeReason) {
+    lithoHostListenerCoordinator?.clearVisibilityItems(reason)
+    isVisibilityProcessedForMountBounds = false
   }
 
   /** This should be called when setting a null component tree to the litho view. */
@@ -994,10 +1527,10 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    *
    * @return True if LithoView is attached and we need to invoke IM or dispatch visibility event.
    */
-  private fun shouldDispatchVisibilityEvent(): Boolean {
-    val config = configuration
-    return !(config != null && config.enableFixForIM && !isAttached)
-  }
+  private fun shouldDispatchVisibilityEvent(): Boolean = !(unmountsOnDetach && !isAttached)
+
+  private val unmountsOnDetach: Boolean
+    get() = (configuration?.unmountOnDetach ?: UnmountOnDetach.Never) != UnmountOnDetach.Never
 
   /**
    * @return the width value that that the MountingView should be animating from. If this returns
@@ -1007,11 +1540,15 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   @ThreadConfined(ThreadConfined.UI)
   fun getInitialAnimatedMountingViewWidth(
       currentAnimatedWidth: Int,
-      hasNewComponentTree: Boolean
+      hasNewComponentTree: Boolean,
   ): Int {
     val transition = currentLayoutState?.rootWidthAnimation
     return getInitialAnimatedMountingViewDimension(
-        currentAnimatedWidth, hasNewComponentTree, transition, AnimatedProperties.WIDTH)
+        currentAnimatedWidth,
+        hasNewComponentTree,
+        transition,
+        StyleTransitionProperty.WIDTH,
+    )
   }
 
   /**
@@ -1022,26 +1559,37 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   @ThreadConfined(ThreadConfined.UI)
   fun getInitialAnimatedMountingViewHeight(
       currentAnimatedHeight: Int,
-      hasNewComponentTree: Boolean
+      hasNewComponentTree: Boolean,
   ): Int {
     val transition = currentLayoutState?.rootHeightAnimation
     return getInitialAnimatedMountingViewDimension(
-        currentAnimatedHeight, hasNewComponentTree, transition, AnimatedProperties.HEIGHT)
+        currentAnimatedHeight,
+        hasNewComponentTree,
+        transition,
+        StyleTransitionProperty.HEIGHT,
+    )
   }
 
   private fun getInitialAnimatedMountingViewDimension(
       currentAnimatedDimension: Int,
       hasNewComponentTree: Boolean,
       rootBoundsTransition: RootBoundsTransition?,
-      property: AnimatedProperty
+      property: StyleTransitionProperty,
   ): Int {
-    if (rootBoundsTransition == null) {
+    val layoutState = currentLayoutState ?: return SIZE_UNSET
+    if (
+        rootBoundsTransition == null && !styleTransitionWillAnimateRootSize(layoutState, property)
+    ) {
       return SIZE_UNSET
     }
     val hasMounted = hasMountedAtLeastOnce()
-    if (!hasMounted && rootBoundsTransition.appearTransition != null) {
+    val appearTransition = rootBoundsTransition?.appearTransition
+    if (!hasMounted && appearTransition != null) {
       return Transition.getRootAppearFromValue(
-              rootBoundsTransition.appearTransition, requireNotNull(currentLayoutState), property)
+              appearTransition,
+              layoutState,
+              property.animatedProperty,
+          )
           .toInt()
     }
 
@@ -1058,6 +1606,44 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
       val mountingView = childMountingViews[i]
       mountingView.setVisibilityHint(isVisible, skipMountingIfNotVisible)
     }
+  }
+
+  override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+    mountForFocusSearchIfNeeded()
+    super.addFocusables(views, direction, focusableMode)
+  }
+
+  /**
+   * A parent may lay this view out beyond its own bounds and then ask what focusables it holds --
+   * RecyclerView does exactly that to answer a focus search that runs off the edge of a list.
+   * Incremental mount keys off [getLocalVisibleRect], so in that state nothing is mounted and we
+   * would answer "none", dropping the content out of the focus order entirely. Mount for the query
+   * instead. Visibility events are deliberately not processed: the content is laid out, not seen.
+   *
+   * This is a probe, not a display, so it goes to [mount] rather than [mountComponent]: it must
+   * record nothing about having been seen. In particular [previousMountBounds] has to keep reading
+   * empty. Both [onOffsetOrTranslationChange] and `IncrementalMountUtils` treat bounds that match
+   * the view's full size as "fully visible and already completely mounted" and would then skip the
+   * pass that dispatches the visible event, losing the impression for a card the user does go on to
+   * see.
+   */
+  private fun mountForFocusSearchIfNeeded() {
+    // Whether content is mounted is asked of the mount state rather than of previousMountBounds,
+    // which a probe leaves empty. Only the root host survives an incremental unmount, so anything
+    // above it means the focus search already has real content to walk.
+    if (!hasTree || width <= 0 || height <= 0 || mountState.getMountItemCount() > 1) {
+      return
+    }
+    // mountComponent's guards are skipped along with its bookkeeping, so re-check the two that
+    // matter: a reentrant mount would be dropped rather than queued, and under transient state the
+    // whole view is mounted already.
+    if (isMounting || (transientStateCount > 0 && isIncrementalMountEnabled)) {
+      return
+    }
+    mount(Rect(0, 0, width, height), false, VisibilityChangeReason.MOUNT, isProbe = true)
+    // Draining is mountComponent's job, and nothing else on this path does it: a mount collected
+    // while the probe held isMounting would otherwise sit queued until the next mountComponent.
+    consumeReentrantMounts()
   }
 
   override fun offsetTopAndBottom(offset: Int) {
@@ -1091,7 +1677,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
   }
 
   private fun onOffsetOrTranslationChange() {
-    if (!hasTree || parent !is View) {
+    if (!hasTree || parent !is View || IncrementalMountUtils.skipMountOnLayoutDuringScroll) {
       return
     }
 
@@ -1106,34 +1692,125 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     val right = right + translationX
     val previousRect = previousMountBounds
 
-    // Since we could have customized visible bounds, which means we should still run visibility
-    // extension to see if there's any visibility event to dispatch and cannot simply early return
-    // due to fully visible.
-    val configuration = configuration
-    val hasVisibilityBoundsTransformer = configuration?.visibilityBoundsTransformer != null
-
-    if (left >= 0 &&
-        top >= 0 &&
-        right <= parentWidth &&
-        bottom <= parentHeight &&
-        previousRect.left >= 0 &&
-        previousRect.top >= 0 &&
-        previousRect.right <= parentWidth &&
-        previousRect.bottom <= parentHeight &&
-        previousRect.width() == width &&
-        previousRect.height() == height &&
-        !hasVisibilityBoundsTransformer) {
-      // View is fully visible, and has already been completely mounted.
-      return
+    if (
+        left >= 0 &&
+            top >= 0 &&
+            right <= parentWidth &&
+            bottom <= parentHeight &&
+            previousRect.left >= 0 &&
+            previousRect.top >= 0 &&
+            previousRect.right <= parentWidth &&
+            previousRect.bottom <= parentHeight &&
+            previousRect.width() == width &&
+            previousRect.height() == height
+    ) {
+      if (isTransformStillWholeOrCovered()) {
+        // View is fully visible, and has already been completely mounted.
+        return
+      }
+      if (canSkipMount()) {
+        lastVisibilityReason = VisibilityChangeReason.SCROLL
+        try {
+          isMounting = true
+          processVisibilityOutputs(Rect(previousRect), VisibilityChangeReason.SCROLL)
+        } finally {
+          isMounting = false
+        }
+        consumeReentrantMounts()
+        return
+      }
     }
 
     val rect = Rect()
-    if (!getLocalVisibleRect(rect)) {
-      // View is not visible at all, nothing to do.
+    val parentCachedRect =
+        if (VisibilityExtensionConfigs.isCachedParentVisibleRectEnabled) {
+          (parent as? CachedVisibleRectProvider)?.cachedLocalVisibleRect
+        } else {
+          null
+        }
+    if (parentCachedRect != null) {
+      rect.set(parentCachedRect)
+      if (!rect.intersect(left, top, right, bottom)) {
+        return
+      }
+      rect.offset(-left, -top)
+    } else if (!getLocalVisibleRect(rect)) {
       return
     }
 
-    notifyVisibleBoundsChanged(rect, true)
+    notifyVisibleBoundsChanged(rect, true, VisibilityChangeReason.SCROLL)
+  }
+
+  /**
+   * Whether the visibility bounds transformer, if any, still leaves all of this view visible or
+   * none of it, as the extension recorded, after a last pass that processed the whole view. The
+   * view can then take the same early return as a view without a transformer. Its nested trees are
+   * left whole or covered with it only while they lie inside it: a parent that doesn't clip its
+   * children shows what lies outside. So a view whose layout places a nested tree outside itself
+   * never skips. For a transformer that doesn't record at every pass, the extension answers false
+   * without running the transform.
+   */
+  private fun isTransformStillWholeOrCovered(): Boolean {
+    if (configuration?.visibilityBoundsTransformer == null) {
+      return true
+    }
+    val extensionState = lithoHostListenerCoordinator?.visibilityExtensionState ?: return false
+    return isVisibilityProcessedOverNestedTrees() &&
+        isVisibleRectStillWholeOrCovered(extensionState, previousMountBounds)
+  }
+
+  /**
+   * Whether a move that leaves this view fully visible can run only the visibility pass, as
+   * [ComponentsConfiguration.skipMountWhenOnlyTransformChanges] allows for a transformer that
+   * records at every pass. Nested trees then get their pass only from this tree's visibility
+   * extension, which doesn't process while visibility processing is off or this view has transient
+   * state. Never while mounting is paused with the visibility hint false: the full pass does
+   * nothing then. Only with incremental mount on, whose full pass also runs the handlers inside the
+   * mount, so a mount that a handler requests runs after the pass either way. With incremental
+   * mount off, the full pass mounts nothing and runs the handlers outside the mount, where they may
+   * release the tree.
+   */
+  private fun canSkipMount(): Boolean {
+    val config = configuration ?: return false
+    return config.skipMountWhenOnlyTransformChanges &&
+        isIncrementalMountEnabled &&
+        config.visibilityBoundsTransformer?.shouldRecordTransformedVisibleRectAtEveryPass() ==
+            true &&
+        isVisibilityProcessingEnabled &&
+        !shouldPauseMountingWithVisibilityHintFalse() &&
+        !hasTransientState() &&
+        isVisibilityProcessedOverNestedTrees() &&
+        !isMounting &&
+        !isMountStateDirty &&
+        !mountStateNeedsRemount()
+  }
+
+  /**
+   * Whether the last pass processed visibility over [previousMountBounds], and every nested tree
+   * lies inside them: a parent that doesn't clip its children shows what lies outside this view.
+   */
+  private fun isVisibilityProcessedOverNestedTrees(): Boolean =
+      isVisibilityProcessedForMountBounds && previousMountBounds.contains(nestedTreeBounds)
+
+  /** Unites the bounds of [layoutState]'s nested trees into [nestedTreeBounds]. */
+  private fun updateNestedTreeBounds(layoutState: LayoutState) {
+    if (
+        configuration
+            ?.visibilityBoundsTransformer
+            ?.shouldRecordTransformedVisibleRectAtEveryPass() != true
+    ) {
+      return
+    }
+    nestedTreeBounds.setEmpty()
+    layoutState.renderUnitIdsWhichHostRenderTrees?.forEach { id ->
+      val node = layoutState.getMountableOutputAt(layoutState.getPositionForId(id))
+      nestedTreeBounds.union(
+          node.absoluteX,
+          node.absoluteY,
+          node.absoluteX + node.bounds.width(),
+          node.absoluteY + node.bounds.height(),
+      )
+    }
   }
 
   val visibilityExtensionState: VisibilityMountExtensionState?
@@ -1162,10 +1839,28 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     super.onVisibilityAggregated(isVisible)
     if (ComponentsConfiguration.defaultInstance.enableCheckVisibilityAggregated) {
       if (isVisible) {
-        setVisibilityHintInternal(isVisible = true, skipMountingIfNotVisible = true)
+        setVisibilityHintInternal(
+            isVisible = true,
+            skipMountingIfNotVisible = true,
+            reason = VisibilityChangeReason.VISIBILITY_HINT,
+        )
       } else {
-        setVisibilityHintInternal(isVisible = false, skipMountingIfNotVisible = true)
+        setVisibilityHintInternal(
+            isVisible = false,
+            skipMountingIfNotVisible = true,
+            reason = VisibilityChangeReason.VISIBILITY_HINT,
+        )
       }
+    }
+    if (isVisible && hasPendingCatchUp && !shouldPauseMountingWithVisibilityHintFalse()) {
+      hasPendingCatchUp = false
+      if (!mountComponentIfNeeded()) {
+        notifyVisibleBoundsChanged(VisibilityChangeReason.VISIBILITY_HINT)
+      }
+    }
+    if (isVisible && hasPendingPremountRegistration && !isHiddenUnderShownRoot()) {
+      hasPendingPremountRegistration = false
+      onRegisterForPremount(drawingTime)
     }
   }
 
@@ -1174,7 +1869,9 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
    */
   private class ReentrantMount(
       val currentVisibleArea: Rect?,
-      val processVisibilityOutputs: Boolean
+      val processVisibilityOutputs: Boolean,
+      val reason: VisibilityChangeReason,
+      val emptyVisibleRectIntent: EmptyVisibleRectIntent,
   )
 
   fun interface OnDirtyMountListener {
@@ -1192,6 +1889,36 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     const val SIZE_UNSET: Int = -1
     private val TAG: String = BaseMountingView::class.java.simpleName
     private val EMPTY_RECT = Rect()
+
+    /**
+     * Sum of [leavingParentCount] over all views. While it is 0, no view can be inside a leaving
+     * one, so [isInsideLeavingParent] answers without walking up the parents. Main thread only.
+     */
+    private var leavingParentCountInAllViews = 0
+
+    /** [startLeavingParent] calls without their [finishLeavingParent], over all views. */
+    @JvmStatic
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @get:VisibleForTesting
+    val unfinishedLeavingParentCount: Int
+      get() = leavingParentCountInAllViews
+
+    private fun mountingViewsInside(root: BaseMountingView): List<BaseMountingView> {
+      val mountingViews = ArrayList<BaseMountingView>()
+      val toVisit = ArrayDeque<View>().apply { add(root) }
+      while (toVisit.isNotEmpty()) {
+        val next = toVisit.removeFirst()
+        if (next is BaseMountingView) {
+          mountingViews.add(next)
+        }
+        if (next is ViewGroup) {
+          for (i in 0 until next.childCount) {
+            toVisit.add(next.getChildAt(i))
+          }
+        }
+      }
+      return mountingViews
+    }
 
     private fun performLayoutOnChildrenIfNecessary(host: ComponentHost) {
       val childCount = host.childCount
@@ -1218,7 +1945,8 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
           // this would conflict with the component's own layout calculations.
           child.measure(
               MeasureSpec.makeMeasureSpec(child.width, MeasureSpec.EXACTLY),
-              MeasureSpec.makeMeasureSpec(child.height, MeasureSpec.EXACTLY))
+              MeasureSpec.makeMeasureSpec(child.height, MeasureSpec.EXACTLY),
+          )
           child.layout(child.left, child.top, child.right, child.bottom)
         }
 
@@ -1229,8 +1957,9 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     }
 
     private fun getDefaultLifecycleOwner(view: View): LifecycleOwner? {
-      return if (ComponentsConfiguration.defaultInstance
-          .enableDefaultLifecycleOwnerAsFragmentOrActivity) {
+      return if (
+          ComponentsConfiguration.defaultInstance.enableDefaultLifecycleOwnerAsFragmentOrActivity
+      ) {
         try {
           FragmentManager.findFragment(view)
         } catch (e: IllegalStateException) {
@@ -1252,7 +1981,7 @@ constructor(context: ComponentContext, attrs: AttributeSet? = null) :
     }
 
     private fun getChildMountingViewsFromCurrentlyMountedItems(
-        mountDelegateTarget: MountDelegateTarget
+        mountDelegateTarget: MountDelegateTarget,
     ): List<BaseMountingView> {
       val childMountingViews = ArrayList<BaseMountingView>()
 

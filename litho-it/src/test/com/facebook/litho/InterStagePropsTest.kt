@@ -16,11 +16,13 @@
 
 package com.facebook.litho
 
+import com.facebook.litho.config.UnmountOnDetach
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.widget.MountSpecInterStagePropsTester
 import com.facebook.litho.widget.SimpleStateUpdateEmulator
 import com.facebook.litho.widget.SimpleStateUpdateEmulatorSpec
+import com.facebook.rendercore.extensions.VisibilityChangeReason
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Before
 import org.junit.Rule
@@ -53,15 +55,16 @@ class InterStagePropsTest {
     // We need to make sure layout happens because which triggers mount and bind together
     testLithoView.attachToWindow()
     val config = testLithoView.lithoView.configuration
-    if (config != null && config.enableFixForIM) {
-      testLithoView.lithoView.notifyVisibleBoundsChanged()
+    if (config != null && config.unmountOnDetach != UnmountOnDetach.Never) {
+      testLithoView.lithoView.notifyVisibleBoundsChanged(VisibilityChangeReason.UNKNOWN)
       assertThat(lifecycleTracker.steps)
           .describedAs("On Bind should be called")
           .containsExactly(
               LifecycleStep.ON_UNBIND,
               LifecycleStep.ON_UNMOUNT,
               LifecycleStep.ON_MOUNT,
-              LifecycleStep.ON_BIND)
+              LifecycleStep.ON_BIND,
+          )
     } else {
       assertThat(lifecycleTracker.steps)
           .describedAs("On Bind should be called")
@@ -108,7 +111,7 @@ class InterStagePropsTest {
 
   private fun createComponent(
       lifecycleTracker: LifecycleTracker,
-      stateUpdater: SimpleStateUpdateEmulatorSpec.Caller
+      stateUpdater: SimpleStateUpdateEmulatorSpec.Caller,
   ): Component =
       Column.create(context)
           .child(MountSpecInterStagePropsTester.create(context).lifecycleTracker(lifecycleTracker))

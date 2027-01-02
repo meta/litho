@@ -17,6 +17,7 @@
 package com.facebook.litho
 
 import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.assertj.LithoViewAssert
 import com.facebook.litho.testing.testrunner.LithoTestRunner
@@ -34,7 +35,7 @@ import org.robolectric.shadows.ShadowLooper
 @LooperMode(LooperMode.Mode.LEGACY)
 @RunWith(LithoTestRunner::class)
 class KStateSkipSameValueTest {
-  @Rule @JvmField val mLithoTestRule = LithoTestRule()
+  @Rule @JvmField val lithoTestRule = LithoTestRule()
 
   @Test
   fun `skip state update if new value is the same as old value during layout`() {
@@ -50,11 +51,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync(true)
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -77,11 +78,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync(null)
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -103,11 +104,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync(Person("Joe"))
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -127,12 +128,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update(true)
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -151,12 +152,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update(null)
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -173,12 +174,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update(Person("Joe"))
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -194,25 +195,24 @@ class KStateSkipSameValueTest {
         renderCount.incrementAndGet()
         val state = useState { false }
 
-        val listener1 =
-            useCached(state) {
-              object : Listener {
-                override fun onTriggerListener() {
-                  state.updateSync(true)
-                }
-              }
+        val listener1 = useCached {
+          object : Listener {
+            override fun onTriggerListener() {
+              state.updateSync(true)
             }
+          }
+        }
 
         useEffect(listener1) {
           listeners.add(listener1)
           onCleanup { listeners.remove(listener1) }
         }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent() }
+    lithoTestRule.render { RootComponent() }
 
     for (i in 0..10) {
       for (listener in listeners) {
@@ -247,7 +247,7 @@ class KStateSkipSameValueTest {
       }
     }
 
-    val lithoView = mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    val lithoView = lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -270,14 +270,15 @@ class KStateSkipSameValueTest {
                 Style.viewTag("clickTag").onClick {
                   state.updateSync(true)
                   state.updateSync(false)
-                }) {
-              child(Text(text = "State is ${state.value}"))
-            }
+                },
+        ) {
+          child(Text(text = "State is ${state.value}"))
+        }
       }
     }
 
-    val lithoView = mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.act(lithoView) { clickOnTag("clickTag") }
+    val lithoView = lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.act(lithoView) { clickOnTag("clickTag") }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -301,11 +302,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync { true }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -328,11 +329,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync { null }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -354,11 +355,11 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.updateSync { Person("Joe") }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -378,12 +379,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update { true }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -401,12 +402,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update { null }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -423,12 +424,12 @@ class KStateSkipSameValueTest {
         // unconditional state update
         state.update { Person("Joe") }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent(renderCount = renderCount) }
-    mLithoTestRule.idle()
+    lithoTestRule.render { RootComponent(renderCount = renderCount) }
+    lithoTestRule.idle()
 
     Assertions.assertThat(renderCount.get()).isEqualTo(2)
   }
@@ -444,25 +445,24 @@ class KStateSkipSameValueTest {
         renderCount.incrementAndGet()
         val state = useState { false }
 
-        val listener1 =
-            useCached(state) {
-              object : Listener {
-                override fun onTriggerListener() {
-                  state.updateSync { true }
-                }
-              }
+        val listener1 = useCached {
+          object : Listener {
+            override fun onTriggerListener() {
+              state.updateSync { true }
             }
+          }
+        }
 
         useEffect(listener1) {
           listeners.add(listener1)
           onCleanup { listeners.remove(listener1) }
         }
 
-        return Row { child(Text(text = "hello world")) }
+        return Row { child(Text(text = "State is ${state.value}")) }
       }
     }
 
-    mLithoTestRule.render { RootComponent() }
+    lithoTestRule.render { RootComponent() }
 
     for (i in 0..10) {
       for (listener in listeners) {
@@ -497,7 +497,7 @@ class KStateSkipSameValueTest {
       }
     }
 
-    val lithoView = mLithoTestRule.render { RootComponent(renderCount = renderCount) }
+    val lithoView = lithoTestRule.render { RootComponent(renderCount = renderCount) }
     for (i in 0..10) {
       ShadowLooper.runMainLooperOneTask()
     }
@@ -518,21 +518,23 @@ class KStateSkipSameValueTest {
                 Style.viewTag("clickTag").onClick {
                   state.updateSync { currentState -> !currentState }
                   state.updateSync { currentState -> !currentState }
-                }) {
-              child(Text(text = "State is ${state.value}"))
-            }
+                },
+        ) {
+          child(Text(text = "State is ${state.value}"))
+        }
       }
     }
 
-    val lithoView = mLithoTestRule.render { RootComponent() }
-    mLithoTestRule.act(lithoView) {
+    val lithoView = lithoTestRule.render { RootComponent() }
+    lithoTestRule.act(lithoView) {
       clickOnTag("clickTag")
       /**
        * We need to perform this assertion here because as soon as we exit this lambda, all pending
        * runnables enqueued on the UI or BG thread will be executed.
        */
       Assertions.assertThat(
-              lithoView.componentTree.treeState?.resolveState?.pendingHookUpdatesCount)
+              lithoView.componentTree.committedTreeState?.resolveState?.pendingHookUpdatesCount,
+          )
           .isEqualTo(2)
     }
 

@@ -26,11 +26,21 @@ import java.util.ArrayList
 class ScopedComponentInfo(
     val component: Component,
     val context: ComponentContext,
-    errorEventHandler: EventHandler<ErrorEvent>?
+    errorEventHandler: EventHandler<ErrorEvent>?,
 ) : Cloneable {
 
   var state: ComponentState<out StateContainer>? = null
   var stateReads: ScatterSet<StateId>? = null
+
+  /**
+   * The result of this component's render, kept when
+   * [com.facebook.litho.config.ComponentsConfiguration.reuseCleanHeadComponents] is on so that its
+   * node can be rebuilt below it without rendering it again.
+   */
+  internal var renderResult: RenderResult<*>? = null
+
+  /** Set when this component's render measured a child or asked whether one renders. */
+  internal var readsChildLayout: Boolean = false
 
   val prepareInterStagePropsContainer: PrepareInterStagePropsContainer? =
       if (component is SpecGeneratedComponent) component.createPrepareInterStagePropsContainer()
@@ -62,9 +72,7 @@ class ScopedComponentInfo(
    * Holds a list of working range related data. [LayoutState] will use it to update
    * [LayoutState.mWorkingRangeContainer] when calculate method is finished.
    */
-  private val workingRangeRegistrations: MutableList<WorkingRangeContainer.Registration> by lazy {
-    ArrayList()
-  }
+  private var _workingRangeRegistrations: MutableList<WorkingRangeContainer.Registration>? = null
 
   /**
    * Returns the number of children of a given type @param[component] component has and then
@@ -98,14 +106,19 @@ class ScopedComponentInfo(
       name: String,
       workingRange: WorkingRange,
       component: Component,
-      globalKey: String
   ) {
-    workingRangeRegistrations.add(WorkingRangeContainer.Registration(name, workingRange, this))
+    val registrations =
+        _workingRangeRegistrations
+            ?: ArrayList<WorkingRangeContainer.Registration>().also {
+              _workingRangeRegistrations = it
+            }
+    registrations.add(WorkingRangeContainer.Registration(name, workingRange, this))
   }
 
   fun addWorkingRangeToNode(node: LithoNode) {
-    if (CollectionsUtils.isNotNullOrEmpty(workingRangeRegistrations)) {
-      node.addWorkingRanges(workingRangeRegistrations)
+    val registrations = _workingRangeRegistrations
+    if (registrations != null && registrations.isNotEmpty()) {
+      node.addWorkingRanges(registrations)
     }
   }
 
@@ -119,10 +132,36 @@ class ScopedComponentInfo(
     treeState.markStateInUse(context.globalKey, context.isContextForLayout)
   }
 
+  internal fun copyRenderMetadataInto(info: ScopedComponentInfo) {
+    info.stateReads = stateReads
+    info.renderResult = renderResult
+    info.readsChildLayout = readsChildLayout
+    info.commonProps = commonProps
+    info.errorEventHandler = errorEventHandler
+    for (i in 0 until childCounters.size()) {
+      info.childCounters.put(childCounters.keyAt(i), childCounters.valueAt(i))
+    }
+    info.manualKeysCounter = manualKeysCounter?.let { HashMap(it) }
+    info._workingRangeRegistrations =
+        _workingRangeRegistrations?.mapTo(ArrayList()) {
+          WorkingRangeContainer.Registration(it.name, it.workingRange, info)
+        }
+  }
+
   override fun clone(): ScopedComponentInfo =
       try {
         super.clone() as ScopedComponentInfo
       } catch (e: CloneNotSupportedException) {
         throw RuntimeException(e)
       }
+}
+
+/**
+ * Keeps the component rendering with [c] from being kept as a clean head: its output depends on a
+ * child's layout, whose state reads aren't charged to it.
+ */
+internal fun markReadsChildLayout(c: ComponentContext) {
+  if (c.lithoConfiguration.componentsConfig.reuseCleanHeadComponents) {
+    c.nullableScopedComponentInfo?.readsChildLayout = true
+  }
 }

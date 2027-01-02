@@ -37,11 +37,17 @@ import com.facebook.rendercore.transitions.TransitionUtils
 
 object LithoNodeUtils {
 
-  /** Creates a [LithoRenderUnit] for the content output iff the result mounts content. */
+  /**
+   * Creates a [LithoRenderUnit] for the content output iff the result mounts content. Its content
+   * version is its diff base's when layout found the two equal, else [layoutStateId]. A result
+   * copied from the layout cache ([isCachedLayout]) was never compared with its diff base.
+   */
   @JvmStatic
   fun createContentRenderUnit(
       node: LithoNode,
       areCachedMeasuresValid: Boolean,
+      layoutStateId: Int,
+      isCachedLayout: Boolean,
       diffNode: DiffNode? = null,
   ): LithoRenderUnit? {
     val component: Component = node.tailComponent
@@ -56,7 +62,7 @@ object LithoNodeUtils {
       return null
     }
 
-    val componentKey: String = node.tailComponentKey
+    val componentKey = node.tailComponentKey
     val context: ComponentContext = node.tailComponentContext
     var previousId: Long = -1
 
@@ -72,6 +78,16 @@ object LithoNodeUtils {
       node.customViewBindersForMountSpec?.let { additionalBinders.putAll(it) }
     }
 
+    @UpdateState
+    val updateState =
+        if (previousId != id) {
+          MountSpecLithoRenderUnit.STATE_UNKNOWN
+        } else if (areCachedMeasuresValid) {
+          MountSpecLithoRenderUnit.STATE_UPDATED
+        } else {
+          MountSpecLithoRenderUnit.STATE_DIRTY
+        }
+    val diffBase = diffNode?.contentOutput as? MountSpecLithoRenderUnit
     return createRenderUnit(
         id = id,
         component = component,
@@ -79,13 +95,16 @@ object LithoNodeUtils {
         context = context,
         node = node,
         importantForAccessibility = node.importantForAccessibility,
-        updateState =
-            if (previousId != id) {
-              MountSpecLithoRenderUnit.STATE_UNKNOWN
-            } else if (areCachedMeasuresValid) {
-              MountSpecLithoRenderUnit.STATE_UPDATED
+        updateState = updateState,
+        contentVersion =
+            if (
+                updateState == MountSpecLithoRenderUnit.STATE_UPDATED &&
+                    !isCachedLayout &&
+                    diffBase != null
+            ) {
+              diffBase.contentVersion
             } else {
-              MountSpecLithoRenderUnit.STATE_DIRTY
+              layoutStateId
             },
         duplicateParentState = node.isDuplicateParentStateEnabled,
         hasHostView = node.needsHostView(),
@@ -97,18 +116,18 @@ object LithoNodeUtils {
               null
             } else {
               createViewAttributesForBinder(
-                  context = context,
                   lithoNode = node,
                   component = component,
                   willMountView = true,
                   importantForAccessibility = node.importantForAccessibility,
               )
-            })
+            },
+    )
   }
 
   /** Creates a [LithoRenderUnit] for the host output iff the result needs a host view. */
   @JvmStatic
-  fun createHostRenderUnit(node: LithoNode): LithoRenderUnit? {
+  fun createHostRenderUnit(node: LithoNode, layoutStateId: Int): LithoRenderUnit? {
     if (!node.needsHostView()) {
       return null
     }
@@ -142,6 +161,7 @@ object LithoNodeUtils {
         node = node,
         importantForAccessibility = node.importantForAccessibility,
         updateState = MountSpecLithoRenderUnit.STATE_UNKNOWN,
+        contentVersion = layoutStateId,
         duplicateParentState = node.isHostDuplicateParentStateEnabled,
         duplicateChildrenStates = node.isDuplicateChildrenStatesEnabled,
         isMountViewSpec = true,
@@ -149,17 +169,17 @@ object LithoNodeUtils {
         debugKey = getLithoNodeDebugKey(node, OutputUnitType.HOST),
         viewAttributes =
             createViewAttributesForBinder(
-                context = context,
                 lithoNode = node,
                 component = hostComponent,
                 willMountView = true,
                 importantForAccessibility = node.importantForAccessibility,
-            ))
+            ),
+    )
   }
 
   /** Creates a [LithoRenderUnit] for the root host */
   @JvmStatic
-  fun createRootHostRenderUnit(node: LithoNode): LithoRenderUnit {
+  fun createRootHostRenderUnit(node: LithoNode, layoutStateId: Int): LithoRenderUnit {
     val context = node.tailComponentContext
     val hostComponent: HostComponent = HostComponent.create(context)
 
@@ -188,6 +208,7 @@ object LithoNodeUtils {
         importantForAccessibility = node.importantForAccessibility,
         updateState =
             MountSpecLithoRenderUnit.STATE_DIRTY, // set as dirty to skip shouldComponentUpdate()
+        contentVersion = layoutStateId,
         duplicateParentState = node.isHostDuplicateParentStateEnabled,
         duplicateChildrenStates = node.isDuplicateChildrenStatesEnabled,
         isMountViewSpec = true,
@@ -195,50 +216,12 @@ object LithoNodeUtils {
         debugKey = getLithoNodeDebugKey(node, OutputUnitType.HOST),
         viewAttributes =
             createViewAttributesForBinder(
-                context = context,
                 lithoNode = node,
                 component = hostComponent,
                 willMountView = true,
                 importantForAccessibility = node.importantForAccessibility,
-            ))
-  }
-
-  /** Creates a [LithoRenderUnit] for the background output iff the result has a background. */
-  @JvmStatic
-  fun createBackgroundRenderUnit(
-      node: LithoNode,
-      width: Int,
-      height: Int,
-      diffNode: DiffNode? = null,
-  ): LithoRenderUnit? {
-    val background: Drawable? = node.background
-
-    // Only create a background output when the component does not mount a View because
-    // the background will get set in the output of the component.
-    return if (background != null && !node.willMountView) {
-      createDrawableRenderUnit(node, background, width, height, OutputUnitType.BACKGROUND, diffNode)
-    } else {
-      null
-    }
-  }
-
-  /** Creates a [LithoRenderUnit] for the foreground output iff the result has a foreground. */
-  @JvmStatic
-  fun createForegroundRenderUnit(
-      node: LithoNode,
-      width: Int,
-      height: Int,
-      diffNode: DiffNode? = null,
-  ): LithoRenderUnit? {
-    val foreground: Drawable? = node.foreground
-
-    /// Only create a foreground output when the component does not mount a View because
-    // the foreground has already been set in the output of the component.
-    return if (foreground != null && (!node.willMountView)) {
-      createDrawableRenderUnit(node, foreground, width, height, OutputUnitType.FOREGROUND, diffNode)
-    } else {
-      null
-    }
+            ),
+    )
   }
 
   /** Creates a [LithoRenderUnit] for the border output iff the result has borders. */
@@ -248,9 +231,17 @@ object LithoNodeUtils {
       border: BorderColorDrawable,
       width: Int,
       height: Int,
+      layoutStateId: Int,
       diffNode: DiffNode? = null,
-  ): LithoRenderUnit =
-      createDrawableRenderUnit(node, border, width, height, OutputUnitType.BORDER, diffNode)
+  ): LithoRenderUnit = createDrawableRenderUnit(
+      node,
+      border,
+      width,
+      height,
+      OutputUnitType.BORDER,
+      layoutStateId,
+      diffNode,
+  )
 
   /**
    * Common method to create the [LithoRenderUnit] for backgrounds, foregrounds, and border. The
@@ -264,16 +255,15 @@ object LithoNodeUtils {
       width: Int,
       height: Int,
       @OutputUnitType outputType: Int,
+      layoutStateId: Int,
       diffNode: DiffNode? = null,
   ): LithoRenderUnit {
     val component: DrawableComponent = DrawableComponent.create(drawable, width, height)
     val context: ComponentContext = node.tailComponentContext
-    val componentKey: String = node.tailComponentKey
+    val componentKey = node.tailComponentKey
     val recycle: LithoRenderUnit? =
         if (diffNode != null) {
           when (outputType) {
-            OutputUnitType.BACKGROUND -> diffNode.backgroundOutput
-            OutputUnitType.FOREGROUND -> diffNode.foregroundOutput
             OutputUnitType.BORDER -> diffNode.borderOutput
             OutputUnitType.CONTENT,
             OutputUnitType.HOST ->
@@ -297,25 +287,37 @@ object LithoNodeUtils {
     val previousId: Long = recycle?.id ?: -1
     val id: Long = context.calculateLayoutOutputId(componentKey, outputType)
 
+    @UpdateState
+    val updateState =
+        if (previousId != id) {
+          MountSpecLithoRenderUnit.STATE_UNKNOWN
+        } else if (isCachedOutputUpdated) {
+          MountSpecLithoRenderUnit.STATE_UPDATED
+        } else {
+          MountSpecLithoRenderUnit.STATE_DIRTY
+        }
+    // updateState comes from comparing with recycle itself, so a border found equal keeps recycle's
+    // version.
+    val diffBase = recycle as? MountSpecLithoRenderUnit
     return createRenderUnit(
         id = id,
         component = component,
-        commonDynamicProps = null, /* Drawables don't bind dynamic props */
+        /* Drawables don't bind dynamic props */
         context = context,
         node = node,
         importantForAccessibility = ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO,
-        updateState =
-            if (previousId != id) {
-              MountSpecLithoRenderUnit.STATE_UNKNOWN
-            } else if (isCachedOutputUpdated) {
-              MountSpecLithoRenderUnit.STATE_UPDATED
+        updateState = updateState,
+        contentVersion =
+            if (updateState == MountSpecLithoRenderUnit.STATE_UPDATED && diffBase != null) {
+              diffBase.contentVersion
             } else {
-              MountSpecLithoRenderUnit.STATE_DIRTY
+              layoutStateId
             },
         duplicateParentState = node.isDuplicateParentStateEnabled,
         hasHostView = node.needsHostView(),
         debugKey = getLithoNodeDebugKey(node, outputType),
-        viewAttributes = null)
+        viewAttributes = null,
+    )
   }
 
   /** Generic method to create a [LithoRenderUnit]. */
@@ -328,6 +330,7 @@ object LithoNodeUtils {
       node: LithoNode,
       importantForAccessibility: Int,
       @UpdateState updateState: Int,
+      contentVersion: Int,
       duplicateParentState: Boolean = false,
       duplicateChildrenStates: Boolean = false,
       hasHostView: Boolean = false,
@@ -335,7 +338,7 @@ object LithoNodeUtils {
       customDelegateBindersForMountSpec: Map<BinderKey, RenderUnit.DelegateBinder<Any, Any, Any>>? =
           null,
       debugKey: String? = null,
-      viewAttributes: ViewAttributes?
+      viewAttributes: ViewAttributes?,
   ): LithoRenderUnit {
     var flags = 0
     val nodeInfo: NodeInfo? = node.nodeInfo
@@ -364,15 +367,17 @@ object LithoNodeUtils {
     if (hasHostView) {
       flags = flags or LithoRenderUnit.LAYOUT_FLAG_MATCH_HOST_BOUNDS
     }
-    if (ComponentContext.getComponentsConfig(node.headComponentContext)
-        .shouldAddRootHostViewOrDisableBgFgOutputs) {
-      flags = flags or LithoRenderUnit.LAYOUT_FLAG_DRAWABLE_OUTPUTS_DISABLED
-    }
     if (nodeInfo?.hasTouchEventHandlers() == true) {
       flags = flags or LithoRenderUnit.LAYOUT_FLAG_HAS_TOUCH_EVENT_HANDLERS
     }
 
     val primitive: Primitive? = node.primitive
+    // TODO(fabiocarballo): Remove with legacy Text; see LAYOUT_FLAG_NEEDS_HOST_VIEW_AS_DRAWABLE.
+    if (
+        primitive != null && node.willMountView && LithoNode.needsHostViewAsAccessibleDrawable(node)
+    ) {
+      flags = flags or LithoRenderUnit.LAYOUT_FLAG_NEEDS_HOST_VIEW_AS_DRAWABLE
+    }
     if (primitive != null && Component.isPrimitive(component)) {
       @Suppress("UNCHECKED_CAST")
       return PrimitiveLithoRenderUnit.create(
@@ -383,7 +388,9 @@ object LithoNodeUtils {
           flags,
           importantForAccessibility,
           primitive.renderUnit as PrimitiveRenderUnit<Any>,
-          debugKey)
+          debugKey,
+          node.primitiveExcludesFromIncrementalMount,
+      )
     }
     @Suppress("UNCHECKED_CAST")
     val renderUnit: LithoRenderUnit =
@@ -396,7 +403,9 @@ object LithoNodeUtils {
             flags,
             importantForAccessibility,
             updateState,
-            debugKey)
+            contentVersion,
+            debugKey,
+        )
 
     if (customDelegateBindersForMountSpec != null) {
       for (binder in customDelegateBindersForMountSpec.values) {
@@ -410,19 +419,22 @@ object LithoNodeUtils {
       renderUnit.addOptionalMountBinder(
           ViewAttributesViewBinder.create(
               ViewAttributesViewBinder.Model(
-                  renderUnit = renderUnit,
+                  nodeInfo = renderUnit.nodeInfo,
                   viewAttributes = viewAttributes,
-                  cloneStateListAnimators = config.cloneStateListAnimators,
                   isRootHost = id == MountState.ROOT_HOST_ID,
-                  isEventHandlerRedesignEnabled = config.useNonRebindingEventHandlers,
-              )))
+              ),
+          ),
+      )
     }
 
     if (config.isHostViewAttributesCleanUpEnabled && component is HostComponent) {
       renderUnit.addOptionalMountBinder(
           RenderUnit.DelegateBinder.createDelegateBinder(
               model = null,
-              binder = HostViewAttributesCleanupBinder(),
+              binder =
+                  HostViewAttributesCleanupBinder(
+                      resetTranslation = config.resetHostTranslationOnCleanUp,
+                  ),
           ) as RenderUnit.DelegateBinder<Any?, Any, Any>,
       )
     }
@@ -430,9 +442,9 @@ object LithoNodeUtils {
     return renderUnit
   }
 
-  private fun mergeCommonDynamicProps(
+  internal fun mergeCommonDynamicProps(
       infos: List<ScopedComponentInfo>,
-      hasCustomDynamicProps: Boolean = false
+      hasCustomDynamicProps: Boolean = false,
   ): SparseArray<DynamicValue<*>>? {
     val mergedDynamicProps = SparseArray<DynamicValue<*>>()
     for (info in infos) {
@@ -457,7 +469,15 @@ object LithoNodeUtils {
   }
 
   private fun getLithoNodeDebugKey(node: LithoNode, @OutputUnitType outputUnitType: Int): String? =
-      getDebugKey(node.tailComponentKey, outputUnitType)
+      // Guard before stringifying: node.tailComponentKey.toString() would otherwise be evaluated
+      // eagerly as a call argument even though getDebugKey() returns null when debug mode is off.
+      // With structural GlobalKeys, toString() recursively rebuilds the full ancestor-path string,
+      // so this would allocate a large transient string per render unit on every layout reduce.
+      if (!LithoDebugConfigurations.isDebugModeEnabled) {
+        null
+      } else {
+        getDebugKey(node.tailComponentKey.toString(), outputUnitType)
+      }
 
   @JvmStatic
   fun getDebugKey(componentKey: String?, @OutputUnitType outputUnitType: Int): String? =
@@ -483,7 +503,8 @@ object LithoNodeUtils {
             node.transitionKey,
             node.transitionKeyType,
             node.transitionOwnerKey,
-            node.transitionGlobalKey)
+            node.transitionGlobalKey,
+        )
       }
 
   /**
@@ -492,15 +513,12 @@ object LithoNodeUtils {
    */
   @JvmStatic
   internal fun createViewAttributesForBinder(
-      context: ComponentContext,
       lithoNode: LithoNode,
       component: Component,
       willMountView: Boolean,
       @ImportantForAccessibility importantForAccessibility: Int,
   ): ViewAttributes? {
     val nodeInfo = lithoNode.nodeInfo
-    val disableBgFgOutputs =
-        context.lithoConfiguration.componentsConfig.shouldAddRootHostViewOrDisableBgFgOutputs
     if (nodeInfo == null && !willMountView) {
       return null
     }
@@ -509,20 +527,19 @@ object LithoNodeUtils {
     attrs.isHostSpec = Component.isHostSpec(component)
     attrs.componentName = component.simpleName
     attrs.importantForAccessibility = importantForAccessibility
-    attrs.disableDrawableOutputs = disableBgFgOutputs
     nodeInfo?.copyInto(attrs)
 
-    // The following only applies if bg/fg outputs are NOT disabled:
-    // backgrounds and foregrounds should not be set for HostComponents
-    // because those will either be set on the content output or explicit outputs
-    // will be created for backgrounds and foreground.
-    if (disableBgFgOutputs || !attrs.isHostSpec) {
-      attrs.background = lithoNode.background
-      attrs.foreground = lithoNode.foreground
-    }
+    attrs.background = lithoNode.background
+    attrs.foreground = lithoNode.foreground
     attrs.layoutDirection = lithoNode.layoutDirection
     attrs.layerType = lithoNode.layerType
     attrs.layoutPaint = lithoNode.layerPaint
+    if (lithoNode.layerType == LayerType.LAYER_TYPE_HARDWARE) {
+      attrs.layerOwner =
+          lithoNode.scopedComponentInfos.asReversed().joinToString(">") {
+            it.component.simpleName
+          }
+    }
     if (lithoNode.hasStateListAnimatorResSet()) {
       attrs.stateListAnimatorRes = lithoNode.stateListAnimatorRes
     } else {

@@ -17,37 +17,33 @@
 package com.facebook.litho
 
 import com.facebook.infer.annotation.ThreadConfined
-import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.animation.ReflowAnimationStore
+import com.facebook.litho.animation.ReflowProvider
 import com.facebook.litho.state.StateProviderImpl
 import com.facebook.litho.state.TreeStateProvider
 import com.facebook.litho.state.UiStateReadRecordsProvider
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-internal typealias StateProvider = TreeStateProvider
-
-internal typealias RootHostProvider = MountedViewReference
-
-internal typealias LithoRendererLifecycleProvider = LithoTreeLifecycleProvider
-
 /** Represents a pointer to the Tree that a ComponentContext is attached to */
 class LithoTree
 internal constructor(
     val id: Int,
-    stateProvider: StateProvider,
+    /** The source of this tree's committed state, which saveable-state registries save from. */
+    internal val treeStateProvider: TreeStateProvider,
     @field:ThreadConfined(ThreadConfined.ANY) val stateUpdater: StateUpdater,
-    @field:ThreadConfined(ThreadConfined.UI) val rootHost: RootHostProvider,
+    @field:ThreadConfined(ThreadConfined.UI) val rootHost: MountedViewReference,
     val errorComponentReceiver: ErrorComponentReceiver,
-    val treeLifecycle: LithoRendererLifecycleProvider,
+    val treeLifecycle: LithoTreeLifecycleProvider,
     internal val uiStateReadRecordsProvider: UiStateReadRecordsProvider,
 ) {
 
-  val isReadTrackingEnabled: Boolean =
-      ComponentsConfiguration.defaultInstance.enableStateReadTracking
-
   @field:ThreadConfined(ThreadConfined.ANY)
   val stateProvider: com.facebook.litho.state.StateProvider =
-      StateProviderImpl(id, isReadTrackingEnabled, stateProvider)
+      StateProviderImpl(id, treeStateProvider)
+
+  /** This tree's reflow surface, held as the abstraction; see [ReflowProvider]. */
+  @JvmField internal val reflowProvider: ReflowProvider = ReflowAnimationStore(this)
 
   // Used to lazily store a CoroutineScope, if coroutine helper methods are used.
   @JvmField val internalScopeRef: AtomicReference<Any> = AtomicReference<Any>()
@@ -56,15 +52,18 @@ internal constructor(
 
     private val IdGenerator = AtomicInteger(0)
 
-    fun create(componentTree: ComponentTree, stateUpdater: StateUpdater): LithoTree =
-        LithoTree(
-            id = componentTree.id,
-            stateProvider = componentTree,
-            stateUpdater = stateUpdater,
-            rootHost = componentTree,
-            errorComponentReceiver = componentTree,
-            treeLifecycle = componentTree,
-            uiStateReadRecordsProvider = componentTree)
+    fun create(
+        componentTree: ComponentTree,
+        stateUpdater: StateUpdater,
+    ): LithoTree = LithoTree(
+        id = componentTree.id,
+        treeStateProvider = componentTree,
+        stateUpdater = stateUpdater,
+        rootHost = componentTree,
+        errorComponentReceiver = componentTree,
+        treeLifecycle = componentTree,
+        uiStateReadRecordsProvider = componentTree,
+    )
 
     @JvmStatic
     fun generateComponentTreeId(): Int {

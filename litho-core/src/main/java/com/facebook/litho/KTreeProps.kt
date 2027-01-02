@@ -16,24 +16,7 @@
 
 package com.facebook.litho
 
-/**
- * Defines a single tree prop, i.e. a mapping from type to concrete instance of that type that is
- * visible to the subtree, to be used with [TreePropProvider].
- *
- * You can create a Pair with the `to` infix function, e.g. `String::class to "Hello World!"`.
- */
-typealias ClassValuePair<T> = Pair<Class<T>, T>
-
-/**
- * Defines a single tree prop override. Unlike [ClassValuePair] there can be multiple
- * [TreePropValuePair] with the same corresponding class.
- *
- * [TreeProp]'s should be declared separately and then overridden in [TreePropProvider]. If there
- * are no overrides available, then the default value will be used (if any).
- *
- * You can create a Pair with the `to` infix function, e.g. `StringTreeProp to "Hello World!"`.
- */
-typealias TreePropValuePair<T> = Pair<TreeProp<T>, T>
+import com.facebook.litho.annotations.ExperimentalLithoApi
 
 /**
  * A component which provides one or more tree props to the given child hierarchy. A tree prop is a
@@ -47,11 +30,12 @@ typealias TreePropValuePair<T> = Pair<TreeProp<T>, T>
 @Suppress("FunctionName")
 @Deprecated(
     "Please, use the new [TreePropProvider] with [TreePropValuePair] args. You can use " +
-        "[legacyTreePropOf] for interoperability with old API")
+        "[legacyTreePropOf] for interoperability with old API",
+)
 @JvmName("LegacyTreePropProvider") // avoid JVM declaration clash with the other TreePropProvider
 inline fun TreePropProvider(
-    vararg props: ClassValuePair<*>,
-    crossinline component: () -> Component
+    vararg props: Pair<Class<*>, *>,
+    crossinline component: () -> Component,
 ): KComponent {
   val resolvedComponent = component()
   return TreePropProviderImpl(classProps = props, child = resolvedComponent)
@@ -69,8 +53,8 @@ inline fun TreePropProvider(
  */
 @Suppress("FunctionName")
 inline fun TreePropProvider(
-    vararg props: TreePropValuePair<*>,
-    crossinline component: () -> Component
+    vararg props: Pair<TreeProp<*>, *>,
+    crossinline component: () -> Component,
 ): KComponent {
   val resolvedComponent = component()
   return TreePropProviderImpl(treeProps = props, child = resolvedComponent)
@@ -83,11 +67,12 @@ inline fun TreePropProvider(
 @Suppress("FunctionName")
 @Deprecated(
     "Please, use the new [NullableTreePropProvider] with [TreePropValuePair] args. You can use " +
-        "[legacyTreePropOf] for interoperability with old API")
+        "[legacyTreePropOf] for interoperability with old API",
+)
 @JvmName("NullableLegacyTreePropProvider") // avoid JVM declaration clash with overload
 inline fun NullableTreePropProvider(
-    vararg props: ClassValuePair<*>,
-    crossinline component: () -> Component?
+    vararg props: Pair<Class<*>, *>,
+    crossinline component: () -> Component?,
 ): KComponent? {
   val resolvedComponent = component() ?: return null
   return TreePropProviderImpl(classProps = props, child = resolvedComponent)
@@ -99,8 +84,8 @@ inline fun NullableTreePropProvider(
  */
 @Suppress("FunctionName")
 inline fun NullableTreePropProvider(
-    vararg props: TreePropValuePair<*>,
-    crossinline component: () -> Component?
+    vararg props: Pair<TreeProp<*>, *>,
+    crossinline component: () -> Component?,
 ): KComponent? {
   val resolvedComponent = component() ?: return null
   return TreePropProviderImpl(treeProps = props, child = resolvedComponent)
@@ -109,9 +94,9 @@ inline fun NullableTreePropProvider(
 /** See [TreePropProvider]. */
 @PublishedApi
 internal class TreePropProviderImpl(
-    private val classProps: Array<out ClassValuePair<*>>? = null,
-    private val treeProps: Array<out TreePropValuePair<*>>? = null,
-    private val child: Component
+    private val classProps: Array<out Pair<Class<*>, *>>? = null,
+    private val treeProps: Array<out Pair<TreeProp<*>, *>>? = null,
+    private val child: Component,
 ) : KComponent() {
   override fun ComponentScope.render(): Component {
     classProps?.forEach { createTreeProp(it.first, it.second) }
@@ -136,12 +121,22 @@ private fun <T> ComponentScope.createTreeProp(prop: TreeProp<out T>, value: T) {
   context.treePropContainer?.put(prop, value)
 }
 
+/** A scope whose [TreeProp.value] reads its own provided values, not just its live context. */
+@ExperimentalLithoApi interface TreePropProvidingScope : ResourcesScope
+
 /**
  * Returns the instance registered for the type [T] in this hierarchy, and `null` if no value was
  * registered. Tree props are registered for a sub-hierarchy via [TreePropProvider] or
- * [com.facebook.litho.annotations.OnCreateTreeProp] in the Spec API.
+ * [com.facebook.litho.annotations.OnCreateTreeProp] in the Spec API. Child group bodies also see
+ * the values they provide.
  */
-inline fun <reified T : Any> ResourcesScope.getTreeProp(): T? = context.getTreeProp(T::class.java)
+@OptIn(ExperimentalLithoApi::class)
+inline fun <reified T : Any> ResourcesScope.getTreeProp(): T? =
+    if (this is TreePropProvidingScope) {
+      legacyTreePropOf<T>().value
+    } else {
+      context.getTreeProp(T::class.java)
+    }
 
 /**
  * Returns the instance registered for the type [T] in this hierarchy, throws if no value was

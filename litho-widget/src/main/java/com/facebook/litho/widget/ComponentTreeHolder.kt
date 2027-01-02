@@ -16,8 +16,8 @@
 
 package com.facebook.litho.widget
 
-import android.view.View
 import androidx.annotation.IntDef
+import androidx.annotation.RestrictTo
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.LifecycleOwner
@@ -27,6 +27,8 @@ import com.facebook.litho.ComponentContext
 import com.facebook.litho.ComponentTree
 import com.facebook.litho.ComponentTree.MeasureListener
 import com.facebook.litho.ComponentTree.NewLayoutStateReadyListener
+import com.facebook.litho.LithoSaveableStateRegistry
+import com.facebook.litho.LithoTree
 import com.facebook.litho.LithoVisibilityEventsController
 import com.facebook.litho.LithoVisibilityEventsController.LithoVisibilityState
 import com.facebook.litho.LithoVisibilityEventsControllerDelegate
@@ -38,8 +40,11 @@ import com.facebook.litho.TreePropContainer
 import com.facebook.litho.TreeState
 import com.facebook.litho.annotations.ExperimentalLithoApi
 import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.rendercore.ErrorReporter
+import com.facebook.rendercore.LogLevel
 import com.facebook.rendercore.PoolScope
 import com.facebook.rendercore.RunnableHandler
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.annotation.concurrent.GuardedBy
 import javax.annotation.concurrent.ThreadSafe
@@ -58,10 +63,19 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     fun create(holder: ComponentTreeHolder): MeasureListener?
   }
 
-  val id: Int = idGenerator.getAndIncrement()
+  val id: Int = LithoTree.generateComponentTreeId()
 
   private val lithoVisibilityEventsController = builder.lithoVisibilityEventsController
   private val componentsConfiguration = builder.componentsConfiguration
+  /**
+   * Set by a [RecyclerBinder] that lays its items out outside its lock
+   * ([RecyclerBinderConfig.layoutItemsOutsideMeasureLock]) when it takes the holder. The holder
+   * then makes ordered root requests ([ComponentTree.setOrderedRootAndSizeSpec]), versioned by
+   * render info, so its tree ignores a request for an older render info that arrives late, and it
+   * marks its tree valid after a sync layout only for the latest specs it was asked for and a
+   * layout the tree committed.
+   */
+  @Volatile internal var isLaidOutOutsideBinderLock: Boolean = false
   private var visibilityEventsController: ComponentTreeHolderVisibilityEventsController? = null
   private var stateUpdaterDelegator = builder.stateUpdaterDelegator
 
@@ -77,7 +91,10 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
   @GuardedBy("this") private var lastRequestedHeightSpec = UNINITIALIZED
 
   @GuardedBy("this") private var _isTreeValid = false
+  /** Bumped with each render info; the version of this holder's ordered root requests. */
+  @GuardedBy("this") private var renderInfoVersion = 0
   @GuardedBy("this") private var _componentTree: ComponentTree? = null
+  @GuardedBy("this") private var lithoSaveableStateRegistry: LithoSaveableStateRegistry? = null
 
   @get:Synchronized @set:Synchronized @GuardedBy("this") var measuredHeight: Int = 0
 
@@ -90,7 +107,7 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
 
   @get:Synchronized
   open val isTreeValid: Boolean
-    get() = _isTreeValid
+    get() = _isTreeValid && !hasReleasedComponentTree()
 
   @get:Synchronized
   open val componentTree: ComponentTree?
@@ -107,7 +124,21 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     set(renderInfo) {
       invalidateTree()
       field = renderInfo
+      renderInfoVersion++
     }
+
+  /** Set once the binder has removed this holder; later layout requests do nothing. */
+  @get:Synchronized
+  @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  var isRemoved: Boolean = false
+    private set
+
+  /** Marks this holder removed, so a layout requested after its removal creates no tree. */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  @Synchronized
+  fun markRemoved() {
+    isRemoved = true
+  }
 
   var renderState: Int
     get() = _renderState.get()
@@ -134,14 +165,14 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     }
 
     fun componentTreeMeasureListenerFactory(
-        componentTreeMeasureListenerFactory: ComponentTreeMeasureListenerFactory?
+        componentTreeMeasureListenerFactory: ComponentTreeMeasureListenerFactory?,
     ): Builder {
       this.componentTreeMeasureListenerFactory = componentTreeMeasureListenerFactory
       return this
     }
 
     fun lithoVisibilityEventsController(
-        lithoVisibilityEventsController: LithoVisibilityEventsController?
+        lithoVisibilityEventsController: LithoVisibilityEventsController?,
     ): Builder {
       this.lithoVisibilityEventsController = lithoVisibilityEventsController
       return this
@@ -178,7 +209,7 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     if (shouldAcquireTreeStateOnRelease()) {
       acquireTreeState()
     }
-    releaseTree()
+    releaseTree(releaseRetainedState = false)
   }
 
   @Synchronized
@@ -197,6 +228,12 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
   }
 
   @Synchronized
+  fun clearNewLayoutReadyListener() {
+    pendingNewLayoutListener = null
+    _componentTree?.newLayoutStateReadyListener = null
+  }
+
+  @Synchronized
   fun setPoolScope(poolScope: PoolScope) {
     this.poolScope = poolScope
   }
@@ -205,15 +242,31 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
       context: ComponentContext,
       widthSpec: Int,
       heightSpec: Int,
-      size: Size?
+      size: Size?,
+  ) {
+    computeLayoutSync(context, widthSpec, heightSpec, size, forceLayout = false)
+  }
+
+  /**
+   * Internal forced-layout variant; the regular overload remains the subclass customization seam.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  open fun computeLayoutSync(
+      context: ComponentContext,
+      widthSpec: Int,
+      heightSpec: Int,
+      size: Size?,
+      forceLayout: Boolean,
   ) {
     val componentTree: ComponentTree
     val component: Component
     val treePropContainer: TreePropContainer?
+    val version: Int
+    val isChildGroupRow: Boolean
 
     synchronized(this) {
-      if (renderInfo.rendersView()) {
-        // Nothing to do for views.
+      if (renderInfo.rendersView() || isRemoved) {
+        // Nothing to do for views, or for a holder the binder removed.
         return
       }
       lastRequestedWidthSpec = widthSpec
@@ -221,13 +274,55 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
 
       componentTree = ensureComponentTree(context)
       component = renderInfo.component
-      treePropContainer = (renderInfo as? TreePropsWrappedRenderInfo)?.treePropContainer
+      val wrapper = renderInfo as? TreePropsWrappedRenderInfo
+      treePropContainer = wrapper?.treePropContainer
+      isChildGroupRow = wrapper?.fromChildGroup == true
+      version = renderInfoVersion
     }
 
-    componentTree.setRootAndSizeSpecSync(component, widthSpec, heightSpec, size, treePropContainer)
+    if (isLaidOutOutsideBinderLock) {
+      // The version makes the tree ignore this request once it has seen one for a newer render
+      // info.
+      componentTree.setOrderedRootAndSizeSpec(
+          component,
+          widthSpec,
+          heightSpec,
+          output = size,
+          treePropContainer = treePropContainer,
+          requestVersion = version,
+          isAsync = false,
+          forceLayout = forceLayout,
+      )
+    } else {
+      componentTree.setRootAndSizeSpecSync(
+          component,
+          widthSpec,
+          heightSpec,
+          size,
+          treePropContainer,
+          forceLayout,
+      )
+    }
 
     synchronized(this) {
-      if (componentTree === this._componentTree && component === renderInfo.component) {
+      // The render info may have changed during the layout, even to a view, which has no component.
+      if (
+          componentTree === this._componentTree &&
+              canMarkTreeValid(version, isChildGroupRow) &&
+              renderInfo.rendersComponent() &&
+              component === renderInfo.component
+      ) {
+        if (
+            isLaidOutOutsideBinderLock &&
+                (lastRequestedWidthSpec != widthSpec ||
+                    lastRequestedHeightSpec != heightSpec ||
+                    !componentTree.hasCompatibleLayout(widthSpec, heightSpec))
+        ) {
+          // A newer request for other specs, or a layout the tree did not commit: the next range
+          // check requests it again.
+          _isTreeValid = false
+          return
+        }
         _isTreeValid = true
         if (size != null) {
           measuredHeight = size.height
@@ -241,15 +336,31 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
       context: ComponentContext,
       widthSpec: Int,
       heightSpec: Int,
-      measureListener: MeasureListener? = null
+      measureListener: MeasureListener? = null,
+  ) {
+    computeLayoutAsync(context, widthSpec, heightSpec, measureListener, forceLayout = false)
+  }
+
+  /**
+   * Internal forced-layout variant; the regular overload remains the subclass customization seam.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  open fun computeLayoutAsync(
+      context: ComponentContext,
+      widthSpec: Int,
+      heightSpec: Int,
+      measureListener: MeasureListener?,
+      forceLayout: Boolean,
   ) {
     val componentTree: ComponentTree
     val component: Component
     val treePropContainer: TreePropContainer?
+    val version: Int
+    val isChildGroupRow: Boolean
 
     synchronized(this) {
-      if (renderInfo.rendersView()) {
-        // Nothing to do for views.
+      if (renderInfo.rendersView() || isRemoved) {
+        // Nothing to do for views, or for a holder the binder removed.
         return
       }
       lastRequestedWidthSpec = widthSpec
@@ -257,21 +368,70 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
 
       componentTree = ensureComponentTree(context)
       component = renderInfo.component
-      treePropContainer = (renderInfo as? TreePropsWrappedRenderInfo)?.treePropContainer
+      val wrapper = renderInfo as? TreePropsWrappedRenderInfo
+      treePropContainer = wrapper?.treePropContainer
+      isChildGroupRow = wrapper?.fromChildGroup == true
+      version = renderInfoVersion
     }
 
     if (measureListener != null) {
       componentTree.addMeasureListener(measureListener)
     }
 
-    componentTree.setRootAndSizeSpecAsync(component, widthSpec, heightSpec, treePropContainer)
+    if (isLaidOutOutsideBinderLock) {
+      componentTree.setOrderedRootAndSizeSpec(
+          component,
+          widthSpec,
+          heightSpec,
+          output = null,
+          treePropContainer = treePropContainer,
+          requestVersion = version,
+          isAsync = true,
+          forceLayout = forceLayout,
+      )
+    } else {
+      componentTree.setRootAndSizeSpecAsync(
+          component,
+          widthSpec,
+          heightSpec,
+          treePropContainer,
+          forceLayout,
+      )
+    }
 
     synchronized(this) {
-      if (this._componentTree === componentTree && component === renderInfo.component) {
+      if (
+          this._componentTree === componentTree &&
+              canMarkTreeValid(version, isChildGroupRow) &&
+              renderInfo.rendersComponent() &&
+              component === renderInfo.component
+      ) {
         _isTreeValid = true
       }
     }
   }
+
+  @GuardedBy("this")
+  private fun canMarkTreeValid(version: Int, wasChildGroupRow: Boolean): Boolean {
+    val isCurrent =
+        version == renderInfoVersion ||
+            (!wasChildGroupRow &&
+                (renderInfo as? TreePropsWrappedRenderInfo)?.fromChildGroup != true)
+    // A stale request may have replaced the TreeProps of a tree a newer request already validated.
+    if (!isCurrent) _isTreeValid = false
+    return isCurrent
+  }
+
+  /**
+   * The size of the layout committed for this holder's current component at these specs, without
+   * laying anything out; null when there is none, for example after a render info update that no
+   * layout has caught up with yet.
+   */
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  @Synchronized
+  open fun committedLayoutSizeFor(widthSpec: Int, heightSpec: Int): Size? =
+      if (!renderInfo.rendersComponent()) null
+      else _componentTree?.committedLayoutSizeFor(renderInfo.component, widthSpec, heightSpec)
 
   @Synchronized
   fun addMeasureListener(measureListener: MeasureListener?) {
@@ -285,7 +445,10 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
 
   @Synchronized
   open fun isTreeValidForSizeSpecs(widthSpec: Int, heightSpec: Int): Boolean =
-      _isTreeValid && lastRequestedWidthSpec == widthSpec && lastRequestedHeightSpec == heightSpec
+      _isTreeValid &&
+          !hasReleasedComponentTree() &&
+          lastRequestedWidthSpec == widthSpec &&
+          lastRequestedHeightSpec == heightSpec
 
   @Synchronized
   open fun updateLayoutHandler(layoutHandler: RunnableHandler?) {
@@ -299,27 +462,56 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
       firstVisibleIndex: Int,
       lastVisibleIndex: Int,
       firstFullyVisibleIndex: Int,
-      lastFullyVisibleIndex: Int
+      lastFullyVisibleIndex: Int,
   ) {
     _componentTree?.checkWorkingRangeAndDispatch(
         position,
         firstVisibleIndex,
         lastVisibleIndex,
         firstFullyVisibleIndex,
-        lastFullyVisibleIndex)
+        lastFullyVisibleIndex,
+    )
   }
 
   @Synchronized
   fun hasCompletedLatestLayout(): Boolean =
       renderInfo.rendersView() ||
-          (_componentTree?.hasCompatibleLayout(lastRequestedWidthSpec, lastRequestedHeightSpec) ==
-              true)
+          (!hasReleasedComponentTree() &&
+              _componentTree?.hasCompatibleLayout(
+                  lastRequestedWidthSpec,
+                  lastRequestedHeightSpec,
+              ) == true)
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+  @Synchronized
+  fun hasComponentAndSizeCompatibleLayoutIgnoringAccessibility(): Boolean =
+      renderInfo.rendersView() ||
+          (!hasReleasedComponentTree() &&
+              _componentTree?.hasComponentAndSizeCompatibleLayoutIgnoringAccessibility(
+                  lastRequestedWidthSpec,
+                  lastRequestedHeightSpec,
+              ) == true)
+
+  @GuardedBy("this")
+  private fun hasReleasedComponentTree(): Boolean =
+      ComponentsConfiguration.releaseActivityTreesOnDestroy &&
+          _componentTree?.isReleasedNoLock == true
 
   @OptIn(ExperimentalLithoApi::class)
   @GuardedBy("this")
   private fun ensureComponentTree(context: ComponentContext): ComponentTree {
+    if (hasReleasedComponentTree()) {
+      _componentTree = null
+      _isTreeValid = false
+      visibilityEventsController?.let { lithoVisibilityEventsController?.removeListener(it) }
+      visibilityEventsController = null
+    }
     if (_componentTree == null) {
-      if (lithoVisibilityEventsController != null) {
+      val parentController = lithoVisibilityEventsController
+      if (parentController != null) {
+        if (parentController.visibilityState == LithoVisibilityState.DESTROYED) {
+          reportTreeCreatedOnDestroyedController(parentController)
+        }
         visibilityEventsController = ComponentTreeHolderVisibilityEventsController()
       }
 
@@ -327,16 +519,22 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
           ComponentsConfiguration.create(componentsConfiguration)
 
       renderInfo.logTag?.let(treeComponentsConfigurationBuilder::logTag)
-      renderInfo.componentsLogger?.let(treeComponentsConfigurationBuilder::componentsLogger)
 
       val treeComponentConfiguration = treeComponentsConfigurationBuilder.build()
 
       val builder =
-          ComponentTree.create(context, renderInfo.component, visibilityEventsController)
+          ComponentTree.create(context, renderInfo.component)
+              .withLithoVisibilityEventsController(visibilityEventsController)
               .componentsConfiguration(treeComponentConfiguration)
+              .overrideComponentTreeId(id)
               .layoutThreadHandler(layoutHandler)
               .treeState(treeState)
               .measureListener(componentTreeMeasureListenerFactory?.create(this))
+
+      lithoSaveableStateRegistry
+          ?.also { it.setSavedInParent(true) }
+          ?.let(builder::withRetainedSaveableStateRegistryForTreeReplacement)
+          ?: stableSaveableStateKey(renderInfo)?.let(builder::withNestedTreeSaveableStateKey)
 
       val stateUpdaterDelegator =
           stateUpdaterDelegator ?: StateUpdaterDelegator().also { stateUpdaterDelegator = it }
@@ -353,42 +551,33 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     return checkNotNull(_componentTree)
   }
 
-  /**
-   * We may need to wait until the corresponding view is detached before releasing the tree as the
-   * view might need to run an animation
-   */
-  @UiThread
-  @Synchronized
-  fun releaseTreeImmediatelyOrOnViewDetached() {
-    val componentTree = _componentTree
-    if (componentTree != null) {
-      val lithoView = componentTree.lithoView
-      if (lithoView?.isAttachedToWindow == true) {
-        lithoView.addOnAttachStateChangeListener(
-            object : View.OnAttachStateChangeListener {
-              override fun onViewAttachedToWindow(view: View) = Unit
-
-              override fun onViewDetachedFromWindow(view: View) {
-                releaseTree()
-                view.removeOnAttachStateChangeListener(this)
-              }
-            })
-      } else {
-        releaseTree()
-      }
-    }
-  }
-
   @UiThread
   @Synchronized
   fun releaseTree() {
-    if (_componentTree != null) {
-      visibilityEventsController?.let { controller ->
+    releaseTree(releaseRetainedState = true)
+  }
+
+  @UiThread
+  @GuardedBy("this")
+  private fun releaseTree(releaseRetainedState: Boolean) {
+    val componentTree = _componentTree
+    if (componentTree != null) {
+      val controller = visibilityEventsController
+      if (controller != null) {
         controller.moveToVisibilityState(LithoVisibilityState.DESTROYED)
+        if (releaseRetainedState) {
+          lithoSaveableStateRegistry?.close()
+          lithoSaveableStateRegistry = null
+        }
         return
       }
-      _componentTree?.release()
+      componentTree.release()
       _componentTree = null
+    }
+
+    if (releaseRetainedState) {
+      lithoSaveableStateRegistry?.close()
+      lithoSaveableStateRegistry = null
     }
 
     _isTreeValid = false
@@ -406,7 +595,17 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
 
   @GuardedBy("this")
   private fun acquireTreeState() {
-    _componentTree?.let { treeState = it.acquireTreeState() }
+    _componentTree?.let { tree ->
+      treeState = tree.acquireTreeState()
+      // A released tree has nothing left to transfer: release() already retained the registry this
+      // holder gave it, or closed the child registry it created itself. The registry referenced
+      // below therefore stays correct, while acquiring from a released tree would throw.
+      if (!tree.isReleased) {
+        lithoSaveableStateRegistry = tree.acquireRetainedSaveableStateRegistryForTreeReplacement()
+      }
+      // Only rendered rows are saved; this row keeps its values in memory until it renders again.
+      lithoSaveableStateRegistry?.setSavedInParent(false)
+    }
   }
 
   /** Lifecycle controlled by a ComponentTreeHolder. */
@@ -432,10 +631,10 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     }
 
     @UiThread
-    override fun moveToVisibilityState(lithoLifecycle: LithoVisibilityState) {
+    override fun moveToVisibilityState(newVisibilityState: LithoVisibilityState) {
       ThreadUtils.assertMainThread()
-      lithoVisibilityEventsControllerDelegate.moveToVisibilityState(lithoLifecycle)
-      if (lithoLifecycle == LithoVisibilityState.DESTROYED) {
+      lithoVisibilityEventsControllerDelegate.moveToVisibilityState(newVisibilityState)
+      if (newVisibilityState == LithoVisibilityState.DESTROYED) {
         lithoVisibilityEventsController?.removeListener(this)
         _componentTree = null
         _isTreeValid = false
@@ -456,9 +655,33 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
       get() = (lithoVisibilityEventsController as? AOSPLifecycleOwnerProvider)?.lifecycleOwner
   }
 
+  /**
+   * A destroyed controller never dispatches again, so a tree subscribed to it is never released and
+   * its effect cleanups never run. Reported once per root component per process; the cause carries
+   * the stack of whoever requested the layout.
+   */
+  private fun reportTreeCreatedOnDestroyedController(controller: LithoVisibilityEventsController) {
+    val rootName = renderInfo.name
+    if (reportedTreesOnDestroyedController.putIfAbsent(rootName, Unit) != null) {
+      return
+    }
+    val owner = (controller as? AOSPLifecycleOwnerProvider)?.lifecycleOwner
+    ErrorReporter.report(
+        LogLevel.ERROR,
+        TREE_CREATED_ON_DESTROYED_CONTROLLER,
+        "ComponentTree created on a DESTROYED LithoVisibilityEventsController; it will never be " +
+            "released. root=$rootName, thread=${Thread.currentThread().name}, " +
+            "controller=${controller.javaClass.name}, owner=${owner?.javaClass?.name}, " +
+            "ownerState=${owner?.lifecycle?.currentState}",
+        IllegalStateException("ComponentTree created on a DESTROYED controller"),
+    )
+  }
+
   companion object {
     private const val UNINITIALIZED = -1
-    private val idGenerator = AtomicInteger(1)
+    const val TREE_CREATED_ON_DESTROYED_CONTROLLER: String =
+        "LITHO:COMPONENT_TREE_HOLDER:TREE_CREATED_ON_DESTROYED_CONTROLLER"
+    private val reportedTreesOnDestroyedController = ConcurrentHashMap<String, Unit>()
     const val PREVENT_RELEASE_TAG: String = "prevent_release"
     const val ACQUIRE_STATE_HANDLER_ON_RELEASE: String = "acquire_state_handler"
     const val RENDER_UNINITIALIZED: Int = 0
@@ -466,5 +689,47 @@ open class ComponentTreeHolder @VisibleForTesting internal constructor(builder: 
     const val RENDER_DRAWN: Int = 2
 
     @JvmStatic fun create(configuration: ComponentsConfiguration): Builder = Builder(configuration)
+
+    @VisibleForTesting
+    @JvmStatic
+    fun resetReportedTreesOnDestroyedController() {
+      reportedTreesOnDestroyedController.clear()
+    }
+
+    private fun stableSaveableStateKey(renderInfo: RenderInfo): String? =
+        stableIdSaveableStateKey(renderInfo)
+            ?: ComponentTree.stableNestedTreeSaveableStateKey(renderInfo.component)
+
+    /**
+     * Encodes the row id of [renderInfo], or returns `null` for a missing id or an id whose type
+     * has no stable encoding.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    fun stableIdSaveableStateKey(renderInfo: RenderInfo): String? =
+        stableIdKey(renderInfo.getCustomAttribute(RecyclerBinder.ID_CUSTOM_ATTR_KEY))
+
+    private fun stableIdKey(id: Any?): String? {
+      return when (id) {
+        is String -> "string:${id.length}:$id"
+        is Byte,
+        is Short,
+        is Int,
+        is Long,
+        is Boolean,
+        is Char -> "${id.javaClass.name}:$id"
+        is Enum<*> -> "${id.javaClass.name}:${id.name}"
+        is CompositeStableId -> {
+          val parts = id.stableIdParts?.map { stableIdKey(it) ?: return null } ?: return null
+          "${id.javaClass.name}:${parts.size}:" + parts.joinToString("") { "${it.length}:$it" }
+        }
+        else -> null
+      }
+    }
   }
+}
+
+/** A row id made of parts; it has a stable saveable state encoding when every part has one. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+interface CompositeStableId {
+  val stableIdParts: List<Any?>?
 }

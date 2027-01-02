@@ -18,6 +18,9 @@ package com.facebook.litho
 
 import android.graphics.Point
 import android.util.Pair
+import androidx.collection.MutableScatterSet
+import com.facebook.litho.config.ComponentsConfiguration
+import com.facebook.litho.state.DirtyScopeIndex
 import com.facebook.rendercore.LayoutCache
 
 /**
@@ -28,6 +31,7 @@ import com.facebook.rendercore.LayoutCache
  * without having to keep track of all these objects to clear out the references.
  */
 class LithoLayoutContext
+@JvmOverloads
 constructor(
     override val treeId: Int,
     override val cache: MeasuredResultCache,
@@ -38,7 +42,8 @@ constructor(
     override val isAccessibilityEnabled: Boolean,
     val layoutCache: LayoutCache,
     currentDiffTree: DiffNode?,
-    layoutStateFuture: TreeFuture<*>?
+    layoutStateFuture: TreeFuture<*>?,
+    override val scopesToUpdate: DirtyScopeIndex = DirtyScopeIndex.EMPTY,
 ) : CalculationContext {
 
   private var _treeState: TreeState? = treeState
@@ -46,10 +51,45 @@ constructor(
   private var _rootContext: ComponentContext? = rootContext
   private var _currentDiffTree: DiffNode? = currentDiffTree
 
-  private var _eventHandlers: MutableList<Pair<String, EventHandler<*>>>? = null
+  private var _eventHandlers: MutableList<Pair<GlobalKey, EventHandler<*>>>? = null
   private var _currentDiffNodeForDeferredNode: DiffNode? = null
 
   var rootOffset: Point = Point(0, 0)
+
+  // Made on first read: a layout that sets its own pass before anything reads it makes no other.
+  private var _reflow: ReflowPass? = null
+
+  /** This pass's reflow state: what it reads and what it captures for the mount. */
+  internal var reflow: ReflowPass
+    get() = _reflow ?: ReflowPass().also { _reflow = it }
+    set(value) {
+      _reflow = value
+    }
+
+  /**
+   * The roots of the subtrees this pass copied whole from the last pass's layout cache, kept only
+   * with shadow validation on, which checks the layouts holding them.
+   */
+  internal var wholeSubtreeCopies: MutableScatterSet<LithoLayoutResult>? = null
+
+  /** Adds [copy] to [wholeSubtreeCopies], with shadow validation on. */
+  internal fun addWholeSubtreeCopy(copy: LithoLayoutResult) {
+    if (ComponentsConfiguration.customLayoutShadowValidation) {
+      (wholeSubtreeCopies
+              ?: MutableScatterSet<LithoLayoutResult>().also { wholeSubtreeCopies = it })
+          .add(copy)
+    }
+  }
+
+  internal fun hasReflowFrameUpdateIn(scope: GlobalKey): Boolean =
+      _reflow?.frameUpdates != null && scopesToUpdate.containsOrHasDescendant(scope)
+
+  /**
+   * The tree id reflow [com.facebook.litho.state.StateId]s are built from: the tree's own id, which
+   * is what `ReflowAnimationStore` mints values with, so a layout read matches their invalidation.
+   */
+  internal val reflowTreeId: Int
+    get() = _rootContext?.lithoTree?.id ?: treeId
 
   override val treeFuture: TreeFuture<*>?
     get() {
@@ -63,16 +103,12 @@ constructor(
     }
 
   override val treeState: TreeState
-    get() {
-      return checkNotNull(_treeState)
-    }
+    get() = checkNotNull(_treeState)
 
-  override val eventHandlers: List<Pair<String, EventHandler<*>>>?
-    get() {
-      return _eventHandlers
-    }
+  override val eventHandlers: List<Pair<GlobalKey, EventHandler<*>>>?
+    get() = _eventHandlers
 
-  override fun recordEventHandler(globalKey: String, eventHandler: EventHandler<*>) {
+  override fun recordEventHandler(globalKey: GlobalKey, eventHandler: EventHandler<*>) {
     (_eventHandlers ?: ArrayList()).apply {
       _eventHandlers = this
       add(Pair(globalKey, eventHandler))
@@ -80,19 +116,13 @@ constructor(
   }
 
   val rootComponentContext: ComponentContext?
-    get() {
-      return _rootContext
-    }
+    get() = _rootContext
 
   val currentDiffTree: DiffNode?
-    get() {
-      return _currentDiffTree
-    }
+    get() = _currentDiffTree
 
   var isReleased: Boolean = false
     private set
-
-  var perfEvent: PerfEvent? = null
 
   fun setDiffNodeForDeferredNode(diff: DiffNode?) {
     _currentDiffNodeForDeferredNode = diff
@@ -111,7 +141,8 @@ constructor(
     _future = null
     _currentDiffTree = null
     _rootContext = null
-    perfEvent = null
+    _reflow?.release()
+    wholeSubtreeCopies = null
     isReleased = true
   }
 }

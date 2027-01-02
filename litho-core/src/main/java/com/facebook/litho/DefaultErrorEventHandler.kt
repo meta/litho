@@ -16,11 +16,15 @@
 
 package com.facebook.litho
 
+import com.facebook.rendercore.ErrorReporter
+import com.facebook.rendercore.LogLevel
+
 /** Default implementation of ErrorEvent handler. */
 object DefaultErrorEventHandler : ErrorEventHandler() {
 
   private const val DEFAULT_ERROR_EVENT_HANDLER = "DefaultErrorEventHandler"
 
+  @Suppress("SENSELESS_COMPARISON")
   override fun onError(cc: ComponentContext, e: Exception): Component? {
     var e = e
     if (cc != null) {
@@ -35,7 +39,7 @@ object DefaultErrorEventHandler : ErrorEventHandler() {
         }
       }
       val errorMessage = e.message.orEmpty()
-      ComponentsReporter.emitMessage(ComponentsReporter.LogLevel.ERROR, categoryKey, errorMessage)
+      ErrorReporter.report(LogLevel.ERROR, categoryKey, errorMessage)
     }
     ComponentUtils.rethrow(e)
     return null

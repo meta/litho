@@ -28,10 +28,20 @@ object MountHelper {
   fun requestMount(
       componentTree: ComponentTree,
       visibleRect: Rect?,
-      processVisibilityOutputs: Boolean
+      processVisibilityOutputs: Boolean,
   ) {
-    val lithoView = componentTree.lithoView
+    val lithoView = componentTree.getLithoView()
     lithoView?.mountComponent(visibleRect, processVisibilityOutputs)
+  }
+
+  /**
+   * Mounts, ahead of layout, the items of [componentTree] that are excluded from incremental mount,
+   * and releases nothing that is mounted, so a list can call it whenever it binds a row, also a row
+   * that is on screen. Does nothing if the tree is not set on a view.
+   */
+  @JvmStatic
+  fun requestMountForExcludedItems(componentTree: ComponentTree) {
+    componentTree.getLithoView()?.requestMountForExcludedItems()
   }
 
   private val emptyRect = Rect()

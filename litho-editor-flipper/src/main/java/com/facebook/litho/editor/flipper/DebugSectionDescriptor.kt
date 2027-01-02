@@ -77,15 +77,12 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
 
   @Throws(Exception::class)
   override fun getData(node: DebugSection?): List<Named<FlipperObject>> {
-    // TODO T39526148 add changeset info
     val data: MutableList<Named<FlipperObject>> = ArrayList()
 
     node ?: return data
 
     val propData = getPropData(node)
-    if (propData != null) {
-      data.addAll(propData)
-    }
+    data.addAll(propData)
 
     val stateData = getStateData(node)
     if (stateData != null) {
@@ -100,14 +97,11 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
       node: DebugSection?,
       path: Array<String>,
       kind: FlipperValueHint?,
-      value: FlipperDynamic
-  ) {
-    // TODO T39526148
-  }
+      value: FlipperDynamic,
+  ) {}
 
   @Throws(Exception::class)
   override fun getAttributes(node: DebugSection?): List<Named<String>> {
-    // TODO T39526148
     val attrs: List<Named<String>> = ArrayList()
     return attrs
   }
@@ -136,6 +130,7 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
     } else {
       for (i in 0..<childCount) {
         val child = getChildAt(node, i)
+        @Suppress("UNCHECKED_CAST") // Flipper descriptor narrowing (debug-only, kept)
         val descriptor = descriptorForClass(child.javaClass) as NodeDescriptor<Any?>?
         checkNotNull(descriptor).setHighlighted(child, selected, isAlignmentMode)
       }
@@ -155,12 +150,12 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
       return
     }
 
-    val padding =
-        Rect(
-            ViewCompat.getPaddingStart(node),
-            node.paddingTop,
-            ViewCompat.getPaddingEnd(node),
-            node.paddingBottom)
+    val padding = Rect(
+        ViewCompat.getPaddingStart(node),
+        node.paddingTop,
+        ViewCompat.getPaddingEnd(node),
+        node.paddingBottom,
+    )
 
     val margin: Rect
     val params = node.layoutParams
@@ -171,7 +166,8 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
               MarginLayoutParamsCompat.getMarginStart(marginParams),
               marginParams.topMargin,
               MarginLayoutParamsCompat.getMarginEnd(marginParams),
-              marginParams.bottomMargin)
+              marginParams.bottomMargin,
+          )
     } else {
       margin = Rect()
     }
@@ -225,12 +221,12 @@ class DebugSectionDescriptor : NodeDescriptor<DebugSection>() {
 
   @Throws(Exception::class)
   override fun getDecoration(node: DebugSection?): String? {
-    // TODO T39526148
     return null
   }
 
   @Throws(Exception::class)
   override fun matches(query: String, node: DebugSection?): Boolean {
+    @Suppress("UNCHECKED_CAST") // Flipper descriptor narrowing (debug-only, kept)
     val descriptor = descriptorForClass(Any::class.java) as NodeDescriptor<Any?>?
     return checkNotNull(descriptor).matches(query, node)
   }

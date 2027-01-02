@@ -16,7 +16,6 @@
 
 package com.facebook.rendercore
 
-import android.annotation.TargetApi
 import android.app.Activity
 import android.app.Application
 import android.app.Service
@@ -24,12 +23,16 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
+import android.view.Choreographer
 import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.VisibleForTesting
 import androidx.core.util.Pools
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
 import com.facebook.rendercore.thread.utils.ThreadUtils.runOnUiThread
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +47,10 @@ import javax.annotation.concurrent.GuardedBy
 object MountContentPools {
 
   private var mountItemPoolsReleaseValidator: MountItemPoolsReleaseValidator? = null
+
+  const val ATTACHED_VIEW_RELEASED_CATEGORY: String = "MountContentPools:ReleasedAttachedView"
+  const val ATTACHED_VIEW_ACQUIRED_CATEGORY: String = "MountContentPools:AcquiredAttachedView"
+  private const val MAX_REPORTED_PARENTS: Int = 4
 
   /** A factory used to create [MountContentPools.ContentPool]s. */
   fun interface Factory {
@@ -77,6 +84,13 @@ object MountContentPools {
   /** Should be used to disable pooling entirely for debugging, testing, and other use cases. */
   @JvmField var isPoolingDisabled: Boolean = false
 
+  /**
+   * Enables per-pool usage statistics tracking (acquire hits/misses, releases, discards, peak
+   * size). When false (default), [DefaultContentPool] skips all stats bookkeeping so there is zero
+   * overhead on the acquire/release hot path. Set to true by the observability system at init time.
+   */
+  @JvmField var isStatsTrackingEnabled: Boolean = false
+
   /** Can be used to return a custom Pool implementation for testing. */
   private val mountContentPoolFactory: ThreadLocal<Factory> = ThreadLocal<Factory>()
 
@@ -86,14 +100,18 @@ object MountContentPools {
   fun acquireMountContent(
       context: Context,
       poolableMountContent: ContentAllocator<*>,
-      poolScope: PoolScope = PoolScope.None
+      poolScope: PoolScope = PoolScope.None,
   ): Any {
     val contentFromPool =
         if (poolableMountContent.poolingPolicy.canAcquireContent) {
-          val pool =
-              getOrCreateMountContentPool(
-                  context = context, allocator = poolableMountContent, poolScope = poolScope)
-          pool?.acquire(poolableMountContent)
+          val pool = getOrCreateMountContentPool(
+              context = context,
+              allocator = poolableMountContent,
+              poolScope = poolScope,
+          )
+          pool?.acquire(poolableMountContent)?.let { content ->
+            discardIfAttached(content, poolableMountContent)
+          }
         } else {
           null
         }
@@ -104,7 +122,8 @@ object MountContentPools {
           val isTracing = RenderCoreSystrace.isTracing()
           if (isTracing) {
             RenderCoreSystrace.beginSection(
-                "MountContentPools:createMountContent ${poolableMountContent.poolKeyTypeName}")
+                "MountContentPools:createMountContent ${poolableMountContent.poolKeyTypeName}",
+            )
           }
           val newContent = poolableMountContent.createContent(context)
           if (isTracing) {
@@ -120,26 +139,94 @@ object MountContentPools {
         }
   }
 
+  /**
+   * Something outside the pool can still hold a pooled View and give it a parent: an Android
+   * `Visibility` transition re-parents Views it saw disappear into the scene root's overlay, even
+   * after they were cleanly unmounted and released. Mounting such a View throws in `addView`, so
+   * the pool drops it and the caller creates new content. The holder that attached it keeps owning
+   * it, so `onContentDiscarded` is not called: it would release resources that holder is still
+   * drawing.
+   */
+  private fun discardIfAttached(content: Any, allocator: ContentAllocator<*>): Any? {
+    if (content !is View || content.parent == null) {
+      return content
+    }
+    reportAttachedView(
+        ATTACHED_VIEW_ACQUIRED_CATEGORY,
+        "Acquired",
+        content,
+        allocator.poolKeyTypeName,
+    )
+    return null
+  }
+
   @JvmStatic
   fun recycle(
       context: Context,
       poolableMountContent: ContentAllocator<*>,
       mountContent: Any,
-      poolScope: PoolScope = PoolScope.None
+      poolScope: PoolScope = PoolScope.None,
   ) {
-    if (RenderCoreConfig.removeComponentHostListeners) {
-      if (mountContent is Host) {
-        mountContent.removeViewListeners()
+    val isTracing = RenderCoreSystrace.isTracing()
+    if (isTracing) {
+      RenderCoreSystrace.beginSection(
+          "MountContentPools:recycleToPool ${poolableMountContent.poolKeyTypeName}",
+      )
+    }
+    try {
+      if (RenderCoreConfig.removeComponentHostListeners) {
+        if (mountContent is Host) {
+          mountContent.removeViewListeners()
+        }
+      }
+      if (reportIfAttached(mountContent, poolableMountContent)) {
+        // Owned by whoever attached it, so it is neither pooled nor discarded; see
+        // discardIfAttached.
+        return
+      }
+
+      val pool =
+          if (poolableMountContent.poolingPolicy.canReleaseContent) {
+            getOrCreateMountContentPool(
+                context = context,
+                allocator = poolableMountContent,
+                poolScope = poolScope,
+            )
+          } else {
+            null
+          }
+      if (pool != null && shouldHoldUntilDrawn(mountContent)) {
+        ReleasedViewGroups.hold(context, poolableMountContent, mountContent, poolScope)
+      } else if (shouldDiscard(mountContent)) {
+        poolableMountContent.onContentDiscarded?.invoke(mountContent)
+      } else {
+        releaseToPool(pool, poolableMountContent, mountContent)
+      }
+    } finally {
+      if (isTracing) {
+        RenderCoreSystrace.endSection()
       }
     }
-    val pool =
-        if (poolableMountContent.poolingPolicy.canReleaseContent) {
-          getOrCreateMountContentPool(
-              context = context, allocator = poolableMountContent, poolScope = poolScope)
-        } else {
-          null
-        }
+  }
 
+  private fun reportIfAttached(content: Any, allocator: ContentAllocator<*>): Boolean {
+    if (content !is View || content.parent == null) {
+      return false
+    }
+    reportAttachedView(
+        ATTACHED_VIEW_RELEASED_CATEGORY,
+        "Released",
+        content,
+        allocator.poolKeyTypeName,
+    )
+    return true
+  }
+
+  private fun releaseToPool(
+      pool: ContentPool?,
+      poolableMountContent: ContentAllocator<*>,
+      mountContent: Any,
+  ) {
     if (pool == null) {
       // There is no pool, call onContentDiscarded to allow for releasing resources if needed.
       poolableMountContent.onContentDiscarded?.invoke(mountContent)
@@ -148,7 +235,9 @@ object MountContentPools {
 
     if (mountItemPoolsReleaseValidator != null && mountContent is View) {
       mountItemPoolsReleaseValidator?.assertValidRelease(
-          mountContent, listOf(poolableMountContent.poolKeyTypeName))
+          mountContent,
+          listOf(poolableMountContent.poolKeyTypeName),
+      )
     }
 
     val releasedToThePool = pool.release(mountContent)
@@ -160,16 +249,173 @@ object MountContentPools {
     }
   }
 
+  private fun shouldHoldUntilDrawn(mountContent: Any): Boolean =
+      RenderCoreConfig.holdReleasedViewGroupsUntilDrawn &&
+          Build.VERSION.SDK_INT < Build.VERSION_CODES.O &&
+          mountContent is ViewGroup &&
+          Looper.myLooper() == Looper.getMainLooper()
+
+  private fun shouldDiscard(mountContent: Any): Boolean =
+      RenderCoreConfig.discardReleasedViewGroups &&
+          Build.VERSION.SDK_INT < Build.VERSION_CODES.O &&
+          mountContent is ViewGroup
+
+  /** Looks up the pool [recycle] released into, without creating one if it was cleared since. */
+  private fun findMountContentPool(
+      context: Context,
+      allocator: ContentAllocator<*>,
+      poolScope: PoolScope,
+  ): ContentPool? {
+    if (isPoolingDisabled) {
+      return null
+    }
+    synchronized(mountContentLock) {
+      val contextContentPools = mountContentPoolsByContext[context] ?: return null
+      val pools =
+          if (poolScope == PoolScope.None) {
+            contextContentPools.unscopedPools
+          } else {
+            contextContentPools.scopedPools[poolScope]
+          }
+      return pools?.get(allocator.getPoolKey())
+    }
+  }
+
+  /**
+   * ViewGroups kept out of their pools until a frame has been drawn since their release; see
+   * [RenderCoreConfig.holdReleasedViewGroupsUntilDrawn]. Main thread only.
+   */
+  private object ReleasedViewGroups : Choreographer.FrameCallback {
+
+    private class Held(
+        val context: Context,
+        val allocator: ContentAllocator<*>,
+        val content: Any,
+        val poolScope: PoolScope,
+    )
+
+    /** Released since the last frame callback, which can run before that frame's traversal. */
+    private var waiting = ArrayList<Held>()
+
+    /** Released before the last frame callback, so that frame's traversal has drawn since. */
+    private var drawn = ArrayList<Held>()
+
+    private var isScheduled = false
+
+    fun hold(context: Context, allocator: ContentAllocator<*>, content: Any, poolScope: PoolScope) {
+      waiting.add(Held(context, allocator, content, poolScope))
+      schedule()
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+      isScheduled = false
+      val ready = drawn
+      drawn = waiting
+      waiting = ArrayList()
+      for (held in ready) {
+        // Re-parented during the hold, so it belongs to its new parent; see discardIfAttached.
+        if (reportIfAttached(held.content, held.allocator)) {
+          continue
+        }
+        releaseToPool(
+            findMountContentPool(held.context, held.allocator, held.poolScope),
+            held.allocator,
+            held.content,
+        )
+      }
+      if (drawn.isNotEmpty()) {
+        schedule()
+      }
+    }
+
+    fun clear() {
+      if (isScheduled) {
+        Choreographer.getInstance().removeFrameCallback(this)
+        isScheduled = false
+      }
+      for (held in waiting + drawn) {
+        held.allocator.onContentDiscarded?.invoke(held.content)
+      }
+      waiting.clear()
+      drawn.clear()
+    }
+
+    private fun schedule() {
+      if (!isScheduled) {
+        isScheduled = true
+        Choreographer.getInstance().postFrameCallback(this)
+      }
+    }
+  }
+
+  /**
+   * A pooled View that still has a parent crashes the next mount that acquires it, in
+   * `ViewGroup.addView` ("The specified child already has a parent"), far from the code that
+   * attached it. Reporting here captures the stack of the release or acquire instead.
+   */
+  private fun reportAttachedView(category: String, action: String, view: View, poolKey: String) {
+    val message =
+        "$action a View from the mount content pool while it is still attached: " +
+            "content=${view.javaClass.name}, pool=$poolKey, " +
+            "attachedToWindow=${view.isAttachedToWindow}, parents=${describeParents(view)}"
+    ErrorReporter.report(LogLevel.ERROR, category, message, IllegalStateException(message))
+  }
+
+  private fun describeParents(view: View): String {
+    val parents = ArrayList<String>(MAX_REPORTED_PARENTS)
+    var parent = view.parent
+    while (parent != null && parents.size < MAX_REPORTED_PARENTS) {
+      parents.add(parent.javaClass.name)
+      parent = parent.parent
+    }
+    return parents.joinToString(" > ")
+  }
+
+  @JvmStatic
+  fun getContentPoolItemCount(
+      context: Context,
+      allocator: ContentAllocator<*>,
+      poolScope: PoolScope = PoolScope.None,
+  ): Int {
+    if (isPoolingDisabled) {
+      return 0
+    }
+
+    return synchronized(mountContentLock) {
+      if (poolScope.isReleased()) {
+        return@synchronized 0
+      }
+      val contextContentPools = mountContentPoolsByContext[context]
+      val scopedPools = contextContentPools?.getPools(poolScope)
+      val pool = scopedPools?.get(allocator.getPoolKey())
+      pool?.pooledItemsCount ?: 0
+    }
+  }
+
   @JvmStatic
   fun maybePreallocateContent(
       context: Context,
       poolableMountContent: ContentAllocator<*>,
-      poolScope: PoolScope = PoolScope.None
+      poolScope: PoolScope = PoolScope.None,
   ): Boolean {
-    val pool =
-        getOrCreateMountContentPool(
-            context = context, allocator = poolableMountContent, poolScope = poolScope)
-    return pool?.maybePreallocateContent(context, poolableMountContent) ?: false
+    val isTracing = RenderCoreSystrace.isTracing()
+    if (isTracing) {
+      RenderCoreSystrace.beginSection(
+          "MountContentPools:maybePreallocateContent ${poolableMountContent.poolKeyTypeName}",
+      )
+    }
+    try {
+      val pool = getOrCreateMountContentPool(
+          context = context,
+          allocator = poolableMountContent,
+          poolScope = poolScope,
+      )
+      return pool?.maybePreallocateContent(context, poolableMountContent) ?: false
+    } finally {
+      if (isTracing) {
+        RenderCoreSystrace.endSection()
+      }
+    }
   }
 
   /**
@@ -183,24 +429,36 @@ object MountContentPools {
       context: Context,
       poolSize: Int,
       poolableMountContent: ContentAllocator<*>,
-      poolScope: PoolScope = PoolScope.None
+      poolScope: PoolScope = PoolScope.None,
   ) {
     if (poolSize == 0) {
       return
     }
 
-    val pool =
-        getOrCreateMountContentPool(
-            context = context,
-            allocator = poolableMountContent,
-            poolScope = poolScope,
-            poolSize = poolSize)
+    val isTracing = RenderCoreSystrace.isTracing()
+    if (isTracing) {
+      RenderCoreSystrace.beginSection(
+          "MountContentPools:prefillMountContentPool ${poolableMountContent.poolKeyTypeName}",
+      )
+    }
+    try {
+      val pool = getOrCreateMountContentPool(
+          context = context,
+          allocator = poolableMountContent,
+          poolScope = poolScope,
+          poolSize = poolSize,
+      )
 
-    if (pool != null) {
-      for (i in 0 until poolSize) {
-        if (!pool.release(poolableMountContent.createContent(context))) {
-          break
+      if (pool != null) {
+        for (i in 0 until poolSize) {
+          if (!pool.release(poolableMountContent.createContent(context))) {
+            break
+          }
         }
+      }
+    } finally {
+      if (isTracing) {
+        RenderCoreSystrace.endSection()
       }
     }
   }
@@ -213,13 +471,16 @@ object MountContentPools {
       context: Context,
       allocator: ContentAllocator<*>,
       poolScope: PoolScope,
-      poolSize: Int = allocator.poolSize()
+      poolSize: Int = allocator.poolSize(),
   ): ContentPool? {
     if (isPoolingDisabled || poolSize <= 0) {
       return null
     }
 
     synchronized(mountContentLock) {
+      if (poolScope.isReleased()) {
+        return null
+      }
       var contextContentPools = mountContentPoolsByContext[context]
       if (contextContentPools == null) {
         val rootContext = getRootContext(context)
@@ -227,6 +488,12 @@ object MountContentPools {
           return null
         }
         ensureLifecycleCallbacks(rootContext)
+        if (
+            RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving &&
+                destroyedRootContexts.containsKey(rootContext)
+        ) {
+          return null
+        }
         contextContentPools = ContextContentPools()
         mountContentPoolsByContext[context] = contextContentPools
       }
@@ -252,6 +519,9 @@ object MountContentPools {
   @JvmStatic
   @VisibleForTesting(otherwise = androidx.annotation.VisibleForTesting.PACKAGE_PRIVATE)
   fun clear() {
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      ReleasedViewGroups.clear()
+    }
     synchronized(mountContentLock) {
       // Clear pools and dispatch OnClearedListeners before clearing the maps
       mountContentPoolsByContext.values.forEach { contextContentPool -> contextContentPool.clear() }
@@ -284,10 +554,12 @@ object MountContentPools {
    */
   private fun getRootContext(context: Context): Context {
     var currentContext = context
-    while (currentContext is ContextWrapper &&
-        currentContext !is Activity &&
-        currentContext !is Application &&
-        currentContext !is Service) {
+    while (
+        currentContext is ContextWrapper &&
+            currentContext !is Activity &&
+            currentContext !is Application &&
+            currentContext !is Service
+    ) {
       currentContext = currentContext.baseContext
     }
     return currentContext
@@ -300,18 +572,25 @@ object MountContentPools {
           if (!contextsWithLifecycleObservers.containsKey(context)) {
             contextsWithLifecycleObservers[context] = true
             runOnUiThread {
-              context.lifecycle.addObserver(PoolsLifecycleObserver(context.lifecycle.currentState))
+              if (
+                  RenderCoreConfig.clearPoolsOfLifecycleOwnerDestroyedBeforeObserving &&
+                      context.lifecycle.currentState == Lifecycle.State.DESTROYED
+              ) {
+                onContextDestroyed(context)
+                synchronized(mountContentLock) { contextsWithLifecycleObservers.remove(context) }
+              } else {
+                context.lifecycle.addObserver(
+                    PoolsLifecycleObserver(context.lifecycle.currentState),
+                )
+              }
             }
           }
         }
       } else if (activityCallbacks == null) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.ICE_CREAM_SANDWICH) {
-          throw RuntimeException(
-              "Activity callbacks must be invoked manually below ICS (API level 14)")
-        }
         activityCallbacks = PoolsActivityCallback()
         (context.applicationContext as Application).registerActivityLifecycleCallbacks(
-            activityCallbacks)
+            activityCallbacks,
+        )
       }
     }
   }
@@ -333,6 +612,20 @@ object MountContentPools {
     }
   }
 
+  /**
+   * Evicts ONLY the pool entry keyed by exactly [context] (identity match).
+   *
+   * For display contexts RenderCore cannot observe (dialogs, presentations): unlike
+   * [onContextDestroyed] it neither sweeps sibling wrapper keys nor marks the host root destroyed,
+   * so the host Activity keeps pooling.
+   */
+  @JvmStatic
+  fun onNonActivityContextDestroyed(context: Context) {
+    synchronized(mountContentLock) {
+      mountContentPoolsByContext.remove(context)?.clear()
+    }
+  }
+
   @GuardedBy("mountContentLock")
   private fun clearMatchingContexts(
       context: Context,
@@ -349,6 +642,28 @@ object MountContentPools {
         iterator.remove()
         contextContentPool.clear()
       }
+    }
+  }
+
+  /**
+   * Returns a snapshot of pool statistics for all active pools. Useful for observability and
+   * detecting pool sizing issues.
+   */
+  @JvmStatic
+  fun getAllPoolStats(): List<PoolStats> {
+    synchronized(mountContentLock) {
+      val result = mutableListOf<PoolStats>()
+      for (contextPools in mountContentPoolsByContext.values) {
+        for (pool in contextPools.unscopedPools.values) {
+          pool.getPoolStats()?.let { result.add(it) }
+        }
+        for (scopedMap in contextPools.scopedPools.values) {
+          for (pool in scopedMap.values) {
+            pool.getPoolStats()?.let { result.add(it) }
+          }
+        }
+      }
+      return result
     }
   }
 
@@ -383,7 +698,6 @@ object MountContentPools {
     }
 
   /** Empty implementation of the [Application.ActivityLifecycleCallbacks] interface */
-  @TargetApi(Build.VERSION_CODES.ICE_CREAM_SANDWICH)
   private class PoolsActivityCallback : Application.ActivityLifecycleCallbacks {
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
       onContextCreated(activity)
@@ -443,18 +757,22 @@ object MountContentPools {
       failOnDetection: Boolean,
       excludedPatterns: Set<Regex> = emptySet(),
       extraFields: List<MountItemPoolsReleaseValidator.FieldExtractionDefinition> = emptyList(),
-      onInvalidRelease: (exception: InvalidReleaseToMountPoolException) -> Unit
+      onInvalidRelease: (exception: InvalidReleaseToMountPoolException) -> Unit,
   ) {
     mountItemPoolsReleaseValidator =
         MountItemPoolsReleaseValidator(
             failOnDetection = failOnDetection,
             excludedPatterns = excludedPatterns,
             onInvalidRelease = onInvalidRelease,
-            extraFields = extraFields)
+            extraFields = extraFields,
+        )
   }
 
   /** Content pool that RenderCore uses to recycle content (such as Views) */
   interface ContentPool {
+
+    /** The number of items currently in the pool. */
+    val pooledItemsCount: Int
 
     /** Interface definition for a callback to be invoked when the pool is cleared. */
     fun interface OnClearedListener {
@@ -501,9 +819,50 @@ object MountContentPools {
 
     /** Clears the pool and dispatches [OnClearedListener] if present. */
     fun clear(): Unit = Unit
+
+    /** Returns a snapshot of pool statistics for observability, or null if not tracked. */
+    fun getPoolStats(): PoolStats? = null
   }
 
-  open class DefaultContentPool(poolKey: Any, private val maxPoolSize: Int) : ContentPool {
+  /**
+   * Snapshot of pool usage statistics for observability.
+   *
+   * These stats enable detection of pool sizing issues:
+   * - Cold-start: [totalHits] == 0 on first mount pass
+   * - Steady-state misses: high [totalMisses] / ([totalHits] + [totalMisses]) ratio
+   * - Oversized: [peakSize] << [maxSize] (pool larger than needed)
+   * - Undersized: [totalDiscards] > 0 (content discarded because pool was full)
+   */
+  @DataClassGenerate
+  data class PoolStats(
+      /** Debug name for this pool (typically the component class name). */
+      val name: String,
+      /**
+       * Unique identifier for this pool instance. Distinguishes pools that share the same [name]
+       * but exist in different contexts or scopes (e.g., multiple Activities each have their own
+       * ViewAllocator pool).
+       */
+      val id: Int,
+      /** Maximum capacity of the pool. */
+      val maxSize: Int,
+      /** Current number of items in the pool. */
+      val currentSize: Int,
+      /** Highest number of items the pool has held simultaneously. */
+      val peakSize: Int,
+      /** Total number of acquire() calls. */
+      val totalAcquires: Int,
+      /** Number of acquire() calls that returned content (pool hit). */
+      val totalHits: Int,
+      /** Number of acquire() calls that returned null (pool miss). */
+      val totalMisses: Int,
+      /** Total number of release() calls. */
+      val totalReleases: Int,
+      /** Number of release() calls where the pool was full (content discarded). */
+      val totalDiscards: Int,
+  )
+
+  open class DefaultContentPool(private val poolKey: Any, private val maxPoolSize: Int) :
+      ContentPool {
 
     private val pool: Pools.SynchronizedPool<Any> = Pools.SynchronizedPool(maxPoolSize)
 
@@ -513,34 +872,133 @@ object MountContentPools {
 
     private var onClearedListener: ContentPool.OnClearedListener? = null
 
+    // Pool usage stats for observability
+    private val _totalAcquires = AtomicInteger(0)
+    private val _totalHits = AtomicInteger(0)
+    private val _totalMisses = AtomicInteger(0)
+    private val _totalReleases = AtomicInteger(0)
+    private val _totalDiscards = AtomicInteger(0)
+    private val _peakSize = AtomicInteger(0)
+
+    override val pooledItemsCount: Int
+      get() = currentPoolSize.get()
+
     override fun acquire(contentAllocator: ContentAllocator<*>): Any? {
-      val content = pool.acquire()
-      if (content != null) {
-        currentPoolSize.decrementAndGet()
+      val isTracing = RenderCoreSystrace.isTracing()
+      if (isTracing) {
+        val poolKey = contentAllocator.getPoolKey()
+        RenderCoreSystrace.beginSection(
+            "MountContentPools:acquireFromPool ${(poolKey as? Class<*>)?.simpleName ?: poolKey}",
+        )
       }
-      return content
+      try {
+        val tracking = isStatsTrackingEnabled
+        if (tracking) {
+          _totalAcquires.incrementAndGet()
+        }
+        val content = pool.acquire()
+        if (content != null) {
+          currentPoolSize.decrementAndGet()
+          if (tracking) {
+            _totalHits.incrementAndGet()
+          }
+        } else {
+          if (tracking) {
+            _totalMisses.incrementAndGet()
+          }
+        }
+        return content
+      } finally {
+        if (isTracing) {
+          RenderCoreSystrace.endSection()
+        }
+      }
     }
 
     override fun release(item: Any): Boolean {
-      return try {
-        val releasedIntoPool = pool.release(item)
-        if (releasedIntoPool) {
-          currentPoolSize.incrementAndGet()
-        }
-        releasedIntoPool
-      } catch (e: IllegalStateException) {
-        val metadata = "Failed to release item to DefaultContentPool: $debugIdentifier"
-        throw IllegalStateException(metadata, e)
+      val isTracing = RenderCoreSystrace.isTracing()
+      if (isTracing) {
+        RenderCoreSystrace.beginSection(
+            "MountContentPools:releaseToPool ${(poolKey as? Class<*>)?.simpleName ?: poolKey}",
+        )
       }
+      try {
+        val tracking = isStatsTrackingEnabled
+        if (tracking) {
+          _totalReleases.incrementAndGet()
+        }
+        return try {
+          val releasedIntoPool = pool.release(item)
+          if (releasedIntoPool) {
+            val newSize = currentPoolSize.incrementAndGet()
+            if (tracking) {
+              // Update peak size atomically
+              var peak = _peakSize.get()
+              while (newSize > peak) {
+                if (_peakSize.compareAndSet(peak, newSize)) {
+                  break
+                }
+                peak = _peakSize.get()
+              }
+            }
+          } else {
+            if (tracking) {
+              _totalDiscards.incrementAndGet()
+            }
+          }
+          releasedIntoPool
+        } catch (e: IllegalStateException) {
+          val metadata = "Failed to release item to DefaultContentPool: $debugIdentifier"
+          throw IllegalStateException(metadata, e)
+        }
+      } finally {
+        if (isTracing) {
+          RenderCoreSystrace.endSection()
+        }
+      }
+    }
+
+    override fun getPoolStats(): PoolStats? {
+      if (!isStatsTrackingEnabled) {
+        return null
+      }
+      return PoolStats(
+          name = debugIdentifier,
+          id = System.identityHashCode(this),
+          maxSize = maxPoolSize,
+          currentSize = currentPoolSize.get(),
+          peakSize = _peakSize.get(),
+          totalAcquires = _totalAcquires.get(),
+          totalHits = _totalHits.get(),
+          totalMisses = _totalMisses.get(),
+          totalReleases = _totalReleases.get(),
+          totalDiscards = _totalDiscards.get(),
+      )
     }
 
     override fun maybePreallocateContent(
         c: Context,
-        contentAllocator: ContentAllocator<*>
+        contentAllocator: ContentAllocator<*>,
     ): Boolean {
-      return if (currentPoolSize.get() < maxPoolSize) {
-        release(contentAllocator.createContent(c))
-      } else false
+      val isTracing = RenderCoreSystrace.isTracing()
+      if (isTracing) {
+        val poolKey = contentAllocator.getPoolKey()
+        RenderCoreSystrace.beginSection(
+            "MountContentPools:preallocateToPool ${(poolKey as? Class<*>)?.simpleName ?: poolKey}",
+        )
+      }
+      try {
+        if (RenderCoreConfig.disableDefaultPoolPreallocation) {
+          return false
+        }
+        return if (currentPoolSize.get() < maxPoolSize) {
+          release(contentAllocator.createContent(c))
+        } else false
+      } finally {
+        if (isTracing) {
+          RenderCoreSystrace.endSection()
+        }
+      }
     }
 
     override fun setOnClearedListener(listener: ContentPool.OnClearedListener?) {
@@ -581,7 +1039,7 @@ sealed interface PoolScope {
    * A pool scope that automatically releases the pool when the given [lifecycle] transitions to
    * destroyed state
    */
-  class LifecycleAware(lifecycle: Lifecycle) : PoolScope {
+  class LifecycleAware(internal val lifecycle: Lifecycle) : PoolScope {
     init {
       lifecycle.addObserver(
           object : DefaultLifecycleObserver {
@@ -589,7 +1047,8 @@ sealed interface PoolScope {
               lifecycle.removeObserver(this)
               MountContentPools.releaseScope(this@LifecycleAware)
             }
-          })
+          },
+      )
     }
   }
 
@@ -617,7 +1076,7 @@ private class ContextContentPools {
 
   /** Returns pools associated with [poolScope] or [unscopedPools] if [poolScope] is null. */
   fun getPools(
-      poolScope: PoolScope = PoolScope.None
+      poolScope: PoolScope = PoolScope.None,
   ): MutableMap<Any, MountContentPools.ContentPool> {
     if (poolScope == PoolScope.None) {
       return unscopedPools
@@ -652,3 +1111,10 @@ private class ContextContentPools {
     contentPool.setOnClearedListener(null)
   }
 }
+
+/**
+ * A [PoolScope.LifecycleAware] scope whose lifecycle is destroyed gets no pool, so content its
+ * surface recycles late is discarded instead of kept where nothing will release it.
+ */
+private fun PoolScope.isReleased(): Boolean =
+    this is PoolScope.LifecycleAware && lifecycle.currentState == Lifecycle.State.DESTROYED

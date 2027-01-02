@@ -41,6 +41,18 @@ class TreePropsTest {
   }
 
   @Test
+  fun `a container is empty until a tree prop is set and again after reset`() {
+    val container = TreePropContainer()
+    assertThat(container.isEmpty()).isTrue
+
+    container.put(TestIntTreeProp, 1)
+    assertThat(container.isEmpty()).isFalse
+
+    container.reset()
+    assertThat(container.isEmpty()).isTrue
+  }
+
+  @Test
   fun `when ComponentTree is created with TreeProps then component should receive tree props`() {
     val tree = ComponentTree.create(parentContext).build()
     val assertion = AtomicReference<ComponentScope.() -> Unit>()
@@ -82,8 +94,6 @@ class TreePropsTest {
     assertion.set {
       didRun = true
       assertThat(TestIntTreeProp.value).isEqualTo(2)
-      /* TODO(T192860025): This will fail because the tree prop input will override component tree tree props */
-      // assertThat(TestAnyTreeProp.value).isEqualTo("not-string")
     }
 
     // just to set tree props
@@ -91,11 +101,11 @@ class TreePropsTest {
     treeprops.put(TestIntTreeProp, 2)
     tree.setRootAndSizeSpecSync(
         component,
-        /* TODO(T192860025): This is required because LayoutState::isCompatibleComponentAndSpec doesn't compare tree props */
         exactly(100),
         exactly(100),
         Size(),
-        treeprops)
+        treeprops,
+    )
 
     assertThat(didRun).describedAs("resolves the component again").isTrue
   }
@@ -129,11 +139,11 @@ class TreePropsTest {
     treeprops.put(TestAnyTreeProp, TestAnyTreeProp.defaultValue)
     tree.setRootAndSizeSpecSync(
         component,
-        /* TODO(T192860025): This is required because LayoutState::isCompatibleComponentAndSpec doesn't compare tree props */
         exactly(200),
         exactly(200),
         Size(),
-        treeprops)
+        treeprops,
+    )
 
     assertThat(didRun).describedAs("does not resolve the component again").isFalse()
   }

@@ -22,18 +22,18 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import com.facebook.primitive.utils.types.Point
+import com.facebook.rendercore.geometry.Point
 
 /** Wrap the specified [block] in calls to [Canvas.saveLayer] and [Canvas.restoreToCount]. */
 @Suppress("DEPRECATION")
 @SuppressLint("DeprecatedMethod")
-inline fun Canvas.withLayer(
+fun Canvas.withLayer(
     x: Float,
     y: Float,
     width: Float,
     height: Float,
     paint: Paint?,
-    block: Canvas.() -> Unit
+    block: Canvas.() -> Unit,
 ) {
   val checkpoint = saveLayer(x, y, x + width, y + height, paint, Canvas.ALL_SAVE_FLAG)
   try {
@@ -57,14 +57,12 @@ inline fun Canvas.withLayer(
  *    as a full circle, regardless of direction (clockwise or counter clockwise)
  */
 fun standardizeArc(startDegrees: Float, endDegrees: Float, clockwise: Boolean): Pair<Float, Float> {
-  var start = startDegrees
-  var end = endDegrees
+  val start: Float
   var sweep = endDegrees - startDegrees
   if (sweep >= 360F || sweep <= -360F) {
     start = 0F
     sweep = 360F
   } else {
-    end = endDegrees.mod(360F)
     start = startDegrees.mod(360F)
     sweep = sweep.mod(360F)
     if (!clockwise) {
@@ -92,7 +90,8 @@ fun Path.addArc(
   arcTo(
       RectF(center.x - radius, center.y - radius, center.x + radius, center.y + radius),
       start,
-      sweep)
+      sweep,
+  )
 }
 
 /**
@@ -105,7 +104,7 @@ fun Canvas.drawArc(
     startDegrees: Float,
     endDegrees: Float,
     clockwise: Boolean,
-    paint: Paint
+    paint: Paint,
 ) {
   val (start, sweep) = standardizeArc(startDegrees, endDegrees, clockwise)
   drawArc(
@@ -113,11 +112,12 @@ fun Canvas.drawArc(
       start,
       sweep,
       false,
-      paint)
+      paint,
+  )
 }
 
 /** Copies 9 values from the matrix into the array and returns the array. */
-inline var Matrix.values: FloatArray
+var Matrix.values: FloatArray
   get() {
     val values = FloatArray(9)
     getValues(values)

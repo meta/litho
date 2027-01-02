@@ -26,6 +26,7 @@ import android.text.TextWatcher
 import android.text.method.ArrowKeyMovementMethod
 import android.text.method.KeyListener
 import android.text.method.MovementMethod
+import android.text.method.TransformationMethod
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.KeyEvent
@@ -37,6 +38,7 @@ import com.facebook.litho.Component
 import com.facebook.litho.ComponentContext
 import com.facebook.litho.Handle
 import com.facebook.litho.StateValue
+import com.facebook.litho.Style
 import com.facebook.litho.annotations.CachedValue
 import com.facebook.litho.annotations.ExcuseMySpec
 import com.facebook.litho.annotations.FromTrigger
@@ -92,6 +94,7 @@ import com.facebook.litho.config.ComponentsConfiguration
  * @see [EditText]
  * @prop initialText Initial text to display. If set, the value is set on the EditText exactly once:
  *   on initial mount. From then on, the EditText's text property is not modified.
+ * @prop allowPrimitive If false, uses the legacy implementation for the lifetime of this input.
  * @prop hint Hint text to display.
  * @prop inputBackground The background of the EditText itself; this is subtly distinct from the
  *   Litho background prop. The padding of the inputBackground drawable will be applied to the
@@ -128,6 +131,13 @@ import com.facebook.litho.config.ComponentsConfiguration
  *   for behavior description.
  * @prop minLines Minimum number of lines to show.
  * @prop maxLines Maximum number of lines to show.
+ * @prop shouldIncludeFontPadding If set to false, removes the extra font metric padding above the
+ *   first line and below the last line. With a [maxLines] cap the asymmetry between that top and
+ *   bottom padding leaves the scroll offset off a line boundary, which renders a partially clipped
+ *   row of text; setting this to false keeps the visible viewport an exact multiple of the line
+ *   height. Defaults to true, matching the platform [android.widget.TextView] default.
+ * @prop lineSpacingMultiplier Line spacing multiplier, see
+ *   [android.widget.TextView.setLineSpacing]. Defaults to 1, the platform default.
  * @prop textWatchers Used to register text watchers e.g. mentions detection.
  * @prop movementMethod Used to set cursor positioning, scrolling and text selection functionality
  *   in EditText
@@ -137,8 +147,17 @@ import com.facebook.litho.config.ComponentsConfiguration
  *   error is null, the error message and icon will be cleared. See
  *   https://developer.android.com/reference/android/widget/TextView.html#setError for more details.
  * @prop errorDrawable Will show along with the error message when a message is set.
+ * @prop shouldUseMatchParentLayoutParams If set, the mounted [EditText] gets MATCH_PARENT layout
+ *   params instead of the WRAP_CONTENT ones its host adds by default. With WRAP_CONTENT, every edit
+ *   requests a layout that climbs to the window root. Litho already sizes the EditText exactly and
+ *   remeasures it when the line count changes, so that layout changes nothing. Replacing the text
+ *   with `setText` without changing the line count does not remeasure the input, so the input keeps
+ *   its size until the line count changes.
+ * @prop isHintOnOneLine If set, a single-paragraph hint is laid out as one line, ellipsized at the
+ *   input's width, whatever [maxLines] allows. Accessibility still reads the whole hint.
  */
 @ExcuseMySpec(reason = Reason.J2K_CONVERSION)
+@Deprecated("Use ExperimentalTextInput instead")
 @LayoutSpec(
     events =
         [
@@ -150,7 +169,9 @@ import com.facebook.litho.config.ComponentsConfiguration
             EditorActionEvent::class,
             SetTextEvent::class,
             InputConnectionEvent::class,
-            TextPastedEvent::class])
+            TextPastedEvent::class,
+        ],
+)
 internal object TextInputSpec {
 
   @JvmField
@@ -162,6 +183,7 @@ internal object TextInputSpec {
   val hintColorStateList: ColorStateList = ColorStateList.valueOf(Color.LTGRAY)
 
   @JvmField @PropDefault val hint: CharSequence = ""
+  @JvmField @PropDefault val allowPrimitive: Boolean = true
   @JvmField @PropDefault val initialText: CharSequence = ""
   @JvmField @PropDefault val shadowColor: Int = Color.GRAY
   @JvmField @PropDefault val textSize: Int = TextComponentSpec.UNSET
@@ -179,10 +201,15 @@ internal object TextInputSpec {
   @JvmField @PropDefault val multiline: Boolean = false
   @JvmField @PropDefault val minLines: Int = 1
   @JvmField @PropDefault val maxLines: Int = Int.MAX_VALUE
+  @JvmField @PropDefault val shouldIncludeFontPadding: Boolean = true
+  @JvmField @PropDefault val lineSpacingMultiplier: Float = 1f
   @JvmField @PropDefault val importantForAutofill: Int = 0
   @JvmField @PropDefault val disableAutofill: Boolean = false
   @JvmField @PropDefault val movementMethod: MovementMethod = ArrowKeyMovementMethod.getInstance()
   @JvmField @PropDefault val shouldExcludeFromIncrementalMount: Boolean = false
+  @JvmField @PropDefault val transformationMethod: TransformationMethod? = null
+  @JvmField @PropDefault val useTransformationMethod: Boolean = false
+  @JvmField @PropDefault val shouldUseMatchParentLayoutParams: Boolean = false
 
   @OnCreateLayout
   fun onCreateLayout(
@@ -214,6 +241,8 @@ internal object TextInputSpec {
       @Prop(optional = true) ellipsize: TextUtils.TruncateAt?,
       @Prop(optional = true) minLines: Int,
       @Prop(optional = true) maxLines: Int,
+      @Prop(optional = true, resType = ResType.BOOL) shouldIncludeFontPadding: Boolean,
+      @Prop(optional = true) lineSpacingMultiplier: Float,
       @Prop(optional = true) cursorDrawableRes: Int,
       @Prop(optional = true, resType = ResType.STRING) error: CharSequence?,
       @Prop(optional = true, resType = ResType.DRAWABLE) errorDrawable: Drawable?,
@@ -226,10 +255,16 @@ internal object TextInputSpec {
       @Prop(optional = true) selectionActionModeCallback: ActionMode.Callback?,
       @Prop(optional = true) insertionActionModeCallback: ActionMode.Callback?,
       @Prop(optional = true) shouldExcludeFromIncrementalMount: Boolean,
+      @Prop(optional = true) transformationMethod: TransformationMethod?,
+      @Prop(optional = true) useTransformationMethod: Boolean,
+      @Prop(optional = true) shouldUseMatchParentLayoutParams: Boolean,
+      @Prop(optional = true) isHintOnOneLine: Boolean,
+      @Prop(optional = true) externalTextInputController: TextInputController?,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ): Component {
-    return if (ComponentsConfiguration.usePrimitiveTextInput) {
+    return if (usePrimitiveTextInput) {
       ExperimentalTextInput(
           initialText = initialText ?: "",
           hint = hint ?: "",
@@ -257,6 +292,8 @@ internal object TextInputSpec {
           ellipsize = ellipsize,
           minLines = minLines,
           maxLines = maxLines,
+          shouldIncludeFontPadding = shouldIncludeFontPadding,
+          lineSpacingMultiplier = lineSpacingMultiplier,
           cursorDrawableRes = cursorDrawableRes,
           error = error,
           errorDrawable = errorDrawable,
@@ -270,6 +307,10 @@ internal object TextInputSpec {
           insertionActionModeCallback = insertionActionModeCallback,
           excludeFromIncrementalMount = shouldExcludeFromIncrementalMount,
           textInputController = textInputController,
+          transformationMethod = transformationMethod,
+          useTransformationMethod = useTransformationMethod,
+          shouldUseMatchParentLayoutParams = shouldUseMatchParentLayoutParams,
+          isHintOnOneLine = isHintOnOneLine,
           onTextChanged =
               TextInput.getTextChangedEventHandler(c)?.let { handler ->
                 { editText, text ->
@@ -342,7 +383,7 @@ internal object TextInputSpec {
                   handler.dispatchEvent(event) as? InputConnection
                 }
               },
-          style = null,
+          style = Style,
       )
     } else {
       TextInputComponent.create(c)
@@ -372,6 +413,8 @@ internal object TextInputSpec {
           .ellipsize(ellipsize)
           .minLines(minLines)
           .maxLines(maxLines)
+          .shouldIncludeFontPadding(shouldIncludeFontPadding)
+          .lineSpacingMultiplier(lineSpacingMultiplier)
           .cursorDrawableRes(cursorDrawableRes)
           .error(error)
           .errorDrawable(errorDrawable)
@@ -384,6 +427,8 @@ internal object TextInputSpec {
           .selectionActionModeCallback(selectionActionModeCallback)
           .insertionActionModeCallback(insertionActionModeCallback)
           .shouldExcludeFromIncrementalMount(shouldExcludeFromIncrementalMount)
+          .shouldUseMatchParentLayoutParams(shouldUseMatchParentLayoutParams)
+          .isHintOnOneLine(isHintOnOneLine)
           .handle(textInputHandle)
           .selectionChangedEventHandler(TextInput.getSelectionChangedEventHandler(c))
           .inputFocusChangedEventHandler(TextInput.getInputFocusChangedEventHandler(c))
@@ -399,17 +444,25 @@ internal object TextInputSpec {
   }
 
   @OnCreateInitialState
-  fun onCreateInitialState(c: ComponentContext?, textInputHandle: StateValue<Handle>) {
+  fun onCreateInitialState(
+      c: ComponentContext?,
+      @Prop(optional = true) allowPrimitive: Boolean,
+      textInputHandle: StateValue<Handle>,
+      usePrimitiveTextInput: StateValue<Boolean>,
+  ) {
     textInputHandle.set(Handle())
+    usePrimitiveTextInput.set(allowPrimitive && ComponentsConfiguration.usePrimitiveTextInput)
   }
 
   @JvmStatic
   @OnCalculateCachedValue(name = "textInputController")
   internal fun onCalculateTextInputController(
       c: ComponentContext,
+      @Prop(optional = true) externalTextInputController: TextInputController?,
+      @State usePrimitiveTextInput: Boolean,
   ): TextInputController? {
-    return if (ComponentsConfiguration.usePrimitiveTextInput) {
-      TextInputController()
+    return if (usePrimitiveTextInput) {
+      externalTextInputController ?: TextInputController()
     } else {
       null
     }
@@ -420,12 +473,28 @@ internal object TextInputSpec {
   fun requestFocus(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.requestFocus()
     } else {
       TextInputComponent.requestFocus(c, textInputHandle)
+    }
+  }
+
+  @JvmStatic
+  @OnTrigger(RequestFocusWithoutKeyboardEvent::class)
+  fun requestFocusWithoutKeyboard(
+      c: ComponentContext,
+      @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
+      @CachedValue textInputController: TextInputController?,
+  ) {
+    if (usePrimitiveTextInput) {
+      textInputController?.requestFocusWithoutKeyboard()
+    } else {
+      TextInputComponent.requestFocusWithoutKeyboard(c, textInputHandle)
     }
   }
 
@@ -434,9 +503,10 @@ internal object TextInputSpec {
   fun clearFocus(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.clearFocus()
     } else {
       TextInputComponent.clearFocus(c, textInputHandle)
@@ -447,9 +517,10 @@ internal object TextInputSpec {
   fun showCursor(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.showCursor()
     } else {
       TextInputComponent.showCursor(c, textInputHandle)
@@ -460,9 +531,10 @@ internal object TextInputSpec {
   fun hideCursor(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.hideCursor()
     } else {
       TextInputComponent.hideCursor(c, textInputHandle)
@@ -474,9 +546,10 @@ internal object TextInputSpec {
   fun getText(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ): CharSequence? {
-    return if (ComponentsConfiguration.usePrimitiveTextInput) {
+    return if (usePrimitiveTextInput) {
       textInputController?.getText()
     } else {
       TextInputComponent.getText(c, textInputHandle)
@@ -488,9 +561,10 @@ internal object TextInputSpec {
   fun getLineCount(
       c: ComponentContext,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ): Int? {
-    return if (ComponentsConfiguration.usePrimitiveTextInput) {
+    return if (usePrimitiveTextInput) {
       textInputController?.getLineCount()
     } else {
       TextInputComponent.getLineCount(c, textInputHandle)
@@ -502,9 +576,10 @@ internal object TextInputSpec {
       c: ComponentContext,
       @FromTrigger text: CharSequence?,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.setText(text)
     } else {
       TextInputComponent.setText(c, textInputHandle, text)
@@ -519,10 +594,16 @@ internal object TextInputSpec {
       @FromTrigger endIndex: Int,
       @FromTrigger skipSelection: Boolean,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
-      textInputController?.replaceText(text, startIndex, endIndex, skipSelection)
+    if (usePrimitiveTextInput) {
+      textInputController?.replaceText(
+          text,
+          startIndex,
+          endIndex,
+          skipSelection,
+      )
     } else {
       TextInputComponent.replaceText(c, textInputHandle, text, startIndex, endIndex, skipSelection)
     }
@@ -534,9 +615,10 @@ internal object TextInputSpec {
       c: ComponentContext,
       @FromTrigger keyEvent: KeyEvent?,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.dispatchKey(keyEvent)
     } else {
       TextInputComponent.dispatchKey(c, textInputHandle, keyEvent)
@@ -550,9 +632,10 @@ internal object TextInputSpec {
       @FromTrigger start: Int,
       @FromTrigger end: Int,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.setSelection(start, end)
     } else {
       TextInputComponent.setSelection(c, textInputHandle, start, end)
@@ -567,9 +650,10 @@ internal object TextInputSpec {
       @FromTrigger end: Int,
       @FromTrigger flags: Int,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.setSpan(what, start, end, flags)
     } else {
       TextInputComponent.setSpan(c, textInputHandle, what, start, end, flags)
@@ -581,9 +665,10 @@ internal object TextInputSpec {
       c: ComponentContext,
       @FromTrigger what: Any?,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ) {
-    if (ComponentsConfiguration.usePrimitiveTextInput) {
+    if (usePrimitiveTextInput) {
       textInputController?.removeSpan(what)
     } else {
       TextInputComponent.removeSpan(c, textInputHandle, what)
@@ -595,9 +680,10 @@ internal object TextInputSpec {
       c: ComponentContext,
       @FromTrigger what: Any?,
       @State textInputHandle: Handle,
+      @State usePrimitiveTextInput: Boolean,
       @CachedValue textInputController: TextInputController?,
   ): Int {
-    return if (ComponentsConfiguration.usePrimitiveTextInput) {
+    return if (usePrimitiveTextInput) {
       textInputController?.getSpanStart(what) ?: -1
     } else {
       TextInputComponent.getSpanStart(c, textInputHandle, what)

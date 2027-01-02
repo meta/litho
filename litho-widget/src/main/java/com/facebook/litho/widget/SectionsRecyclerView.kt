@@ -16,14 +16,15 @@
 
 package com.facebook.litho.widget
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
+import android.view.KeyEvent
 import android.view.View
+import androidx.core.view.isGone
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.facebook.litho.BaseMountingView
-import com.facebook.litho.ComponentContext
-import com.facebook.litho.ComponentTree
 import com.facebook.litho.HasLithoViewChildren
 import com.facebook.litho.LithoView
 import com.facebook.litho.config.ComponentsConfiguration
@@ -38,15 +39,54 @@ import com.facebook.rendercore.debug.DebugEventDispatcher.generateTraceIdentifie
  * Wrapper that encapsulates all the features [Recycler] provides such as sticky header and
  * pull-to-refresh
  */
+@SuppressLint("ViewConstructor")
 open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     SwipeRefreshLayout(context), HasLithoViewChildren {
 
-  val stickyHeader: LithoView
   val recyclerView: RecyclerView
+  var stickyHeaderView: View? = null
+    set(value) {
+      field?.let { oldView ->
+        if (value != null) {
+          throw IllegalStateException("The sticky header view is already initialized.")
+        }
+        removeView(oldView)
+      } ?: value?.let { addView(it) }
+      field = value
+    }
 
   val defaultEdgeEffectFactory: RecyclerView.EdgeEffectFactory
+  // TODO: Calling layoutStickyHeader() here may cause a double layout pass per frame
+  //  since StickyHeaderControllerImpl::onScroll also triggers layout. Investigate applying the
+  //  offset without an extra layout pass (e.g., via translationY), but note that
+  //  StickyHeaderControllerImpl continuously overwrites translationY.
+  var stickyHeaderTopOffset: Int = 0
+    set(value) {
+      if (field != value) {
+        field = value
+        layoutStickyHeader()
+      }
+    }
+
+  val isStickyHeaderHidden: Boolean
+    get() = stickyHeaderView?.isGone == true
+
+  /**
+   * Makes [bringChildToFront] skip a child that is already last. `SwipeRefreshLayout` brings its
+   * spinner to the front on each touch down at the top of a pull-to-refresh list, and each of those
+   * no-op reorders lays out every ancestor again. Off by default. Litho turns it off when it
+   * unmounts the list, so a pooled view comes back with it off; new props or a new measure keep it.
+   */
+  var skipsRedundantBringToFront: Boolean = false
+
+  internal var onKeyboardRefresh: (() -> Unit)? = null
+
+  private var keyboardRefreshPresses: ArrayList<KeyboardRefreshPress>? = null
+
   private var sectionsRecyclerViewLogger: SectionsRecyclerViewLogger? = null
   private var isFirstLayout = true
+  private val traceAttributes: MutableMap<String, Any> = LinkedHashMap()
+  private val bounds: Rect = Rect()
 
   /**
    * Indicates whether [RecyclerView] has been detached. In such case we need to make sure to
@@ -78,67 +118,16 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     // to screen and it is not rebound therefore we will see 0 height LithoView which actually
     // happened in multiple product surfaces. Disabling it fixes the issue.
     recyclerView.setItemViewCacheSize(0)
-
     addView(this.recyclerView)
-    stickyHeader = LithoView(ComponentContext(getContext()), null)
-    stickyHeader.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-
-    addView(stickyHeader)
   }
 
   fun setSectionsRecyclerViewLogger(lithoViewLogger: SectionsRecyclerViewLogger?) {
     sectionsRecyclerViewLogger = lithoViewLogger
   }
 
-  fun setStickyComponent(componentTree: ComponentTree) {
-    val existingLithoView = componentTree.lithoView
-    stickyHeader.componentTree = componentTree
-
-    // Set this after because setComponentTree clears temporary detached component tree
-    if (existingLithoView != null && stickyHeader !== existingLithoView) {
-      existingLithoView.setTemporaryDetachedComponentTree(componentTree)
-    }
-    measureStickyHeader(width)
-  }
-
-  fun setStickyHeaderVerticalOffset(verticalOffset: Int) {
-    stickyHeader.translationY = verticalOffset.toFloat()
-  }
-
-  fun showStickyHeader() {
-    stickyHeader.visibility = View.VISIBLE
-
-    layoutStickyHeader()
-  }
-
-  fun hideStickyHeader() {
-    stickyHeader.unmountAllItems()
-    stickyHeader.visibility = View.GONE
-  }
-
-  fun maybeRestoreDetachedComponentTree(stickyHeaderPosition: Int) {
-    if (stickyHeaderPosition <= -1 ||
-        !ComponentsConfiguration.initStickyHeaderInLayoutWhenComponentTreeIsNull ||
-        stickyHeader.componentTree == null) {
-      return
-    }
-
-    val viewHolder = recyclerView.findViewHolderForAdapterPosition(stickyHeaderPosition)
-    val recyclerBinderViewHolder = if (viewHolder is RecyclerBinderViewHolder) viewHolder else null
-    val lithoView = recyclerBinderViewHolder?.lithoView
-    if (lithoView != null &&
-        lithoView.componentTree == null &&
-        lithoView.hasTemporaryDetachedComponentTree()) {
-      lithoView.requestLayout()
-    }
-  }
-
-  val isStickyHeaderHidden: Boolean
-    get() = stickyHeader.visibility == View.GONE
-
   fun setItemAnimator(itemAnimator: RecyclerView.ItemAnimator?) {
     detachedItemAnimator = recyclerView.itemAnimator
-    recyclerView.itemAnimator = itemAnimator
+    recyclerView.itemAnimator = LazyCollectionItemAnimator.resolve(itemAnimator)
   }
 
   fun resetItemAnimator() {
@@ -151,13 +140,6 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     measureStickyHeader(MeasureSpec.getSize(widthMeasureSpec))
   }
 
-  private fun measureStickyHeader(parentWidth: Int) {
-    measureChild(
-        stickyHeader,
-        MeasureSpec.makeMeasureSpec(parentWidth, MeasureSpec.EXACTLY),
-        MeasureSpec.UNSPECIFIED)
-  }
-
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     dispatch(
         type = DebugEvent.ViewOnLayout + ":start",
@@ -165,15 +147,17 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
         attributesAccumulator = { attrs ->
           attrs[DebugEventAttribute.Id] = hashCode()
           attrs[DebugEventAttribute.Name] = "SectionsRecyclerView"
-        })
+        },
+    )
 
     val traceId = generateTraceIdentifier(DebugEvent.ViewOnLayout)
     if (traceId != null) {
-      val attributes: MutableMap<String, Any> = LinkedHashMap()
-      attributes[DebugEventAttribute.Id] = hashCode()
-      attributes[DebugEventAttribute.Name] = "SectionsRecyclerView"
-      attributes[DebugEventAttribute.Bounds] = Rect(left, top, right, bottom)
-      beginTrace(traceId, DebugEvent.ViewOnLayout, "-1", attributes)
+      bounds.set(left, top, right, bottom)
+      traceAttributes.clear()
+      traceAttributes[DebugEventAttribute.Id] = hashCode()
+      traceAttributes[DebugEventAttribute.Name] = "SectionsRecyclerView"
+      traceAttributes[DebugEventAttribute.Bounds] = bounds
+      beginTrace(traceId, DebugEvent.ViewOnLayout, "-1", traceAttributes)
     }
 
     try {
@@ -189,22 +173,34 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     }
   }
 
-  private fun layoutStickyHeader() {
-    if (stickyHeader.visibility == View.GONE) {
+  fun measureStickyHeader(parentWidth: Int) {
+    val view = stickyHeaderView ?: return
+    measureChild(
+        view,
+        MeasureSpec.makeMeasureSpec(parentWidth, MeasureSpec.EXACTLY),
+        MeasureSpec.UNSPECIFIED,
+    )
+  }
+
+  fun layoutStickyHeader() {
+    val view = stickyHeaderView ?: return
+    if (isStickyHeaderHidden) {
       return
     }
 
     val stickyHeaderLeft = paddingLeft
-    val stickyHeaderTop = paddingTop
-    stickyHeader.layout(
+    val stickyHeaderTop = paddingTop + stickyHeaderTopOffset
+    view.layout(
         stickyHeaderLeft,
         stickyHeaderTop,
-        stickyHeaderLeft + stickyHeader.measuredWidth,
-        stickyHeaderTop + stickyHeader.measuredHeight)
+        stickyHeaderLeft + view.measuredWidth,
+        stickyHeaderTop + view.measuredHeight,
+    )
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    keyboardRefreshPresses = null
     hasBeenDetachedFromWindow = true
   }
 
@@ -223,18 +219,120 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
     // but it fails to delegate the request up to the parents.
     // This fixes a bug that can cause parents to improperly intercept scroll events from
     // nested recyclers.
-    if (parent != null && !isNestedScrollingEnabled) {
-      parent.requestDisallowInterceptTouchEvent(disallowIntercept)
+    if (!isNestedScrollingEnabled) {
+      parent?.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
   }
 
-  override fun setOnTouchListener(listener: OnTouchListener) {
+  override fun bringChildToFront(child: View) {
+    // ViewGroup requests a layout even when the child is already last and nothing moves.
+    if (skipsRedundantBringToFront && getChildAt(childCount - 1) === child) {
+      return
+    }
+    super.bringChildToFront(child)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+    if (event == null) {
+      return false
+    }
+    if (consumeKeyboardRefreshPress(event)) {
+      return true
+    }
+    // An unclaimed Refresh key-up goes to the focused child first. A list that can't refresh then
+    // returns false, leaving it to an enclosing refresh layout or the Activity. Otherwise AndroidX
+    // SwipeRefreshLayout 1.2.0 refreshes on it; older versions only pass it to the focused child
+    // again, so they skip super.
+    if (event.action == KeyEvent.ACTION_UP && event.keyCode == KeyEvent.KEYCODE_REFRESH) {
+      return focusedChild?.dispatchKeyEvent(event) == true ||
+          (isEnabled &&
+              recyclerView.isEnabled &&
+              stockHandlesRefreshKey &&
+              super.dispatchKeyEvent(event))
+    }
+    if (super.dispatchKeyEvent(event)) {
+      return true
+    }
+    // A child may have redispatched and claimed this press.
+    if (consumeKeyboardRefreshPress(event)) {
+      return true
+    }
+
+    val refresh = onKeyboardRefresh ?: return false
+    if (
+        !isEnabled ||
+            !recyclerView.isEnabled ||
+            event.action != KeyEvent.ACTION_DOWN ||
+            event.repeatCount != 0 ||
+            event.isCanceled ||
+            !isRefreshShortcut(event) ||
+            !hasRefreshKeyboardFocus()
+    ) {
+      return false
+    }
+
+    val presses =
+        keyboardRefreshPresses
+            ?: ArrayList<KeyboardRefreshPress>().also {
+              keyboardRefreshPresses = it
+            }
+    presses.add(KeyboardRefreshPress(event.deviceId, event.keyCode, event.downTime))
+    if (!isRefreshing) {
+      isRefreshing = true
+      refresh()
+    }
+    return true
+  }
+
+  private fun hasRefreshKeyboardFocus(): Boolean {
+    val focused = findFocus() ?: return false
+    return !focused.onCheckIsTextEditor()
+  }
+
+  private fun isRefreshShortcut(event: KeyEvent): Boolean =
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_R -> event.hasModifiers(KeyEvent.META_CTRL_ON)
+        KeyEvent.KEYCODE_F5 ->
+            KeyEvent.metaStateHasNoModifiers(event.metaState and KeyEvent.META_FUNCTION_ON.inv())
+        KeyEvent.KEYCODE_REFRESH -> true
+        else -> false
+      }
+
+  private fun consumeKeyboardRefreshPress(event: KeyEvent): Boolean {
+    val presses = keyboardRefreshPresses ?: return false
+    val index = presses.indexOfFirst {
+      it.deviceId == event.deviceId && it.keyCode == event.keyCode
+    }
+    if (index < 0) {
+      return false
+    }
+    // Chording can change downTime on repeats and UP; only an initial DOWN replaces a stale owner.
+    if (
+        event.action == KeyEvent.ACTION_UP ||
+            (event.action == KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0 &&
+                (event.isCanceled || presses[index].downTime != event.downTime))
+    ) {
+      presses.removeAt(index)
+      if (presses.isEmpty()) {
+        keyboardRefreshPresses = null
+      }
+      return event.action == KeyEvent.ACTION_UP
+    }
+    return event.action == KeyEvent.ACTION_DOWN
+  }
+
+  private class KeyboardRefreshPress(val deviceId: Int, val keyCode: Int, val downTime: Long)
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun setOnTouchListener(listener: OnTouchListener?) {
     // When setting touch handler for RecyclerSpec we want RecyclerView to handle it.
     recyclerView.setOnTouchListener(listener)
   }
 
   override fun obtainLithoViewChildren(lithoViews: MutableList<BaseMountingView>) {
-    lithoViews.add(stickyHeader)
+    val view = stickyHeaderView as? LithoView ?: return
+    lithoViews.add(view)
     val size = recyclerView.childCount
     for (i in 0 until size) {
       val child = recyclerView.getChildAt(i)
@@ -252,6 +350,17 @@ open class SectionsRecyclerView(context: Context, recyclerView: RecyclerView) :
   }
 
   companion object {
+    // Kept by keyboard_refresh.pro, so optimization can't merge SwipeRefreshLayout into a subclass
+    // that declares dispatchKeyEvent. Read on the main thread, on the first unclaimed Refresh
+    // key-up an enabled list gets.
+    private val stockHandlesRefreshKey: Boolean by
+        lazy(LazyThreadSafetyMode.NONE) {
+          SwipeRefreshLayout::class
+              .java
+              .getMethod("dispatchKeyEvent", KeyEvent::class.java)
+              .declaringClass == SwipeRefreshLayout::class.java
+        }
+
     @JvmStatic
     fun getParentRecycler(recyclerView: RecyclerView): SectionsRecyclerView? {
       if (recyclerView.parent is SectionsRecyclerView) {

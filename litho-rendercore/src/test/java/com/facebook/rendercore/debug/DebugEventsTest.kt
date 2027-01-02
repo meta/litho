@@ -107,7 +107,8 @@ class DebugEventsTest {
           renderStateId = {
             createdDebugEvent = true
             TestRenderStateId
-          })
+          },
+      )
     }
 
     dispatchDebugEvent()
@@ -129,9 +130,10 @@ class DebugEventsTest {
           renderStateId = {
             createdDebugEvent = true
             TestRenderStateId
-          }) {
-            traceBlockRan = true
-          }
+          },
+      ) {
+        traceBlockRan = true
+      }
     }
 
     runTrace()
@@ -266,9 +268,10 @@ class DebugEventsTest {
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.VERBOSE) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.VERBOSE,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNotNull
     event = null
@@ -278,9 +281,10 @@ class DebugEventsTest {
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.DEBUG) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.DEBUG,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNotNull
     event = null
@@ -290,21 +294,71 @@ class DebugEventsTest {
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.DEBUG) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.VERBOSE,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNull()
     event = null
 
-    DebugEventDispatcher.minLogLevel = LogLevel.WARNING
     DebugEventDispatcher.dispatch(
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.ERROR) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.WARNING,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNotNull
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.DEBUG,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNotNull
+    event = null
+
+    DebugEventDispatcher.minLogLevel = LogLevel.DEBUG
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.WARNING,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNull()
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.DEBUG,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNotNull
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.ERROR,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNotNull
     event = null
@@ -314,9 +368,34 @@ class DebugEventsTest {
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.ERROR) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.DEBUG,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNull()
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.ERROR,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNotNull
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.FATAL,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNotNull
     event = null
@@ -326,11 +405,24 @@ class DebugEventsTest {
         type = TestEvent,
         renderStateId = { TestRenderStateId },
         timestamp = System.currentTimeMillis(),
-        logLevel = LogLevel.ERROR) {
-          mapOf<String, Any?>(TestAttr to TestAttrValue)
-        }
+        logLevel = LogLevel.ERROR,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
 
     assertThat(event).isNull()
+    event = null
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        timestamp = System.currentTimeMillis(),
+        logLevel = LogLevel.FATAL,
+    ) {
+      mapOf<String, Any?>(TestAttr to TestAttrValue)
+    }
+
+    assertThat(event).isNotNull
     event = null
   }
 
@@ -352,8 +444,13 @@ class DebugEventsTest {
   fun `generateTraceIdentifier should generate different ids for each invocation as long as there are valid subscribers`() {
     assertThat(DebugEventDispatcher.generateTraceIdentifier(TestEvent)).isNull()
     DebugEventDispatcher.subscribe(TestEventsSubscriber(TestEvent, listener = { /* nothing */ }))
-    assertThat(DebugEventDispatcher.generateTraceIdentifier(TestEvent)).isEqualTo(1)
-    assertThat(DebugEventDispatcher.generateTraceIdentifier(TestEvent)).isEqualTo(2)
+
+    // Relative, not absolute: the counter is process-wide, so other tests in this JVM shift it.
+    val first = DebugEventDispatcher.generateTraceIdentifier(TestEvent)
+    val second = DebugEventDispatcher.generateTraceIdentifier(TestEvent)
+
+    assertThat(first).isNotNull()
+    assertThat(second).isEqualTo(checkNotNull(first) + 1)
   }
 
   @Test
@@ -422,9 +519,11 @@ class DebugEventsTest {
     assertThat(events).hasSize(0)
 
     DebugEventDispatcher.dispatch(
-        type = DebugEvent.ViewOnLayout + ":start", renderStateId = { "-1" }) {
-          it[DebugEventAttribute.Name] = "ViewGroup"
-        }
+        type = DebugEvent.ViewOnLayout + ":start",
+        renderStateId = { "-1" },
+    ) {
+      it[DebugEventAttribute.Name] = "ViewGroup"
+    }
 
     assertThat(events).hasSize(1)
   }
@@ -466,6 +565,89 @@ class DebugEventsTest {
     assertThat(traceListener2.records.size).isEqualTo(2)
   }
 
+  @Test
+  fun `an event no subscriber accepts is not built`() {
+    val declining = AcceptingSubscriber(accepts = false)
+    DebugEventBus.subscribe(declining)
+    var builtAttributes = false
+
+    DebugEventDispatcher.dispatch(type = TestEvent, renderStateId = { TestRenderStateId }) {
+      builtAttributes = true
+    }
+
+    assertThat(builtAttributes).isFalse
+    assertThat(declining.received).isEmpty()
+  }
+
+  @Test
+  fun `an event is built once and reaches only the subscribers that accept it`() {
+    val declining = AcceptingSubscriber(accepts = false)
+    val accepting = AcceptingSubscriber(accepts = true)
+    DebugEventBus.subscribe(declining)
+    DebugEventBus.subscribe(accepting)
+    var attributeBuilds = 0
+
+    DebugEventDispatcher.dispatch(type = TestEvent, renderStateId = { TestRenderStateId }) { map ->
+      attributeBuilds++
+      map[TestAttr] = TestAttrValue
+    }
+
+    assertThat(attributeBuilds).isEqualTo(1)
+    assertThat(declining.received).isEmpty()
+    assertThat(accepting.received).hasSize(1)
+    assertThat(accepting.received.single().attribute<Int>(TestAttr)).isEqualTo(TestAttrValue)
+  }
+
+  @Test
+  fun `a subscriber is asked with the event's type and log level`() {
+    val accepting = AcceptingSubscriber(accepts = true)
+    DebugEventBus.subscribe(accepting)
+
+    DebugEventDispatcher.dispatch(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        logLevel = LogLevel.ERROR,
+    )
+
+    assertThat(accepting.questions).containsExactly(TestEvent to LogLevel.ERROR)
+  }
+
+  @Test
+  fun `a trace no subscriber accepts runs its block without building the event`() {
+    val declining = AcceptingSubscriber(accepts = false)
+    DebugEventBus.subscribe(declining)
+    var builtAttributes = false
+    var ranBlock = false
+
+    DebugEventDispatcher.trace(
+        type = TestEvent,
+        renderStateId = { TestRenderStateId },
+        attributesAccumulator = { builtAttributes = true },
+    ) { scope ->
+      ranBlock = true
+      assertThat(scope).isNull()
+    }
+
+    assertThat(ranBlock).isTrue
+    assertThat(builtAttributes).isFalse
+    assertThat(declining.received).isEmpty()
+    assertThat(declining.questions).containsExactly(TestEvent to LogLevel.DEBUG)
+  }
+
+  class AcceptingSubscriber(private val accepts: Boolean) : DebugEventSubscriber(TestEvent) {
+    val questions = mutableListOf<Pair<String, LogLevel>>()
+    val received = mutableListOf<DebugEvent>()
+
+    override fun acceptsEvent(type: String, logLevel: LogLevel): Boolean {
+      questions.add(type to logLevel)
+      return accepts
+    }
+
+    override fun onEvent(event: DebugEvent) {
+      received.add(event)
+    }
+  }
+
   class TestEventSubscriber(val listener: (DebugEvent) -> Unit) : DebugEventSubscriber(TestEvent) {
     override fun onEvent(event: DebugEvent) {
       listener(event)
@@ -491,7 +673,12 @@ class DebugEventsTest {
 
     override fun onEvent(event: DebugEvent): Unit = Unit
 
-    override fun onTraceStart(type: String): Int {
+    override fun onTraceStart(
+        type: String,
+        timestamp: Long,
+        renderStateId: String,
+        attributes: Map<String, Any?>,
+    ): Int {
       records.add(type)
       val token = counter
       counter++

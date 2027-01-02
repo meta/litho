@@ -17,12 +17,14 @@
 package com.facebook.samples.litho
 
 import android.os.Bundle
-import com.facebook.litho.AOSPLithoVisibilityEventsController
-import com.facebook.litho.LithoView
+import com.facebook.litho.ComponentContext
+import com.facebook.litho.surface.getLithoView
+import com.facebook.litho.surface.lithoViewModel
+import com.facebook.litho.surface.setLithoContent
 import com.facebook.samples.litho.Demos.SingleDemo
 import java.lang.RuntimeException
 
-class ComponentDemoActivity : NavigatableDemoActivity() {
+open class ComponentDemoActivity : NavigatableDemoActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val model = dataModel
@@ -30,15 +32,17 @@ class ComponentDemoActivity : NavigatableDemoActivity() {
       throw RuntimeException("Invalid model: $model")
     }
 
-    val componentCreator = model.componentCreator
-    if (componentCreator != null) {
-      val lithoView = LithoView(this)
-      lithoView.setComponent(componentCreator.create(lithoView.componentContext))
-      setContentView(lithoView)
+    val content = { model.componentCreator?.create(ComponentContext(this)) ?: model.component!! }
+    val config = model.componentsConfiguration
+    if (config == null) {
+      setLithoContent(content)
+      setContentView(getLithoView())
     } else {
-      val lithoView =
-          LithoView.create(this, model.component, AOSPLithoVisibilityEventsController(this))
-      setContentView(lithoView)
+      val surface = lithoViewModel(CONFIGURED_SURFACE_KEY, componentsConfiguration = config).value
+      surface.setLithoContent(content)
+      setContentView(surface.getLithoView())
     }
   }
 }
+
+private const val CONFIGURED_SURFACE_KEY = "configured_demo"

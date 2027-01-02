@@ -21,8 +21,9 @@ import com.facebook.litho.Style
 import com.facebook.litho.kotlinStyle
 
 // start_kwrapper
+@Suppress("NOTHING_TO_INLINE")
 inline fun ResourcesScope.CircularImage(
     url: String,
-    style: Style? = null,
+    style: Style = Style,
 ) = CircularImage.create(context).url(url).kotlinStyle(style).build()
 // end_kwrapper

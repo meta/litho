@@ -17,6 +17,7 @@
 package com.facebook.rendercore
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import androidx.annotation.ArrayRes
@@ -36,6 +37,13 @@ open class ResourceResolver(private val androidContext: Context, val resourceCac
   private val resources: Resources = androidContext.resources
   private val theme: Resources.Theme = androidContext.theme
 
+  /**
+   * The current configuration of [androidContext]'s resources, without another call to its
+   * `getResources()`.
+   */
+  val configuration: Configuration
+    get() = resources.configuration
+
   open fun dipsToPixels(dips: Float): Int {
     val scale = resources.displayMetrics.density
     return round(dips * scale)
@@ -45,6 +53,12 @@ open class ResourceResolver(private val androidContext: Context, val resourceCac
     val scale = resources.displayMetrics.scaledDensity
     return round(sips * scale)
   }
+
+  /** Converts [dips] to pixels without rounding to a whole pixel, unlike [dipsToPixels]. */
+  open fun dipsToUnroundedPixels(dips: Float): Float = dips * resources.displayMetrics.density
+
+  /** Converts [sips] to pixels without rounding to a whole pixel, unlike [sipsToPixels]. */
+  open fun sipsToUnroundedPixels(sips: Float): Float = sips * resources.displayMetrics.scaledDensity
 
   fun pixelsToDips(pixels: Int): Float {
     val scale = resources.displayMetrics.density
@@ -93,7 +107,7 @@ open class ResourceResolver(private val androidContext: Context, val resourceCac
   fun resolveQuantityStringRes(
       @PluralsRes resId: Int,
       quantity: Int,
-      vararg formatArgs: Any?
+      vararg formatArgs: Any?,
   ): String? {
     return if (resId != 0) resources.getQuantityString(resId, quantity, *formatArgs) else null
   }

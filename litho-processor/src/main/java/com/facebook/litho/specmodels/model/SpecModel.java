@@ -25,6 +25,7 @@ import com.squareup.javapoet.TypeSpec;
 import com.squareup.javapoet.TypeVariableName;
 import java.util.EnumSet;
 import java.util.List;
+import javax.annotation.Nullable;
 
 /** A model that represents a ComponentSpec. */
 public interface SpecModel {
@@ -74,6 +75,7 @@ public interface SpecModel {
   /**
    * @return the working range register method defined by the spec.
    */
+  @Nullable
   SpecMethodModel<EventMethod, Void> getWorkingRangeRegisterMethod();
 
   /**
@@ -164,6 +166,7 @@ public interface SpecModel {
   /**
    * @return the javadoc for this spec.
    */
+  @Nullable
   String getClassJavadoc();
 
   /**
@@ -271,17 +274,6 @@ public interface SpecModel {
   boolean shouldGenerateIsEquivalentTo();
 
   default boolean hasBuildTimeValidations() {
-    return false;
-  }
-
-  /**
-   * @return whether the getProps() method should be generated or not. If generated, and the
-   *     corresponding runtime configs are enabled, the equivalence check will take advantage of the
-   *     fields in Component.getProps() which can significantly improve its performance. On the
-   *     other hand, when this method is not generated, the Component.isEquivalentProps() method
-   *     will instead be called to check for equivalence which may use reflection.
-   */
-  default boolean shouldGenerateGetProps() {
     return false;
   }
 

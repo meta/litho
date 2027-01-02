@@ -37,6 +37,31 @@ value class Dimen @PublishedApi internal constructor(val encodedValue: Long) {
   fun toPixels(resourceResolver: ResourceResolver): Int =
       convertEncodedValueToPixels(resourceResolver, encodedValue)
 
+  /**
+   * Converts the given Dimen to pixels as a Float, rounded to a whole pixel like [toPixels]. For
+   * the exact value of a dp or sp Dimen, e.g. for drawing geometry, use [toUnroundedPixels]. Px
+   * values, including those from [dimenRes] and [dimenAttr], are already whole pixels when created,
+   * so [toUnroundedPixels] returns them unchanged.
+   */
+  fun toFloatPixels(resourceResolver: ResourceResolver): Float =
+      convertEncodedValueToPixels(resourceResolver, encodedValue).toFloat()
+
+  /** Converts the given Dimen to pixels without rounding to a whole pixel. */
+  fun toUnroundedPixels(resourceResolver: ResourceResolver): Float =
+      when {
+        // DP case
+        encodedValue and NAN_MASK != NAN_MASK ->
+            resourceResolver.dipsToUnroundedPixels(longBitsToDouble(encodedValue).toFloat())
+        // PX case
+        encodedValue and PX_FLAG == PX_FLAG -> (encodedValue and PAYLOAD_MASK).toInt().toFloat()
+        // SP case
+        encodedValue and SP_FLAG == SP_FLAG ->
+            resourceResolver.sipsToUnroundedPixels(
+                intBitsToFloat((encodedValue and PAYLOAD_MASK).toInt()),
+            )
+        else -> throw IllegalArgumentException("Got unexpected NaN: ${toHexString(encodedValue)}")
+      }
+
   override fun toString(): String {
     return when {
       // DP case
@@ -62,9 +87,11 @@ value class Dimen @PublishedApi internal constructor(val encodedValue: Long) {
           // SP case
           encodedValue and SP_FLAG == SP_FLAG ->
               encodeSpFloat(
-                  (intBitsToFloat((encodedValue and PAYLOAD_MASK).toInt()) * other).toFloat())
+                  (intBitsToFloat((encodedValue and PAYLOAD_MASK).toInt()) * other).toFloat(),
+              )
           else -> doubleToRawLongBits(Double.NaN)
-        })
+        },
+    )
   }
 
   operator fun times(other: Float): Dimen {
@@ -78,10 +105,10 @@ value class Dimen @PublishedApi internal constructor(val encodedValue: Long) {
               encodePxInt(((encodedValue and PAYLOAD_MASK).toInt() * other).toInt())
           // SP case
           encodedValue and SP_FLAG == SP_FLAG ->
-              encodeSpFloat(
-                  (intBitsToFloat((encodedValue and PAYLOAD_MASK).toInt()) * other).toFloat())
+              encodeSpFloat((intBitsToFloat((encodedValue and PAYLOAD_MASK).toInt()) * other))
           else -> doubleToRawLongBits(Double.NaN)
-        })
+        },
+    )
   }
 
   operator fun times(other: Int): Dimen {
@@ -97,7 +124,8 @@ value class Dimen @PublishedApi internal constructor(val encodedValue: Long) {
           encodedValue and SP_FLAG == SP_FLAG ->
               encodeSpFloat(intBitsToFloat(encodedValue.and(PAYLOAD_MASK).toInt()) * other)
           else -> doubleToRawLongBits(Double.NaN)
-        })
+        },
+    )
   }
 
   operator fun div(other: Double): Dimen = this * (1.0 / other)
@@ -117,7 +145,8 @@ value class Dimen @PublishedApi internal constructor(val encodedValue: Long) {
           encodedValue and SP_FLAG == SP_FLAG ->
               encodeSpFloat(intBitsToFloat(encodedValue.and(PAYLOAD_MASK).toInt()) / other)
           else -> doubleToRawLongBits(Double.NaN)
-        })
+        },
+    )
   }
 
   operator fun unaryMinus(): Dimen = this * -1
@@ -130,11 +159,11 @@ operator fun Float.times(other: Dimen): Dimen = other * this
 operator fun Int.times(other: Dimen): Dimen = other * this
 
 /** Creates a Dimen with a constant dp (density-independent pixels) value. */
-inline val Int.dp: Dimen
+val Int.dp: Dimen
   get() = Dimen(doubleToRawLongBits(this.toDouble()))
 
 /** Creates a Dimen with a constant dp (density-independent pixels) value. */
-inline val Float.dp: Dimen
+val Float.dp: Dimen
   get() = Dimen(doubleToRawLongBits(this.toDouble()))
 
 /**
@@ -142,15 +171,15 @@ inline val Float.dp: Dimen
  *
  * The value will be narrowed to a float automatically.
  */
-inline val Double.dp: Dimen
+val Double.dp: Dimen
   get() = Dimen(doubleToRawLongBits(this))
 
 /** Creates a Dimen with a constant sp (scale-independent pixels) value. */
-inline val Int.sp: Dimen
+val Int.sp: Dimen
   get() = Dimen(encodeSpFloat(this.toFloat()))
 
 /** Creates a Dimen with a constant sp (scale-independent pixels) value. */
-inline val Float.sp: Dimen
+val Float.sp: Dimen
   get() = Dimen(encodeSpFloat(this))
 
 /**
@@ -158,11 +187,11 @@ inline val Float.sp: Dimen
  *
  * The value will be narrowed to a float automatically.
  */
-inline val Double.sp: Dimen
+val Double.sp: Dimen
   get() = Dimen(encodeSpFloat(this.toFloat()))
 
 /** Creates a Dimen with a constant pixel value. */
-inline val Int.px: Dimen
+val Int.px: Dimen
   get() = Dimen(encodePxInt(this))
 
 /**
@@ -170,7 +199,7 @@ inline val Int.px: Dimen
  *
  * The value will automatically be converted to an int first.
  */
-inline val Float.px: Dimen
+val Float.px: Dimen
   get() = Dimen(encodePxInt(this.toInt()))
 
 /**
@@ -178,7 +207,7 @@ inline val Float.px: Dimen
  *
  * The value will automatically be converted to an int first.
  */
-inline val Double.px: Dimen
+val Double.px: Dimen
   get() = Dimen(encodePxInt(this.toInt()))
 
 //
@@ -212,9 +241,9 @@ const val PAYLOAD_MASK = 0xFFFF_FFFFL
  *
  * Read more about quiet NaN's here: https://www.doc.ic.ac.uk/~eedwards/compsys/float/nan.html
  */
-private inline fun convertEncodedValueToPixels(
+private fun convertEncodedValueToPixels(
     resourceResolver: ResourceResolver,
-    encodedValue: Long
+    encodedValue: Long,
 ): Int =
     when {
       // DP case
@@ -231,11 +260,11 @@ private inline fun convertEncodedValueToPixels(
     }
 
 @PublishedApi
-internal inline fun encodePxInt(value: Int): Long {
+internal fun encodePxInt(value: Int): Long {
   return value.toLong() or PX_FLAG
 }
 
 @PublishedApi
-internal inline fun encodeSpFloat(value: Float): Long {
+internal fun encodeSpFloat(value: Float): Long {
   return value.toRawBits().toLong() or SP_FLAG
 }

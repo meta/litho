@@ -50,8 +50,7 @@ import java.util.List;
 public final class ChangeSet {
 
   private final List<Change> mChanges;
-  // NULLSAFE_FIXME[Field Not Initialized]
-  private Section mSection;
+  @Nullable private Section mSection;
 
   @Nullable private ChangeSetStats mChangeSetStats;
   private int mFinalCount;
@@ -137,8 +136,7 @@ public final class ChangeSet {
     if (mSection != null && LithoDebugConfigurations.isRenderInfoDebuggingEnabled) {
       renderInfo.addDebugInfo(SectionsDebugParams.SECTION_GLOBAL_KEY, mSection.getGlobalKey());
     }
-    addChange(
-        Change.insert(index, new TreePropsWrappedRenderInfo(renderInfo, treePropContainer), data));
+    addChange(Change.insert(index, wrapTreePropRenderInfo(renderInfo, treePropContainer), data));
   }
 
   public void insertRange(
@@ -181,10 +179,7 @@ public final class ChangeSet {
       @Nullable Object nextData) {
     addChange(
         Change.update(
-            index,
-            new TreePropsWrappedRenderInfo(renderInfo, treePropContainer),
-            prevData,
-            nextData));
+            index, wrapTreePropRenderInfo(renderInfo, treePropContainer), prevData, nextData));
   }
 
   public void updateRange(
@@ -262,11 +257,23 @@ public final class ChangeSet {
       int startCount, @Nullable Section section, boolean enableStats) {
     final ChangeSet changeSet = new ChangeSet();
     changeSet.mFinalCount = startCount;
-    // NULLSAFE_FIXME[Field Not Nullable]
     changeSet.mSection = section;
     changeSet.mChangeSetStats = enableStats ? new ChangeSetStats() : null;
 
     return changeSet;
+  }
+
+  /**
+   * Wraps {@code renderInfo} in a {@link TreePropsWrappedRenderInfo}, unless it is a LazyList
+   * child-group row, which already carries its group's TreeProps, including the section's.
+   */
+  private static RenderInfo wrapTreePropRenderInfo(
+      RenderInfo renderInfo, @Nullable TreePropContainer treePropContainer) {
+    if (renderInfo instanceof TreePropsWrappedRenderInfo
+        && ((TreePropsWrappedRenderInfo) renderInfo).getFromChildGroup()) {
+      return renderInfo;
+    }
+    return new TreePropsWrappedRenderInfo(renderInfo, treePropContainer);
   }
 
   /** Wrap the given list of {@link RenderInfo} in a {@link TreePropsWrappedRenderInfo}. */
@@ -278,7 +285,7 @@ public final class ChangeSet {
 
     final List<RenderInfo> wrappedRenderInfos = new ArrayList<>(renderInfos.size());
     for (int i = 0; i < renderInfos.size(); i++) {
-      wrappedRenderInfos.add(new TreePropsWrappedRenderInfo(renderInfos.get(i), treePropContainer));
+      wrappedRenderInfos.add(wrapTreePropRenderInfo(renderInfos.get(i), treePropContainer));
     }
 
     return wrappedRenderInfos;
@@ -494,11 +501,11 @@ public final class ChangeSet {
     }
 
     @Override
-    public boolean equals(@Nullable Object o) {
-      if (this == o) return true;
-      if (o == null || getClass() != o.getClass()) return false;
+    public boolean equals(@Nullable Object other) {
+      if (this == other) return true;
+      if (other == null || getClass() != other.getClass()) return false;
 
-      ChangeSetStats that = (ChangeSetStats) o;
+      ChangeSetStats that = (ChangeSetStats) other;
 
       if (mEffectiveChangesCount != that.mEffectiveChangesCount) return false;
       if (mInsertSingleCount != that.mInsertSingleCount) return false;

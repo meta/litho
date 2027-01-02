@@ -1,0 +1,87 @@
+---
+id: lazycollections-child-groups
+title: Child Groups
+keywords:
+    - child group
+    - childGroup
+    - group section spec
+    - lazy list state
+---
+
+A child group is a named set of rows in a `LazyList` that can own state. Its rows are placed where the group is declared, so the screen still shows one flat list, and the group adds no view. Child groups are the Kotlin replacement for a `@GroupSectionSpec`.
+
+Child groups require `ComponentsConfiguration.enableLazyListChildGroups` and `ComponentsConfiguration.enableTreePropsRenderScheduling`. Both are off by default; while they are off, lists and components that do not use child groups keep their existing behaviour.
+
+## Declaring a group
+
+Call `childGroup(id) { ... }` wherever rows are declared. The body is a `LazyListChildGroupScope`: it declares rows and nested groups the same way as the top level of a list, and it can call hooks. Their state belongs to the group, so each post below keeps its own expanded state.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/ChildGroupsCollectionKComponent.kt start=start_child_groups_example end=end_child_groups_example
+```
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/ChildGroupsCollectionKComponent.kt start=start_child_group_helper_example end=end_child_group_helper_example
+```
+
+Write reusable helpers as extensions of `LazyListChildrenScope`, as `postGroup` does, so they can be called both at the top level of a list and inside another group. A helper on `LazyListScope` only works at the top level.
+
+A group body runs whenever the list renders. To skip it, import `com.facebook.litho.widget.collection.childGroup` and pass `deps`: with `skipUnchangedChildGroups` enabled, the list keeps the group's last rows while its `deps` (compared like `useCached` inputs), inherited TreeProps and state are unchanged and its hooks support reuse. A nested group still runs when its own state changes, but a kept group also keeps the nested groups it declared, so its `deps` must cover what its nested groups use too. A group that sets another group's callbacks, a group whose callbacks a nested group sets, and any group between them always run. Use immutable dependency elements; the group copies the outer array.
+
+Rows are still diffed by id and `deps`, so only the rows that changed re-render. Read a group's state in the group body and pass the value into its rows: each row renders in its own tree, so a row component must not read the group's `State`. Updating the state from a row's click handler is fine.
+
+:::caution `useSaveableState` in a group body needs an explicit key
+Without a key, a group body's `useSaveableState` values are not saved per group: every group in a list saves under the same key, whatever its id. Until this is fixed:
+
+- **Two or more groups in one list:** none of their values is saved, and after the activity is recreated every group starts from its initial value. Each save logs `LithoSaveableState:DuplicateKey`.
+- **One group:** its value is saved, but after recreation it is restored to whichever group is then in the list, even one with a different id, so a group can get another group's value.
+
+To save a value in a group body, pass a key that is unique to the group, such as its id: `useSaveableState(key = "comments:$postId") { ... }`. Otherwise use `useState`, which keeps each group's own state while the list is alive, or keep the value in the rows, whose `useSaveableState` is saved per row id.
+:::
+
+## Recursive groups
+
+A group helper can call itself, which replaces a `@GroupSectionSpec` that nests itself. Each comment thread below is a group with its own expanded state and its own `onNearEnd`, at any depth, and the top row jumps to a thread with `scrollToIdInGroup`.
+
+```kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/collection/CommentThreadsCollectionKComponent.kt start=start_comment_threads_example end=end_comment_threads_example
+```
+
+## Providing TreeProps
+
+A group replaces `@OnCreateTreeProp` by assigning a TreeProp in its body. Declare the value before using it: later rows, row factories, and nested groups read the value in scope when they are declared. Nested groups can override it without changing the values in their parent or siblings. Use `legacyTreePropOf<T>()` to provide a class-based TreeProp read with `@TreeProp`, `getTreeProp<T>()`, or `requireTreeProp<T>()`.
+
+```kotlin
+childGroup(id = post.id) {
+  SomeTreeProp.value = newValue
+  legacyTreePropOf<PostTheme>().value = useCached(post.theme) { PostTheme(post.theme) }
+  children(items = post.items, id = { it.id }) { ItemRow(it) }
+}
+```
+
+When a provided value changes or is removed, affected rows render with the new value or fall back to the value in their enclosing scope. A deferred row factory can run again when its TreeProp environment or row metadata changes, even if its explicit `deps` are unchanged. A new instance counts as a change unless it is equal to the old one, so cache provided objects that do not implement `equals`.
+
+Where a row is declared decides which TreeProps it reads. A group body and the rows and factories in it read the collection's TreeProps, including a `TreePropProvider` around the `LazyList`, and see a changed outer value when the list renders again. Top-level rows behave as in a list without groups: their factories read the owner's TreeProps, which don't include a `TreePropProvider` declared in the same render, and a top-level row that is kept doesn't see a changed outer value, as in Sections. Moving a row into a group can change what its factory reads.
+
+## Ids and scrolling
+
+A row id only needs to be unique within its group, so two groups can both have a row called `"title"`. A group id must be unique across the whole list. Moving a group to another parent keeps its hook state.
+
+To scroll to a row inside a group, pass both ids to the controller: `controller.scrollToIdInGroup(post.id, "title")`. For a row in a nested group, pass the id of the group that declares the row, not an enclosing group's. Rows outside any group keep using `scrollToId(id)`.
+
+Group ids are list-wide, not scoped to their parent: a `"comments"` group inside `"event"` and another inside `"post"` share the id `"comments"`. This is a bug and is reported. The first group in list order keeps the id, so `scrollToIdInGroup("comments", 123)` scrolls to its row; a later group with the same id cannot be reached that way. When an earlier group with that id is added or removed, the later group's row ids change, and its hook state can move to or from the other group. Give each group an id that is unique across the list, such as `"event:comments"` or `"comments:${post.id}"`.
+
+## Group events
+
+Each event is a property of the group; assigning one again replaces the earlier callback. They see only the group's rows, including the rows of its nested groups. On circular lists only `onDataBound` and `onRefresh` are dispatched, since the other events report row positions.
+
+| Event | Replaces | Behaviour |
+|---|---|---|
+| `onNearEnd = OnNearCallback(offset) { }` | `@OnViewportChanged` used to load more | Fires when the group's last row comes within `offset` rows of the viewport while some of its rows are visible, so jumping past the group does not fire it. Fires once, then again when the group's row count changes or its last row moves back outside those rows, including when the group scrolls out of view, so ignore a request already in flight. An empty group never fires it, so load the first page from product code. |
+| `onViewportChanged = { first, last, total, firstFully, lastFully -> }` | The visible range and row count from `@OnViewportChanged` | Indices count only the group's rows, and -1 means none are visible. After the initial report, it fires again when one of the five values changes or when one of the group's visible rows changes, but not for changes elsewhere in the list or to the group's offscreen rows. |
+| `onDataRendered = { isDataChanged, isMounted, timestampMs, first, last -> }` | `@OnDataRendered` | Called whenever the list-level callback is, with that callback's visible range in the group's own indices. |
+| `onDataBound = { }` | `@OnDataBound` | Called whenever the list-level callback is. |
+| `onRefresh = { }` | `@OnRefresh` | Called when the list is refreshed, after the list's own `onPullToRefresh`, outer groups before nested ones, even while the group is empty or offscreen. Product code owns the request and the refresh indicator, so let one callback own each fetch. |
+
+To watch only some of a group's rows, such as its items but not a trailing loading row, wrap them in a nested group.
+
+Like `@OnViewportChanged` after a data change, `onViewportChanged` fires again when a data change replaces or updates one of the group's visible rows, even if the five values stay the same, so a handler that reads the group's visible rows by index keeps working. Unlike Sections, a data change elsewhere in the list, such as rows inserted above the group, does not call it.
+
+Use `onNearEnd` for pagination triggered by reaching the tail. If a cursor or request guard can become eligible while the group stays near the end, track whether the viewport is near the end and recheck the guarded request when eligibility changes.

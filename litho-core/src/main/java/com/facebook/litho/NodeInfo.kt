@@ -59,47 +59,60 @@ class NodeInfo : Equivalence<NodeInfo> {
   @IntDef(
       REQUEST_INITIAL_ACCESSIBILITY_FOCUS_UNSET,
       REQUEST_INITIAL_ACCESSIBILITY_FOCUS_SET_FALSE,
-      REQUEST_INITIAL_ACCESSIBILITY_FOCUS_SET_TRUE)
+      REQUEST_INITIAL_ACCESSIBILITY_FOCUS_SET_TRUE,
+  )
   @Retention(AnnotationRetention.SOURCE)
   internal annotation class InitialFocusState
 
   @IntDef(
-      ACCESSIBILITY_HEADING_UNSET, ACCESSIBILITY_HEADING_SET_TRUE, ACCESSIBILITY_HEADING_SET_FALSE)
+      ACCESSIBILITY_HEADING_UNSET,
+      ACCESSIBILITY_HEADING_SET_TRUE,
+      ACCESSIBILITY_HEADING_SET_FALSE,
+  )
   @Retention(AnnotationRetention.SOURCE)
   internal annotation class AccessibilityHeadingState
 
   @IntDef(
       KEYBOARD_NAVIGATION_CLUSTER_UNSET,
       KEYBOARD_NAVIGATION_CLUSTER_SET_TRUE,
-      KEYBOARD_NAVIGATION_CLUSTER_SET_FALSE)
+      KEYBOARD_NAVIGATION_CLUSTER_SET_FALSE,
+  )
   @Retention(AnnotationRetention.SOURCE)
   internal annotation class KeyboardNavigationClusterState
 
-  private var _contentDescription: CharSequence? = null
-  private var _stateDescription: CharSequence? = null
-  private var _viewId = View.NO_ID
+  private var _transitionName: String? = null
+  private var _visibility: Visibility? = null
+  private var _tooltipText: String? = null
   private var _viewTag: Any? = null
-  var transitionName: String? = null
-  private var _viewTags: SparseArray<Any>? = null
-  private var _shadowElevation = 0f
-  @ColorInt private var _ambientShadowColor = Color.BLACK
-  @ColorInt private var _spotShadowColor = Color.BLACK
   private var _outlineProvider: ViewOutlineProvider? = null
   private var _renderEffect: LithoRenderEffect? = null
-  private var _clipToOutline = false
-
-  // Default value for ViewGroup
-  private var _clipChildren = true
-  private var _scale = 1f
-  private var _alpha = 1f
-  private var _rotation = 0f
-  private var _rotationX = 0f
-  private var _rotationY = 0f
   private var _clickHandler: EventHandler<ClickEvent>? = null
-  private var _focusChangeHandler: EventHandler<FocusChangedEvent>? = null
+  private var _extraClickListeners: MutableList<com.facebook.litho.view.ClickListenerHolder>? = null
   private var _longClickHandler: EventHandler<LongClickEvent>? = null
+  private var _focusChangeHandler: EventHandler<FocusChangedEvent>? = null
   private var _touchHandler: EventHandler<TouchEvent>? = null
   private var _interceptTouchHandler: EventHandler<InterceptTouchEvent>? = null
+  private var _viewId: Int = View.NO_ID
+  private var _shadowElevation: Float = 0f
+  private var _ambientShadowColor: Int = Color.BLACK
+  private var _spotShadowColor: Int = Color.BLACK
+  private var _clipToOutline: Boolean = false
+  private var _clipChildren: Boolean = true
+  private var _defaultFocusHighlightEnabled: Boolean = true
+  private var _scale: Float = 1f
+  private var _alpha: Float = 1f
+  private var _rotation: Float = 0f
+  private var _rotationX: Float = 0f
+  private var _rotationY: Float = 0f
+
+  var transitionName: String?
+    get() = _transitionName
+    set(value) {
+      _transitionName = value
+    }
+
+  private var _contentDescription: CharSequence? = null
+  private var _stateDescription: CharSequence? = null
   private var _focusOrder: FocusOrderModel? = null
   @AccessibilityRoleType private var _accessibilityRole: String? = null
   private var _accessibilityRoleDescription: CharSequence? = null
@@ -137,12 +150,12 @@ class NodeInfo : Equivalence<NodeInfo> {
   private var _labeledBy: Any? = null
   private var _accessibilityPaneTitle: CharSequence? = null
   private var _liveRegionMode: Int? = null
-  private var _tooltipText: String? = null
 
-  var visibility: Visibility? = null
+  var visibility: Visibility?
+    get() = _visibility
     internal set(value) {
       flags = flags or PFLAG_VISIBILITY_IS_SET
-      field = value
+      _visibility = value
     }
 
   @FocusState
@@ -271,8 +284,17 @@ class NodeInfo : Equivalence<NodeInfo> {
   val isClipChildrenSet: Boolean
     get() = flags and PFLAG_CLIP_CHILDREN_IS_SET != 0L
 
+  var defaultFocusHighlightEnabled: Boolean
+    get() = _defaultFocusHighlightEnabled
+    set(defaultFocusHighlightEnabled) {
+      flags = flags or PFLAG_DEFAULT_FOCUS_HIGHLIGHT_ENABLED_IS_SET
+      _defaultFocusHighlightEnabled = defaultFocusHighlightEnabled
+    }
+
+  val isDefaultFocusHighlightEnabledSet: Boolean
+    get() = flags and PFLAG_DEFAULT_FOCUS_HIGHLIGHT_ENABLED_IS_SET != 0L
+
   var viewTags: SparseArray<Any>? = null
-    get() = _viewTags
     private set
 
   var clickHandler: EventHandler<ClickEvent>?
@@ -280,7 +302,33 @@ class NodeInfo : Equivalence<NodeInfo> {
     set(clickHandler) {
       flags = flags or PFLAG_CLICK_HANDLER_IS_SET
       _clickHandler = clickHandler
+      // Setting a NEW (non-null) primary clears any extra click listeners that were layered on
+      // top of the previous primary — matches the "last `onClick` wins" semantics.
+      //
+      // A null assignment (e.g., disabled `Style.onClick(enabled = false, …)`) does NOT clear
+      // extras — otherwise a chain like `clickListener(KEY) { … }.onClick(enabled = isOn) { … }`
+      // would silently drop the telemetry listener when `isOn` is false.
+      if (clickHandler != null) {
+        _extraClickListeners = null
+      }
     }
+
+  internal val extraClickListeners: List<com.facebook.litho.view.ClickListenerHolder>?
+    get() = _extraClickListeners
+
+  internal fun addExtraClickListener(holder: com.facebook.litho.view.ClickListenerHolder) {
+    val list =
+        _extraClickListeners
+            ?: ArrayList<com.facebook.litho.view.ClickListenerHolder>(2).also {
+              _extraClickListeners = it
+            }
+    for (i in list.indices) {
+      check(list[i].key != holder.key) {
+        "Click listener for key 0x${Integer.toHexString(holder.key)} is already registered on this node."
+      }
+    }
+    list.add(holder)
+  }
 
   var longClickHandler: EventHandler<LongClickEvent>?
     get() = _longClickHandler
@@ -333,19 +381,19 @@ class NodeInfo : Equivalence<NodeInfo> {
     }
 
   fun addViewTag(id: Int, tag: Any) {
-    if (_viewTags == null) {
-      _viewTags = SparseArray<Any>()
-    }
     flags = flags or PFLAG_VIEW_TAGS_IS_SET
-    _viewTags?.put(id, tag)
+    if (viewTags == null) {
+      viewTags = SparseArray<Any>()
+    }
+    viewTags?.put(id, tag)
   }
 
   fun addViewTags(viewTags: SparseArray<Any>?) {
     flags = flags or PFLAG_VIEW_TAGS_IS_SET
-    if (_viewTags == null) {
-      _viewTags = viewTags
+    if (this.viewTags == null) {
+      this.viewTags = viewTags
     } else {
-      _viewTags = mergeSparseArrays(_viewTags, viewTags)
+      this.viewTags = mergeSparseArrays(this.viewTags, viewTags)
     }
   }
 
@@ -490,6 +538,10 @@ class NodeInfo : Equivalence<NodeInfo> {
           _minDurationBetweenContentChangesMillis != null ||
           _accessibilityPaneTitle != null ||
           _liveRegionMode != null ||
+          // Only what a service would read: a heading set to false, or an empty string, is not.
+          accessibilityHeadingState == ACCESSIBILITY_HEADING_SET_TRUE ||
+          !_stateDescription.isNullOrEmpty() ||
+          !_containerTitle.isNullOrEmpty() ||
           screenReaderFocusState != SCREEN_READER_FOCUS_UNSET ||
           initialFocusState != REQUEST_INITIAL_ACCESSIBILITY_FOCUS_UNSET
 
@@ -619,22 +671,18 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (this.flags != other.flags) {
       return false
     }
+
+    // Non-migrated comparisons
     if (!equals(this.accessibilityRole, other.accessibilityRole)) {
       return false
     }
-    if (this.alpha != other.alpha) {
+    if (!equals(this.accessibilityRoleDescription, other.accessibilityRoleDescription)) {
       return false
     }
-    if (!isEquivalentTo(this.clickHandler, other.clickHandler)) {
+    if (!equals(this.labeledBy, other.labeledBy)) {
       return false
     }
-    if (this.clipToOutline != other.clipToOutline) {
-      return false
-    }
-    if (this.clipChildren != other.clipChildren) {
-      return false
-    }
-    if (!equals(this.contentDescription, other.contentDescription)) {
+    if (this.accessibilityHeadingState != other.accessibilityHeadingState) {
       return false
     }
     if (!equals(this.accessibilityPaneTitle, other.accessibilityPaneTitle)) {
@@ -646,19 +694,18 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (!equals(this.stateDescription, other.stateDescription)) {
       return false
     }
-
-    if (!equals(this.tooltipText, other.tooltipText)) {
+    if (!equals(this.contentDescription, other.contentDescription)) {
       return false
     }
-    if (!isEquivalentTo(
-        this.dispatchPopulateAccessibilityEventHandler,
-        other.dispatchPopulateAccessibilityEventHandler)) {
+    if (
+        !isEquivalentTo(
+            this.dispatchPopulateAccessibilityEventHandler,
+            other.dispatchPopulateAccessibilityEventHandler,
+        )
+    ) {
       return false
     }
     if (this.enabledState != other.enabledState) {
-      return false
-    }
-    if (!isEquivalentTo(this.focusChangeHandler, other.focusChangeHandler)) {
       return false
     }
     if (this.focusState != other.focusState) {
@@ -670,48 +717,52 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (this.initialFocusState != other.initialFocusState) {
       return false
     }
-    if (!isEquivalentTo(this.interceptTouchHandler, other.interceptTouchHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onInitializeAccessibilityEventHandler,
+            other.onInitializeAccessibilityEventHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(this.longClickHandler, other.longClickHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onInitializeAccessibilityNodeInfoHandler,
+            other.onInitializeAccessibilityNodeInfoHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onInitializeAccessibilityEventHandler, other.onInitializeAccessibilityEventHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onPopulateAccessibilityEventHandler,
+            other.onPopulateAccessibilityEventHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onInitializeAccessibilityNodeInfoHandler,
-        other.onInitializeAccessibilityNodeInfoHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onPopulateAccessibilityNodeHandler,
+            other.onPopulateAccessibilityNodeHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onPopulateAccessibilityEventHandler, other.onPopulateAccessibilityEventHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onRequestSendAccessibilityEventHandler,
+            other.onRequestSendAccessibilityEventHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onPopulateAccessibilityNodeHandler, other.onPopulateAccessibilityNodeHandler)) {
-      return false
-    }
-    if (!isEquivalentTo(
-        this.onRequestSendAccessibilityEventHandler,
-        other.onRequestSendAccessibilityEventHandler)) {
-      return false
-    }
-    if (!equals(this.outlineProvider, other.outlineProvider)) {
-      return false
-    }
-    if (!equals(this.renderEffect, other.renderEffect)) {
-      return false
-    }
-    if (!isEquivalentTo(
-        this.performAccessibilityActionHandler, other.performAccessibilityActionHandler)) {
-      return false
-    }
-    if (this.rotation != other.rotation) {
-      return false
-    }
-    if (this.scale != other.scale) {
+    if (
+        !isEquivalentTo(
+            this.performAccessibilityActionHandler,
+            other.performAccessibilityActionHandler,
+        )
+    ) {
       return false
     }
     if (this.selectedState != other.selectedState) {
@@ -723,77 +774,84 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (!isEquivalentTo(this.sendAccessibilityEventHandler, other.sendAccessibilityEventHandler)) {
       return false
     }
-    if (!isEquivalentTo(
-        this.sendAccessibilityEventUncheckedHandler,
-        other.sendAccessibilityEventUncheckedHandler)) {
+    if (
+        !isEquivalentTo(
+            this.sendAccessibilityEventUncheckedHandler,
+            other.sendAccessibilityEventUncheckedHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onPerformActionForVirtualViewHandler, other.onPerformActionForVirtualViewHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onPerformActionForVirtualViewHandler,
+            other.onPerformActionForVirtualViewHandler,
+        )
+    ) {
       return false
     }
-    if (!isEquivalentTo(
-        this.onVirtualViewKeyboardFocusChangedHandler,
-        other.onVirtualViewKeyboardFocusChangedHandler)) {
+    if (
+        !isEquivalentTo(
+            this.onVirtualViewKeyboardFocusChangedHandler,
+            other.onVirtualViewKeyboardFocusChangedHandler,
+        )
+    ) {
       return false
     }
-    if (this.shadowElevation != other.shadowElevation) {
-      return false
-    }
-    if (this.ambientShadowColor != other.ambientShadowColor) {
-      return false
-    }
-    if (this.spotShadowColor != other.spotShadowColor) {
-      return false
-    }
-    if (!isEquivalentTo(this.touchHandler, other.touchHandler)) {
-      return false
-    }
-    if (!equals(this.viewTag, other.viewTag)) {
-      return false
-    }
-
-    if (!equals(this.viewId, other.viewId)) {
-      return false
-    }
-
     if (!equals(this.visibility, other.visibility)) {
       return false
     }
-
-    if (!equals(this.focusOrder, other.focusOrder)) {
+    // By key: useFocusOrder builds new models on every render, with the same keys.
+    if (!equals(this.focusOrder?.key, other.focusOrder?.key)) {
       return false
     }
-
-    if (!equals(
-        this.minDurationBetweenContentChangesMillis,
-        other.minDurationBetweenContentChangesMillis)) {
+    if (
+        !equals(
+            this.minDurationBetweenContentChangesMillis,
+            other.minDurationBetweenContentChangesMillis,
+        )
+    ) {
       return false
     }
-
     if (!equals(this.containerTitle, other.containerTitle)) {
       return false
     }
 
-    return equals(this.viewTags, other.viewTags)
+    if (!equals(tooltipText, other.tooltipText)) return false
+    if (!equals(outlineProvider, other.outlineProvider)) return false
+    if (!equals(renderEffect, other.renderEffect)) return false
+    if (rotation != other.rotation) return false
+    if (rotationX != other.rotationX) return false
+    if (rotationY != other.rotationY) return false
+    if (scale != other.scale) return false
+    if (shadowElevation != other.shadowElevation) return false
+    if (ambientShadowColor != other.ambientShadowColor) return false
+    if (spotShadowColor != other.spotShadowColor) return false
+    if (viewId != other.viewId) return false
+    if (!equals(viewTag, other.viewTag)) return false
+    if (!equals(viewTags, other.viewTags)) return false
+
+    if (!equals(transitionName, other.transitionName)) return false
+
+    if (!isEquivalentTo(clickHandler, other.clickHandler)) return false
+    if (!isEquivalentTo(longClickHandler, other.longClickHandler)) return false
+    if (!isEquivalentTo(focusChangeHandler, other.focusChangeHandler)) return false
+    if (!isEquivalentTo(touchHandler, other.touchHandler)) return false
+    if (!isEquivalentTo(interceptTouchHandler, other.interceptTouchHandler)) return false
+    // Additive listener identity matters for equivalence — two nodes with the same primary but
+    // different additives are not equivalent.
+    if (extraClickListeners != other.extraClickListeners) return false
+
+    if (alpha != other.alpha) return false
+    if (clipToOutline != other.clipToOutline) return false
+    if (clipChildren != other.clipChildren) return false
+    if (defaultFocusHighlightEnabled != other.defaultFocusHighlightEnabled) return false
+
+    return true
   }
 
   fun copyInto(target: NodeInfo) {
-    if (flags and PFLAG_CLICK_HANDLER_IS_SET != 0L) {
-      target.clickHandler = _clickHandler
-    }
-    if (flags and PFLAG_LONG_CLICK_HANDLER_IS_SET != 0L) {
-      target.longClickHandler = _longClickHandler
-    }
-    if (flags and PFLAG_FOCUS_CHANGE_HANDLER_IS_SET != 0L) {
-      target.focusChangeHandler = _focusChangeHandler
-    }
-    if (flags and PFLAG_TOUCH_HANDLER_IS_SET != 0L) {
-      target.touchHandler = _touchHandler
-    }
-    if (flags and PFLAG_INTERCEPT_TOUCH_HANDLER_IS_SET != 0L) {
-      target.interceptTouchHandler = _interceptTouchHandler
-    }
+    // Non-migrated properties (inline, flag-guarded)
     if (flags and PFLAG_ACCESSIBILITY_ROLE_IS_SET != 0L) {
       target.accessibilityRole = _accessibilityRole
     }
@@ -833,9 +891,6 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (flags and PFLAG_SEND_ACCESSIBILITY_EVENT_UNCHECKED_HANDLER_IS_SET != 0L) {
       target.sendAccessibilityEventUncheckedHandler = _sendAccessibilityEventUncheckedHandler
     }
-    if (flags and PFLAG_CONTENT_DESCRIPTION_IS_SET != 0L) {
-      target.contentDescription = _contentDescription
-    }
     if (flags and PFLAG_PANE_TITLE_IS_SET != 0L) {
       target.accessibilityPaneTitle = _accessibilityPaneTitle
     }
@@ -845,44 +900,11 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (flags and PFLAG_STATE_DESCRIPTION_IS_SET != 0L) {
       target.stateDescription = _stateDescription
     }
-    if (flags and PFLAG_TOOLTIP_TEXT_IS_SET != 0L) {
-      target.tooltipText = _tooltipText
-    }
-    if (flags and PFLAG_SHADOW_ELEVATION_IS_SET != 0L) {
-      target.shadowElevation = _shadowElevation
-    }
-    if (flags and PFLAG_AMBIENT_SHADOW_COLOR_IS_SET != 0L) {
-      target.ambientShadowColor = _ambientShadowColor
-    }
-    if (flags and PFLAG_SPOT_SHADOW_COLOR_IS_SET != 0L) {
-      target.spotShadowColor = _spotShadowColor
-    }
-    if (flags and PFLAG_OUTINE_PROVIDER_IS_SET != 0L) {
-      target.outlineProvider = _outlineProvider
-    }
-    if (flags and PFLAG_RENDER_EFFECT_IS_SET != 0L) {
-      target.renderEffect = _renderEffect
-    }
-    if (flags and PFLAG_CLIP_TO_OUTLINE_IS_SET != 0L) {
-      target.clipToOutline = _clipToOutline
-    }
-    if (flags and PFLAG_CLIP_CHILDREN_IS_SET != 0L) {
-      target.clipChildren = _clipChildren
+    if (flags and PFLAG_CONTENT_DESCRIPTION_IS_SET != 0L) {
+      target.contentDescription = _contentDescription
     }
     if (flags and PFLAG_FOCUS_ORDER_IS_SET != 0L) {
       target.focusOrder = _focusOrder
-    }
-    if (hasViewId()) {
-      target.viewId = _viewId
-    }
-    if (_viewTag != null) {
-      target.viewTag = _viewTag
-    }
-    if (_viewTags != null) {
-      target.addViewTags(_viewTags)
-    }
-    if (transitionName != null) {
-      target.transitionName = transitionName
     }
     if (focusState != FOCUS_UNSET) {
       target.setFocusable(focusState == FOCUS_SET_TRUE)
@@ -907,22 +929,8 @@ class NodeInfo : Equivalence<NodeInfo> {
     }
     if (keyboardNavigationClusterState != KEYBOARD_NAVIGATION_CLUSTER_UNSET) {
       target.setKeyboardNavigationCluster(
-          keyboardNavigationClusterState == KEYBOARD_NAVIGATION_CLUSTER_SET_TRUE)
-    }
-    if (flags and PFLAG_SCALE_IS_SET != 0L) {
-      target.scale = _scale
-    }
-    if (flags and PFLAG_ALPHA_IS_SET != 0L) {
-      target.alpha = _alpha
-    }
-    if (flags and PFLAG_ROTATION_IS_SET != 0L) {
-      target.rotation = _rotation
-    }
-    if (flags and PFLAG_ROTATION_X_IS_SET != 0L) {
-      target.rotationX = _rotationX
-    }
-    if (flags and PFLAG_ROTATION_Y_IS_SET != 0L) {
-      target.rotationY = _rotationY
+          keyboardNavigationClusterState == KEYBOARD_NAVIGATION_CLUSTER_SET_TRUE,
+      )
     }
     if (flags and PFLAG_VISIBILITY_IS_SET != 0L) {
       target.visibility = visibility
@@ -936,24 +944,97 @@ class NodeInfo : Equivalence<NodeInfo> {
     if (flags and PFLAG_CONTAINER_TITLE_IS_SET != 0L) {
       target.containerTitle = _containerTitle
     }
+
+    // Migrated properties (read from delegated getters, write through target's setters to update
+    // target's flags)
+    if (flags and PFLAG_CLICK_HANDLER_IS_SET != 0L) {
+      target.clickHandler = clickHandler
+    }
+    // Copy additive click listeners AFTER the primary handler: assigning a non-null primary handler
+    // clears any extras on the target, so copying them earlier would be wiped out. Without this, a
+    // Wrapper's Style.additionalOnClick is silently dropped when merged into a delegate that
+    // already
+    // owns a NodeInfo with a click handler.
+    //
+    // De-dupe by key: this is a merge, so the target may already own an extra listener for a key
+    // that the source also registers (e.g. a delegate and its Wrapper both use the same
+    // additional-click key). Routing every source listener through addExtraClickListener would trip
+    // its duplicate-key check and crash the layout, so skip keys the target already has.
+    extraClickListeners?.forEach { holder ->
+      if (target.extraClickListeners?.any { it.key == holder.key } != true) {
+        target.addExtraClickListener(holder)
+      }
+    }
+    if (flags and PFLAG_LONG_CLICK_HANDLER_IS_SET != 0L) {
+      target.longClickHandler = longClickHandler
+    }
+    if (flags and PFLAG_FOCUS_CHANGE_HANDLER_IS_SET != 0L) {
+      target.focusChangeHandler = focusChangeHandler
+    }
+    if (flags and PFLAG_TOUCH_HANDLER_IS_SET != 0L) {
+      target.touchHandler = touchHandler
+    }
+    if (flags and PFLAG_INTERCEPT_TOUCH_HANDLER_IS_SET != 0L) {
+      target.interceptTouchHandler = interceptTouchHandler
+    }
+    if (flags and PFLAG_TOOLTIP_TEXT_IS_SET != 0L) {
+      target.tooltipText = tooltipText
+    }
+    if (flags and PFLAG_SHADOW_ELEVATION_IS_SET != 0L) {
+      target.shadowElevation = shadowElevation
+    }
+    if (flags and PFLAG_AMBIENT_SHADOW_COLOR_IS_SET != 0L) {
+      target.ambientShadowColor = ambientShadowColor
+    }
+    if (flags and PFLAG_SPOT_SHADOW_COLOR_IS_SET != 0L) {
+      target.spotShadowColor = spotShadowColor
+    }
+    if (flags and PFLAG_OUTINE_PROVIDER_IS_SET != 0L) {
+      target.outlineProvider = outlineProvider
+    }
+    if (flags and PFLAG_RENDER_EFFECT_IS_SET != 0L) {
+      target.renderEffect = renderEffect
+    }
+    if (flags and PFLAG_CLIP_TO_OUTLINE_IS_SET != 0L) {
+      target.clipToOutline = clipToOutline
+    }
+    if (flags and PFLAG_CLIP_CHILDREN_IS_SET != 0L) {
+      target.clipChildren = clipChildren
+    }
+    if (flags and PFLAG_DEFAULT_FOCUS_HIGHLIGHT_ENABLED_IS_SET != 0L) {
+      target.defaultFocusHighlightEnabled = defaultFocusHighlightEnabled
+    }
+    if (hasViewId()) {
+      target.viewId = viewId
+    }
+    if (viewTag != null) {
+      target.viewTag = viewTag
+    }
+    if (viewTags != null) {
+      target.addViewTags(viewTags)
+    }
+    if (transitionName != null) {
+      target.transitionName = transitionName
+    }
+    if (flags and PFLAG_SCALE_IS_SET != 0L) {
+      target.scale = scale
+    }
+    if (flags and PFLAG_ALPHA_IS_SET != 0L) {
+      target.alpha = alpha
+    }
+    if (flags and PFLAG_ROTATION_IS_SET != 0L) {
+      target.rotation = rotation
+    }
+    if (flags and PFLAG_ROTATION_X_IS_SET != 0L) {
+      target.rotationX = rotationX
+    }
+    if (flags and PFLAG_ROTATION_Y_IS_SET != 0L) {
+      target.rotationY = rotationY
+    }
   }
 
   fun copyInto(target: ViewAttributes) {
-    if (flags and PFLAG_CLICK_HANDLER_IS_SET != 0L) {
-      target.clickHandler = _clickHandler
-    }
-    if (flags and PFLAG_LONG_CLICK_HANDLER_IS_SET != 0L) {
-      target.longClickHandler = _longClickHandler
-    }
-    if (flags and PFLAG_FOCUS_CHANGE_HANDLER_IS_SET != 0L) {
-      target.focusChangeHandler = _focusChangeHandler
-    }
-    if (flags and PFLAG_TOUCH_HANDLER_IS_SET != 0L) {
-      target.touchHandler = _touchHandler
-    }
-    if (flags and PFLAG_INTERCEPT_TOUCH_HANDLER_IS_SET != 0L) {
-      target.interceptTouchHandler = _interceptTouchHandler
-    }
+    // Non-migrated properties (inline)
     if (flags and PFLAG_CONTENT_DESCRIPTION_IS_SET != 0L) {
       target.contentDescription = _contentDescription
     }
@@ -962,42 +1043,6 @@ class NodeInfo : Equivalence<NodeInfo> {
     }
     if (flags and PFLAG_LIVE_REGION_IS_SET != 0L) {
       target.liveRegionMode = _liveRegionMode
-    }
-    if (flags and PFLAG_TOOLTIP_TEXT_IS_SET != 0L) {
-      target.tooltipText = _tooltipText
-    }
-    if (flags and PFLAG_SHADOW_ELEVATION_IS_SET != 0L) {
-      target.shadowElevation = _shadowElevation
-    }
-    if (flags and PFLAG_AMBIENT_SHADOW_COLOR_IS_SET != 0L) {
-      target.ambientShadowColor = _ambientShadowColor
-    }
-    if (flags and PFLAG_SPOT_SHADOW_COLOR_IS_SET != 0L) {
-      target.spotShadowColor = _spotShadowColor
-    }
-    if (flags and PFLAG_OUTINE_PROVIDER_IS_SET != 0L) {
-      target.outlineProvider = _outlineProvider
-    }
-    if (flags and PFLAG_RENDER_EFFECT_IS_SET != 0L) {
-      target.renderEffect = _renderEffect
-    }
-    if (flags and PFLAG_CLIP_TO_OUTLINE_IS_SET != 0L) {
-      target.clipToOutline = _clipToOutline
-    }
-    if (flags and PFLAG_CLIP_CHILDREN_IS_SET != 0L) {
-      target.clipChildren = _clipChildren
-    }
-    if (hasViewId()) {
-      target.viewId = _viewId
-    }
-    if (_viewTag != null) {
-      target.viewTag = _viewTag
-    }
-    if (_viewTags != null) {
-      target.addViewTags(_viewTags)
-    }
-    if (transitionName != null) {
-      target.transitionName = transitionName
     }
     if (focusState != FOCUS_UNSET) {
       target.isFocusable = focusState == FOCUS_SET_TRUE
@@ -1015,24 +1060,42 @@ class NodeInfo : Equivalence<NodeInfo> {
       target.isKeyboardNavigationCluster =
           keyboardNavigationClusterState == KEYBOARD_NAVIGATION_CLUSTER_SET_TRUE
     }
-    if (flags and PFLAG_SCALE_IS_SET != 0L) {
-      target.scale = _scale
-    }
-    if (flags and PFLAG_ALPHA_IS_SET != 0L) {
-      target.alpha = _alpha
-    }
-    if (flags and PFLAG_ROTATION_IS_SET != 0L) {
-      target.rotation = _rotation
-    }
-    if (flags and PFLAG_ROTATION_X_IS_SET != 0L) {
-      target.rotationX = _rotationX
-    }
-    if (flags and PFLAG_ROTATION_Y_IS_SET != 0L) {
-      target.rotationY = _rotationY
-    }
     if (flags and PFLAG_VISIBILITY_IS_SET != 0L) {
       target.visibility = visibility
     }
+
+    tooltipText?.let { target.tooltipText = it }
+    if (hasViewId()) {
+      target.viewId = viewId
+    }
+    viewTag?.let { target.viewTag = it }
+    viewTags?.let { target.addViewTags(it) }
+    transitionName?.let { target.transitionName = it }
+    outlineProvider?.let { target.outlineProvider = it }
+    renderEffect?.let { target.renderEffect = it }
+
+    clickHandler?.let { target.clickHandler = it }
+    longClickHandler?.let { target.longClickHandler = it }
+    focusChangeHandler?.let { target.focusChangeHandler = it }
+    touchHandler?.let { target.touchHandler = it }
+    interceptTouchHandler?.let { target.interceptTouchHandler = it }
+    // Copy after clickHandler so the clickHandler setter's "clear additives" side effect doesn't
+    // wipe out the additives we just propagated.
+    extraClickListeners?.let { target.extraClickListeners = ArrayList(it) }
+
+    if (isScaleSet) target.scale = scale
+    if (isAlphaSet) target.alpha = alpha
+    if (isRotationSet) target.rotation = rotation
+    if (isRotationXSet) target.rotationX = rotationX
+    if (isRotationYSet) target.rotationY = rotationY
+    if (isClipChildrenSet) target.clipChildren = clipChildren
+    if (isDefaultFocusHighlightEnabledSet)
+        target.defaultFocusHighlightEnabled = defaultFocusHighlightEnabled
+    if (flags and PFLAG_CLIP_TO_OUTLINE_IS_SET != 0L) target.clipToOutline = clipToOutline
+    if (flags and PFLAG_SHADOW_ELEVATION_IS_SET != 0L) target.shadowElevation = shadowElevation
+    if (flags and PFLAG_AMBIENT_SHADOW_COLOR_IS_SET != 0L)
+        target.ambientShadowColor = ambientShadowColor
+    if (flags and PFLAG_SPOT_SHADOW_COLOR_IS_SET != 0L) target.spotShadowColor = spotShadowColor
   }
 
   companion object {
@@ -1178,5 +1241,8 @@ class NodeInfo : Equivalence<NodeInfo> {
 
     // When this flag is set, renderEffect was explicitly set on this node.
     private const val PFLAG_RENDER_EFFECT_IS_SET = 1L shl 43
+
+    // When this flag is set, defaultFocusHighlightEnabled was explicitly set on this node.
+    private const val PFLAG_DEFAULT_FOCUS_HIGHLIGHT_ENABLED_IS_SET = 1L shl 44
   }
 }

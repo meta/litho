@@ -17,6 +17,7 @@
 package com.facebook.litho.stats
 
 import androidx.annotation.VisibleForTesting
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Provides global counters about Litho internals. Useful for performance analyses. */
@@ -37,6 +38,86 @@ object LithoStats {
   private val _sectionCalculateNewChangesetOnUICount = AtomicLong(0)
   private val _resolveCancelledCount = AtomicLong(0)
   private val _layoutCancelledCount = AtomicLong(0)
+
+  /** Subtree caching counters (Phase 2). */
+  @JvmField val subtreeCacheHitCount: AtomicLong = AtomicLong(0)
+  /**
+   * Number of cached subtrees rejected by the splice gate ([directChildSizesMatch]). Counts only
+   * true rejections — nodes that were recorded as subtree roots in the previous pass but whose
+   * direct-child sizes changed in this pass (typically a `flex-grow` cascade). Nodes that were
+   * never recorded as subtree roots (e.g. below `MIN_SUBTREE_SCOPES`) are NOT counted here, since
+   * they were never eligible to splice in the first place.
+   */
+  @JvmField val subtreeCacheGateRejectCount: AtomicLong = AtomicLong(0)
+  @JvmField val subtreeCacheOutputsSplicedCount: AtomicLong = AtomicLong(0)
+  @JvmField val subtreeCacheOutputsTraversedCount: AtomicLong = AtomicLong(0)
+  /**
+   * Subset of [subtreeCacheGateRejectCount]: counts rejections (recording-time + splice-time) where
+   * the subtree's recording window walked through a [DeferredLithoLayoutResult] descendant. Used to
+   * quantify the cache-skip blast radius on `RenderWithConstraints`-rooted screens — every ancestor
+   * subtree above the deferred loses caching, so this counter is the canonical signal for whether
+   * the conservative gate is dominating cache-eligible records on a given workload.
+   */
+  @JvmField val subtreeCacheDeferredSkippedCount: AtomicLong = AtomicLong(0)
+
+  /** Runs of a `Layout`'s layout function. */
+  @JvmField val customLayoutFunctionRunCount: AtomicLong = AtomicLong(0)
+
+  /** Measurements of a `Layout`'s children that reused no earlier placeable. */
+  @JvmField val customLayoutChildLayoutCount: AtomicLong = AtomicLong(0)
+
+  /** Of [customLayoutChildLayoutCount], the children that are `Layout`s themselves. */
+  @JvmField val customLayoutNestedContainerCount: AtomicLong = AtomicLong(0)
+
+  /** Measurements of a `Layout`'s child that reused an earlier one from the same pass. */
+  @JvmField val customLayoutMeasurementReusedCount: AtomicLong = AtomicLong(0)
+
+  /** Layouts reused from an earlier pass checked against a fresh one (shadow validation). */
+  @JvmField val customLayoutShadowCheckCount: AtomicLong = AtomicLong(0)
+
+  /**
+   * Whether counting is suppressed on this thread, as a holder set once per thread: entering and
+   * leaving [suppressed] is a field write, never a thread-local insert or removal.
+   */
+  @PublishedApi
+  internal class Suppression {
+    @JvmField var on: Boolean = false
+  }
+
+  private val suppression = ThreadLocal<Suppression>()
+
+  /**
+   * How many [suppressed] blocks are running on any thread, so [count] reads the thread-local only
+   * while one is.
+   */
+  @PublishedApi internal val suppressedAnywhere: AtomicInteger = AtomicInteger(0)
+
+  /** Adds [by] to [counter] unless [suppressed] is running on this thread. */
+  @JvmStatic
+  @JvmOverloads
+  fun count(counter: AtomicLong, by: Long = 1) {
+    if (suppressedAnywhere.get() == 0 || suppression.get()?.on != true) {
+      counter.addAndGet(by)
+    }
+  }
+
+  /** Runs [block] with counting through [count] suppressed on this thread. */
+  inline fun <T> suppressed(block: () -> T): T {
+    val holder = suppressionOnThisThread()
+    val was = holder.on
+    holder.on = true
+    suppressedAnywhere.incrementAndGet()
+    try {
+      return block()
+    } finally {
+      suppressedAnywhere.decrementAndGet()
+      holder.on = was
+    }
+  }
+
+  @PublishedApi
+  internal fun suppressionOnThisThread(): Suppression =
+      suppression.get() ?: Suppression().also { suppression.set(it) }
 
   @get:JvmStatic
   val componentAppliedStateUpdateCount: Long
@@ -190,7 +271,7 @@ object LithoStats {
   fun incrementComponentCalculateLayoutCount(): Long = _componentCalculateLayoutCount.addAndGet(1)
 
   /**
-   * Increment the count of UI Thread exectued layout calculations in Litho components (by one).
+   * Increment the count of UI Thread executed layout calculations in Litho components (by one).
    *
    * @return The new total number of UI Thread executed layout calculations recorded.
    */
@@ -218,7 +299,7 @@ object LithoStats {
   @JvmStatic fun incrementCancelledResolve(): Long = _resolveCancelledCount.addAndGet(1)
 
   /**
-   * @return increment and get the global count of all do resumes operations that have happened in
+   * @return increment and get the global count of all do resume operations that have happened in
    *   the process.
    */
   @JvmStatic fun incrementResumeCount(): Long = _resumeCount.addAndGet(1)
@@ -302,5 +383,15 @@ object LithoStats {
     _sectionTriggeredAsyncStateUpdateCount.set(0)
     _sectionCalculateNewChangesetCount.set(0)
     _sectionCalculateNewChangesetOnUICount.set(0)
+    subtreeCacheHitCount.set(0)
+    subtreeCacheGateRejectCount.set(0)
+    subtreeCacheOutputsSplicedCount.set(0)
+    subtreeCacheOutputsTraversedCount.set(0)
+    subtreeCacheDeferredSkippedCount.set(0)
+    customLayoutFunctionRunCount.set(0)
+    customLayoutChildLayoutCount.set(0)
+    customLayoutMeasurementReusedCount.set(0)
+    customLayoutNestedContainerCount.set(0)
+    customLayoutShadowCheckCount.set(0)
   }
 }

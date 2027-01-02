@@ -18,6 +18,7 @@ package com.facebook.litho
 
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.util.SparseArray
 import android.view.View
 import android.widget.TextView
 import com.facebook.litho.LithoRenderUnit.Companion.getRenderUnit
@@ -26,6 +27,7 @@ import com.facebook.rendercore.RenderUnit
 import com.facebook.rendercore.incrementalmount.ExcludeFromIncrementalMountBinder
 import com.facebook.rendercore.visibility.VisibilityMountExtension
 import com.facebook.rendercore.visibility.VisibilityOutput
+import java.util.IdentityHashMap
 
 /**
  * A DebugComponent represents a node in Litho's component hierarchy. DebugComponent removes the
@@ -64,7 +66,7 @@ private constructor(
 
   /** @return The litho view hosting this component. */
   val lithoView: BaseMountingView?
-    get() = result.context?.mountedView as BaseMountingView?
+    get() = result.context.mountedView as BaseMountingView?
 
   /** @return If this debug component represents a layout node, return it. */
   val layoutNode: DebugLayoutNode?
@@ -106,7 +108,7 @@ private constructor(
     get() = node.getComponentAt(componentIndex)
 
   private val componentGlobalKey: String
-    get() = node.getComponentContextAt(componentIndex).globalKey
+    get() = node.getComponentContextAt(componentIndex).globalKey.toString()
 
   val stateContainer: StateContainer?
     get() = node.getComponentInfoAt(componentIndex).stateContainer
@@ -125,6 +127,9 @@ private constructor(
 
   val heightSpec: String
     get() = SizeSpec.toSimpleString(result.heightSpec)
+
+  val viewTags: SparseArray<Any>?
+    get() = node.nodeInfo?.viewTags
 
   fun setOverrider(overrider: Overrider) {
     overriders[globalKey] = overrider
@@ -152,15 +157,14 @@ private constructor(
               }
             }
             val index = (nestedResult.node.componentCount - 2).coerceAtLeast(0)
-            val component =
-                getInstance(
-                    nestedResult,
-                    index,
-                    result.getXForChildAtIndex(0),
-                    result.getYForChildAtIndex(0),
-                    xFromRoot,
-                    yFromRoot,
-                )
+            val component = getInstance(
+                nestedResult,
+                index,
+                result.getXForChildAtIndex(0),
+                result.getYForChildAtIndex(0),
+                xFromRoot,
+                yFromRoot,
+            )
             listOfNotNull(component)
           }
           else -> getChildren(result, xFromRoot, yFromRoot)
@@ -257,16 +261,14 @@ private constructor(
   val allTextContent: String?
     get() = buildString {
       val mountDelegateTarget = lithoView?.mountDelegateTarget ?: return null
-      for (i in 0 until mountDelegateTarget.getMountItemCount()) {
-        val mountItem = mountDelegateTarget.getMountItemAt(i)
-        val mountItemComponent = mountItem?.let { getRenderUnit(it).component }
-        if (mountItemComponent != null) {
-          val content = mountItem.content
-          if (content is TextContent) {
-            for (charSequence in content.textList) append(charSequence)
-          } else if (content is TextView) {
-            append(content.text)
-          }
+      for (i in 0 until mountDelegateTarget.getRenderUnitCount()) {
+        val mountItem = mountDelegateTarget.getMountItemAt(i) ?: continue
+        val content = mountItem.content
+        val textContent = ComponentHostUtils.asTextContent(content)
+        if (textContent != null) {
+          for (charSequence in textContent.textList) append(charSequence)
+        } else if (content is TextView) {
+          append(content.text)
         }
       }
     }
@@ -276,21 +278,37 @@ private constructor(
    *   TextContent/TextView are found.
    */
   val textContent: String?
+    get() = rawTextContent?.toString()
+
+  /**
+   * @return The raw text content as a [CharSequence], preserving any [android.text.Spanned] span
+   *   information (bold, color, clickable spans, mentions, etc.). Returns null if no
+   *   TextContent/TextView are found. Use this instead of [textContent] when span information
+   *   matters (e.g. rich text dumps).
+   */
+  val rawTextContent: CharSequence?
     get() {
       val mountDelegateTarget = lithoView?.mountDelegateTarget ?: return null
-      for (i in 0 until mountDelegateTarget.getMountItemCount()) {
-        val mountItem = mountDelegateTarget.getMountItemAt(i)
-        val mountItemComponent = mountItem?.let { getRenderUnit(it).component }
-        if (mountItemComponent?.instanceId == component.instanceId) {
+      for (i in 0 until mountDelegateTarget.getRenderUnitCount()) {
+        val mountItem = mountDelegateTarget.getMountItemAt(i) ?: continue
+        val mountItemComponent = getRenderUnit(mountItem).component
+        if (mountItemComponent.instanceId == component.instanceId) {
           val content = mountItem.content
-          val sb = StringBuilder()
-          if (content is TextContent) {
-            for (charSequence in content.textList) sb.append(charSequence)
+          val textContent = ComponentHostUtils.asTextContent(content)
+          if (textContent != null) {
+            val texts = textContent.textList
+            if (texts.isEmpty()) continue
+            if (texts.size == 1) {
+              val single = texts[0]
+              if (single.isNotEmpty()) return single
+            } else {
+              val sb = android.text.SpannableStringBuilder()
+              for (cs in texts) sb.append(cs)
+              if (sb.isNotEmpty()) return sb
+            }
           } else if (content is TextView) {
-            sb.append(content.text)
-          }
-          if (sb.isNotEmpty()) {
-            return sb.toString()
+            val text = content.text
+            if (!text.isNullOrEmpty()) return text
           }
         }
       }
@@ -301,10 +319,10 @@ private constructor(
   val componentHost: ComponentHost?
     get() {
       val mountDelegateTarget = lithoView?.mountDelegateTarget ?: return null
-      for (i in 0 until mountDelegateTarget.getMountItemCount()) {
-        val mountItem = mountDelegateTarget.getMountItemAt(i)
-        val mountItemComponent = mountItem?.let { getRenderUnit(it).component }
-        if (mountItemComponent?.isEquivalentTo(component) == true) {
+      for (i in 0 until mountDelegateTarget.getRenderUnitCount()) {
+        val mountItem = mountDelegateTarget.getMountItemAt(i) ?: continue
+        val mountItemComponent = getRenderUnit(mountItem).component
+        if (mountItemComponent.isEquivalentTo(component)) {
           return mountItem.host as ComponentHost?
         }
       }
@@ -327,16 +345,115 @@ private constructor(
       }
       val mountDelegateTarget = lithoView?.mountDelegateTarget
       if (mountDelegateTarget != null) {
-        for (i in 0 until mountDelegateTarget.getMountItemCount()) {
-          val mountItem = mountDelegateTarget.getMountItemAt(i)
-          val component = mountItem?.let { getRenderUnit(it).component }
-          if (component != null && component === node.tailComponent) {
+        for (i in 0 until mountDelegateTarget.getRenderUnitCount()) {
+          val mountItem = mountDelegateTarget.getMountItemAt(i) ?: continue
+          val component = getRenderUnit(mountItem).component
+          if (component === node.tailComponent) {
             return mountItem.content
           }
         }
       }
       return null
     }
+
+  /** Read-only lookup caches for one uninterrupted inspection of the mounted hierarchy. */
+  class Inspection(private val checkActive: () -> Unit = {}) {
+    private val mounts = IdentityHashMap<BaseMountingView, MountIndex>()
+    private val visibleKeys = IdentityHashMap<BaseMountingView, Set<String>>()
+    private val children = IdentityHashMap<DebugComponent, List<DebugComponent>>()
+    private val keys = IdentityHashMap<DebugComponent, String>()
+
+    fun childComponents(component: DebugComponent): List<DebugComponent> {
+      checkActive()
+      return children.getOrPut(component) { component.childComponents }
+    }
+
+    fun isVisible(component: DebugComponent, host: BaseMountingView): Boolean {
+      checkActive()
+      val visible =
+          visibleKeys.getOrPut(host) {
+            val state = host.visibilityExtensionState ?: return@getOrPut emptySet()
+            val result = mutableSetOf<String>()
+            for (key in VisibilityMountExtension.getVisibilityIdToItemMap(state).keys) {
+              checkActive()
+              result.add(key.toString())
+            }
+            result
+          }
+      return keys.getOrPut(component) { component.componentGlobalKey } in visible
+    }
+
+    fun mountedView(component: DebugComponent): View? {
+      checkActive()
+      if (!component.isLayoutNode) return null
+      val index = mountIndex(component) ?: return null
+      val tail = component.node.tailComponent
+      if (index.firstContent.containsKey(tail)) return index.firstContent[tail] as? View
+      index.failure?.let { throw it }
+      return null
+    }
+
+    fun textContent(component: DebugComponent): String? {
+      checkActive()
+      val index = mountIndex(component) ?: return null
+      val id = component.component.instanceId
+      if (index.text.containsKey(id)) return index.text[id]
+      for (content in index.contentsById[id].orEmpty()) {
+        checkActive()
+        val textContent = ComponentHostUtils.asTextContent(content)
+        val text =
+            if (textContent != null) {
+              textContent.textList.joinToString("") { text ->
+                checkActive()
+                text
+              }
+            } else {
+              (content as? TextView)?.text?.toString()
+            }
+        if (!text.isNullOrEmpty()) {
+          index.text[id] = text
+          return text
+        }
+      }
+      index.failure?.let { throw it }
+      index.text[id] = null
+      return null
+    }
+
+    private fun mountIndex(component: DebugComponent): MountIndex? {
+      val host = component.lithoView ?: return null
+      return mounts.getOrPut(host) {
+        val index = MountIndex()
+        @Suppress("USELESS_ELVIS") val target = host.mountDelegateTarget ?: return@getOrPut index
+        val count = target.getRenderUnitCount()
+        for (i in 0 until count) {
+          checkActive()
+          try {
+            val item = target.getMountItemAt(i) ?: continue
+            val mountedComponent = getRenderUnit(item).component
+            if (!index.firstContent.containsKey(mountedComponent)) {
+              index.firstContent[mountedComponent] = item.content
+            }
+            index.contentsById
+                .getOrPut(mountedComponent.instanceId) { mutableListOf() }
+                .add(item.content)
+          } catch (failure: Exception) {
+            index.failure = failure
+            break
+          }
+        }
+        checkActive()
+        index
+      }
+    }
+
+    private class MountIndex {
+      val firstContent = IdentityHashMap<Component, Any?>()
+      val contentsById = mutableMapOf<Int, MutableList<Any?>>()
+      val text = mutableMapOf<Int, String?>()
+      var failure: Exception? = null
+    }
+  }
 
   companion object {
     private val overriders: MutableMap<String, Overrider> = HashMap()
@@ -356,7 +473,7 @@ private constructor(
       if (result is NullLithoLayoutResult || componentIndex >= node.componentCount) {
         return null
       }
-      val componentKey = node.getGlobalKeyAt(componentIndex)
+      val componentKey = node.getGlobalKeyAt(componentIndex).toString()
       return DebugComponent(
           globalKey = generateGlobalKey(context, componentKey),
           result = result,
@@ -406,14 +523,15 @@ private constructor(
     @JvmStatic
     fun isExcludedFromIncrementalMount(
         debugComponent: DebugComponent,
-        layoutState: LayoutState
+        layoutState: LayoutState,
     ): Boolean {
       val renderUnit = getRenderUnit(debugComponent, layoutState)
       val component = debugComponent.component
 
       val shouldExcludePrimitiveFromIncrementalMount: Boolean =
           renderUnit?.findAttachBinderByKey<ExcludeFromIncrementalMountBinder>(
-              ClassBinderKey(ExcludeFromIncrementalMountBinder::class.java)) != null
+              ClassBinderKey.of(ExcludeFromIncrementalMountBinder::class.java),
+          ) != null
       val shouldExcludeSpecGeneratedComponentFromIncrementalMount: Boolean =
           component is SpecGeneratedComponent && component.excludeFromIncrementalMount()
 
@@ -427,7 +545,7 @@ private constructor(
       for (i in 0 until layoutState.getMountableOutputCount()) {
         val renderTreeNode = layoutState.getMountableOutputAt(i)
         val lithoRenderUnit = renderTreeNode.renderUnit as LithoRenderUnit
-        if (lithoRenderUnit.componentContext?.componentScope === component) {
+        if (lithoRenderUnit.componentContext.componentScope === component) {
           return lithoRenderUnit
         }
       }
@@ -437,12 +555,12 @@ private constructor(
     @JvmStatic
     fun getVisibilityOutput(
         debugComponent: DebugComponent,
-        layoutState: LayoutState
+        layoutState: LayoutState,
     ): VisibilityOutput? {
       val componentGlobalKey = debugComponent.componentGlobalKey
       for (i in 0 until layoutState.visibilityOutputCount) {
         val visibilityOutput = layoutState.getVisibilityOutputAt(i)
-        if (visibilityOutput.id == componentGlobalKey) {
+        if (visibilityOutput.id.toString() == componentGlobalKey) {
           return visibilityOutput
         }
       }
@@ -452,8 +570,9 @@ private constructor(
     @JvmStatic
     fun isVisible(debugComponent: DebugComponent, lithoView: BaseMountingView): Boolean {
       val componentGlobalKey = debugComponent.componentGlobalKey
-      return lithoView.visibilityExtensionState?.let {
-        VisibilityMountExtension.isVisible(it, componentGlobalKey)
+      return lithoView.visibilityExtensionState?.let { state ->
+        val map = VisibilityMountExtension.getVisibilityIdToItemMap(state)
+        map.keys.any { it.toString() == componentGlobalKey }
       } ?: false
     }
 
@@ -465,8 +584,11 @@ private constructor(
         "${treeId?: "notree"}:${globalKey}"
 
     @JvmStatic
-    fun applyOverrides(context: ComponentContext, component: Component, componentKey: String) {
-      val key = generateGlobalKey(context, componentKey)
+    fun applyOverrides(context: ComponentContext, component: Component, componentKey: GlobalKey) {
+      if (overriders.isEmpty()) {
+        return
+      }
+      val key = generateGlobalKey(context, componentKey.toString())
       val overrider = overriders[key]
       if (overrider != null) {
         overrider.applyComponentOverrides(key, component)
@@ -479,10 +601,10 @@ private constructor(
 
     @JvmStatic
     fun applyOverrides(context: ComponentContext, node: LithoNode) {
-      if (node.componentCount == 0) {
+      if (overriders.isEmpty() || node.componentCount == 0) {
         return
       }
-      val componentKey = node.getGlobalKeyAt(0)
+      val componentKey = node.getGlobalKeyAt(0).toString()
       val key = generateGlobalKey(context, componentKey)
       val overrider = overriders[key]
       overrider?.applyLayoutOverrides(key, DebugLayoutNodeEditor(node))
@@ -493,13 +615,13 @@ private constructor(
         val childNode = result.getChildAt(i)
         val index = (childNode.node.componentCount - 1).coerceAtLeast(0)
         getInstance(
-                childNode,
-                index,
-                result.getXForChildAtIndex(i),
-                result.getYForChildAtIndex(i),
-                xOffset,
-                yOffset,
-            )
+            childNode,
+            index,
+            result.getXForChildAtIndex(i),
+            result.getYForChildAtIndex(i),
+            xOffset,
+            yOffset,
+        )
             ?.let { add(it) }
       }
     }

@@ -16,4 +16,5 @@
 
 package com.facebook.rendercore
 
-class DuplicateRenderUnitException(val id: Long, message: String?) : IllegalStateException(message)
+class DuplicateRenderUnitException(val id: Long, message: String?) :
+    IllegalStateException(message.orEmpty())

@@ -25,11 +25,13 @@ import static com.facebook.litho.widget.SnapUtil.SNAP_TO_START;
 import android.view.View;
 import androidx.recyclerview.widget.RecyclerView;
 import com.facebook.infer.annotation.Nullsafe;
+import com.facebook.litho.config.ComponentsConfiguration;
 import com.facebook.litho.sections.SectionTree;
 import com.facebook.litho.widget.LayoutInfo;
 import com.facebook.litho.widget.RecyclerEventsController;
 import com.facebook.litho.widget.SmoothScrollAlignmentType;
 import com.facebook.litho.widget.SnapUtil;
+import java.lang.ref.WeakReference;
 import javax.annotation.Nullable;
 
 /**
@@ -40,6 +42,7 @@ import javax.annotation.Nullable;
 public class RecyclerCollectionEventsController extends RecyclerEventsController {
 
   @Nullable private SectionTree mSectionTree;
+  @Nullable private WeakReference<SectionTree> mWeakSectionTree;
   private int mSnapMode = SNAP_NONE;
   private int mFirstCompletelyVisibleItemPosition = 0;
   private int mLastCompletelyVisibleItemPosition = 0;
@@ -57,12 +60,16 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
    * @param showSpinner
    */
   public void requestRefresh(boolean showSpinner) {
-    if (mSectionTree != null) {
-      if (showSpinner) {
-        showRefreshing();
-      }
-
-      mSectionTree.refresh();
+    if (getSectionTree() == null) {
+      return;
+    }
+    if (showSpinner) {
+      showRefreshing();
+    }
+    // Read again, as showing the spinner can bind this controller to another tree.
+    final SectionTree sectionTree = getSectionTree();
+    if (sectionTree != null) {
+      sectionTree.refresh();
     }
   }
 
@@ -76,6 +83,22 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
     final int defaultTarget = Math.max(0, mLastCompletelyVisibleItemPosition + 1);
     final int snapTarget = getSmoothScrollTarget(true, defaultTarget);
     requestScrollToPositionInner(animated, defaultTarget, snapTarget);
+  }
+
+  /**
+   * Send the {@link RecyclerCollectionComponent} a request to scroll the content to the next item
+   * in the binder.
+   *
+   * @param smoothScroller The provided smoothScroller is used to scroll to the target.
+   */
+  public void requestScrollToNextPositionWithSnap(RecyclerView.SmoothScroller smoothScroller) {
+    final int defaultTarget = Math.max(0, mLastCompletelyVisibleItemPosition + 1);
+    final int snapTarget = getSmoothScrollTarget(true, defaultTarget);
+    requestScrollToPositionInner(
+        true, // Animated has to be true, otherwise no need to apply customize Speed
+        defaultTarget,
+        snapTarget,
+        smoothScroller);
   }
 
   /**
@@ -152,8 +175,33 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
    * "id"}.
    */
   public void requestSmoothScroll(Object id, int offset, SmoothScrollAlignmentType type) {
-    if (mSectionTree != null) {
-      mSectionTree.requestSmoothFocusOnRoot(id, offset, type);
+    final SectionTree sectionTree = getSectionTree();
+    if (sectionTree != null) {
+      sectionTree.requestSmoothFocusOnRoot(id, offset, type);
+    }
+  }
+
+  /**
+   * Send the {@link RecyclerCollectionComponent} a request to instantly scroll the content to the
+   * target with the given custom attribute {@link
+   * com.facebook.litho.widget.RecyclerBinder#ID_CUSTOM_ATTR_KEY "id"}.
+   */
+  public void requestScroll(Object id, int offset) {
+    final SectionTree sectionTree = getSectionTree();
+    if (sectionTree != null) {
+      sectionTree.requestFocusOnRoot(id, offset);
+    }
+  }
+
+  /**
+   * Send the {@link RecyclerCollectionComponent} a request to directly focus on the target with
+   * offset, used to trigger an update in {@link com.facebook.litho.widget.RecyclerBinder} without
+   * viewport change.
+   */
+  public void requestFocusOnRoot(int index, int offset) {
+    final SectionTree sectionTree = getSectionTree();
+    if (sectionTree != null) {
+      sectionTree.requestFocusOnRoot(index, offset);
     }
   }
 
@@ -163,8 +211,9 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
    * @param snapTarget target that takes into account snapping behavior.
    */
   private void requestScrollToPositionInner(boolean animated, int defaultTarget, int snapTarget) {
-    // NULLSAFE_FIXME[Parameter Not Nullable]
-    requestScrollToPositionInner(animated, defaultTarget, snapTarget, null);
+    requestScrollToPositionInner(
+        animated, defaultTarget, snapTarget, null // smoothScroller
+        );
   }
 
   /**
@@ -177,7 +226,7 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
       boolean animated,
       int defaultTarget,
       int snapTarget,
-      RecyclerView.SmoothScroller smoothScroller) {
+      @Nullable RecyclerView.SmoothScroller smoothScroller) {
     final RecyclerView recyclerView = getRecyclerView();
     if (recyclerView == null) {
       return;
@@ -206,7 +255,9 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
     if (smoothScroller == null) {
       smoothScroller =
           SnapUtil.getSmoothScrollerWithOffset(
-              recyclerView.getContext(), 0, getSmoothScrollAlignmentTypeFrom(mSnapMode));
+              recyclerView.getContext(),
+              0, // offset
+              getSmoothScrollAlignmentTypeFrom(mSnapMode));
     }
 
     smoothScroller.setTargetPosition(snapTarget);
@@ -262,8 +313,23 @@ public class RecyclerCollectionEventsController extends RecyclerEventsController
     }
   }
 
-  public void setSectionTree(SectionTree sectionTree) {
-    mSectionTree = sectionTree;
+  public void setSectionTree(@Nullable SectionTree sectionTree) {
+    if (sectionTree != null && ComponentsConfiguration.weakSectionTreeHandles) {
+      mSectionTree = null;
+      mWeakSectionTree = new WeakReference<>(sectionTree);
+    } else {
+      mSectionTree = sectionTree;
+      mWeakSectionTree = null;
+    }
+  }
+
+  @Nullable
+  private SectionTree getSectionTree() {
+    if (mSectionTree != null) {
+      return mSectionTree;
+    }
+    final WeakReference<SectionTree> weakSectionTree = mWeakSectionTree;
+    return weakSectionTree == null ? null : weakSectionTree.get();
   }
 
   public void setSnapMode(int snapMode) {

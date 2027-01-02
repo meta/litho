@@ -31,9 +31,9 @@ import com.facebook.primitive.utils.types.BlendingMode
 import com.facebook.primitive.utils.types.DEFAULT_BLENDING_MODE
 import com.facebook.primitive.utils.types.LineCap
 import com.facebook.primitive.utils.types.LineJoin
-import com.facebook.primitive.utils.types.Size
 import com.facebook.rendercore.ErrorReporter
 import com.facebook.rendercore.LogLevel
+import com.facebook.rendercore.geometry.Size
 
 sealed interface CanvasNodeModel {
   fun draw(canvas: Canvas, state: CanvasState)
@@ -52,8 +52,10 @@ sealed interface CanvasNodeModel {
 @DataClassGenerate
 data class CanvasModel(
     private val canvasState: CanvasState,
-    private val children: List<CanvasNodeModel>
+    private val children: List<CanvasNodeModel>,
 ) {
+
+  private val pathCount: Int = countCachedPaths(children)
 
   /**
    * Draw the model onto the provided canvas.
@@ -61,9 +63,11 @@ data class CanvasModel(
    * @param canvas a canvas which should be used for executing the drawing commands
    */
   fun draw(canvas: Canvas) {
+    canvasState.ensurePathCacheCapacity(pathCount)
     for (i in children.indices) {
       children[i].draw(canvas, canvasState)
     }
+    canvasState.trimPathCache(pathCount)
   }
 
   /**
@@ -103,7 +107,7 @@ data class CanvasGroup(
     private val size: Size,
     private val clip: CanvasPathModel?,
     private val clipToBounds: Boolean,
-    private val children: List<CanvasNodeModel>
+    private val children: List<CanvasNodeModel>,
 ) : CanvasNodeModel {
   override fun draw(canvas: Canvas, state: CanvasState) {
     state.getMatrix(transform) { matrix ->
@@ -133,6 +137,8 @@ data class CanvasGroup(
   override fun needsSoftwareLayer(): Boolean {
     return checkIfSoftwareLayerNeeded(children = children)
   }
+
+  internal fun countCachedPaths(): Int = (clip?.cachedPathCount() ?: 0) + children.cachedPathCount()
 }
 
 /**
@@ -159,9 +165,9 @@ data class CanvasLayer(
     val transform: CanvasTransformModel,
     val size: Size,
     val clip: CanvasPathModel?,
-    @FloatRange(from = 0.0, to = 1.0) val alpha: Float,
+    @param:FloatRange(from = 0.0, to = 1.0) val alpha: Float,
     val blendingMode: BlendingMode,
-    val children: List<CanvasNodeModel>
+    val children: List<CanvasNodeModel>,
 ) : CanvasNodeModel {
   override fun draw(canvas: Canvas, state: CanvasState) {
     state.getMatrix(transform) { matrix ->
@@ -218,7 +224,7 @@ data class CanvasFill(
     val shape: CanvasShape,
     val shading: CanvasShadingModel,
     val blendingMode: BlendingMode,
-    val shadow: CanvasShadowModel?
+    val shadow: CanvasShadowModel?,
 ) : CanvasNodeModel {
   override fun draw(canvas: Canvas, state: CanvasState) {
     val fillPaint = state.configureFillPaint(this)
@@ -238,7 +244,10 @@ data class CanvasFill(
           //
           // A CanvasFill with a CanvasLineShape should behave similarly.
           ErrorReporter.report(
-              LogLevel.ERROR, "CanvasFill", "A Line shape cannot be 'filled'. Ignoring.")
+              LogLevel.ERROR,
+              "CanvasFill",
+              "A Line shape cannot be 'filled'. Ignoring.",
+          )
         } else {
           shape.draw(canvas, fillPaint)
         }
@@ -294,7 +303,7 @@ data class CanvasStroke(
     val lineJoin: LineJoin,
     val miterLimit: Float,
     val dashLengths: FloatArray?,
-    val dashPhase: Float
+    val dashPhase: Float,
 ) : CanvasNodeModel {
   override fun draw(canvas: Canvas, state: CanvasState) {
     val strokePaint = state.configureStrokePaint(this)
@@ -406,6 +415,36 @@ data class CanvasDrawIntoCanvas(private val block: (Canvas) -> Unit) : CanvasNod
 }
 
 /**
+ * The number of [CanvasState] path cache entries used to draw [nodes]. Paths used by more than one
+ * node are counted once per use, so this is an upper bound of the distinct paths. Pass it to
+ * [CanvasState.ensurePathCacheCapacity] and [CanvasState.trimPathCache] when drawing nodes without
+ * a [CanvasModel].
+ */
+fun countCachedPaths(nodes: List<CanvasNodeModel>): Int = nodes.cachedPathCount()
+
+private fun List<CanvasNodeModel>.cachedPathCount(): Int {
+  var count = 0
+  for (i in indices) {
+    count +=
+        when (val node = this[i]) {
+          is CanvasGroup -> node.countCachedPaths()
+          is CanvasLayer -> (node.clip?.cachedPathCount() ?: 0) + node.children.cachedPathCount()
+          is CanvasFill -> node.shape.cachedPathCount()
+          is CanvasStroke -> node.shape.cachedPathCount()
+          is CanvasDrawIntoCanvas -> 0
+          is CanvasText -> 0
+        }
+  }
+  return count
+}
+
+private fun CanvasShape.cachedPathCount(): Int =
+    when (this) {
+      is CanvasPathModel -> cachedPathCount()
+      is CanvasShapeModel -> 0
+    }
+
+/**
  * According to: https://developer.android.com/topic/performance/hardware-accel#drawing-support
  * shadowLayer, DARKEN, LIGHTEN and OVERLAY blend modes are not hardware accelerated prior to
  * Android P.
@@ -418,7 +457,7 @@ data class CanvasDrawIntoCanvas(private val block: (Canvas) -> Unit) : CanvasNod
 private inline fun checkIfSoftwareLayerNeeded(
     shadow: CanvasShadowModel? = null,
     blendingMode: BlendingMode? = null,
-    children: List<CanvasNodeModel> = listOf()
+    children: List<CanvasNodeModel> = listOf(),
 ): Boolean {
   return (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) &&
       (blendingMode == BlendingMode.Darken ||

@@ -22,9 +22,6 @@ android {
     compileSdkVersion rootProject.compileSdkVersion
     buildToolsVersion rootProject.buildToolsVersion
 
-    kotlinOptions {
-        freeCompilerArgs = ['-Xjvm-default=all']
-    }
 
     defaultConfig {
         minSdkVersion rootProject.minSdkVersion
@@ -86,6 +83,7 @@ dependencies {
     // For main targets
     implementation project(':litho-core')
     implementation project(':litho-widget')
+    implementation project(':litho-widget-kotlin')
     implementation project(':litho-sections-core')
     implementation project(':litho-sections-widget')
     implementation project(':litho-testing')
@@ -94,8 +92,6 @@ dependencies {
     implementation deps.supportRecyclerView
     implementation deps.supportSwipeRefresh
     implementation deps.kotlinStandardLib
-    implementation files('../lib/tools.jar')
-    implementation files('../lib/rt.jar')
 
     compileOnly project(':litho-sections-annotations')
     annotationProcessor project(':litho-processor')
@@ -112,11 +108,7 @@ dependencies {
     testImplementation project(':litho-sections-core')
     testImplementation project(':litho-sections-processor')
     testImplementation project(':litho-sections-widget')
-    testImplementation project(':litho-perf-logger')
-    testImplementation project(':litho-intellij-plugin')
     testImplementation project(':test-specs')
-    testImplementation files('../lib/tools.jar')
-    testImplementation files('../lib/rt.jar')
 
     // Testing deps
     testCompileOnly deps.jsr305

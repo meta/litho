@@ -16,59 +16,65 @@
 
 include ':litho-annotations'
 include ':litho-core'
+include ':litho-compiler-plugin'
 include ':litho-coroutines-kotlin'
 include ':litho-editor-core'
 include ':litho-editor-flipper'
 include ':litho-espresso'
 include ':litho-fresco'
 include ':litho-fresco-kotlin'
-include ':litho-perf-logger'
+include ':litho-gradle-plugin'
 include ':litho-instrumentation-tests'
-include ':litho-intellij-plugin'
 include ':litho-it'
 include ':litho-it-spec'
 include ':litho-live-data'
-include ':litho-perf-logger'
+include ':litho-permissions'
 include ':litho-processor'
+include ':litho-rangemanager'
 include ':litho-rendercore'
-include ':litho-rendercore-default-node'
-include ':litho-rendercore-center'
-include ':litho-rendercore-glide'
-include ':litho-rendercore-res'
-include ':litho-rendercore-sample'
+include ':litho-rendercore-background-preparer'
 include ':litho-rendercore-extensions'
+include ':litho-rendercore-incremental-mount'
+include ':litho-rendercore-primitives'
+include ':litho-rendercore-res'
+include ':litho-rendercore-simplelist'
 include ':litho-rendercore-testing'
 include ':litho-rendercore-text'
-include ':litho-rendercore-default-text-node'
-include ':litho-rendercore-incremental-mount'
+include ':litho-rendercore-thread-utils'
 include ':litho-rendercore-transitions'
 include ':litho-rendercore-visibility'
-include ':litho-rendercore-primitives'
-include ':litho-rendercore-thread-utils'
-include ':litho-primitive-utils'
+include ':litho-rendercore-zoomable'
 include ':litho-primitive-canvas'
-include ':litho-rendercore-yoga'
+include ':litho-primitive-utils'
 include ':litho-sections-annotations'
 include ':litho-sections-core'
 include ':litho-sections-debug'
 include ':litho-sections-processor'
 include ':litho-sections-widget'
+include ':litho-surface'
 include ':litho-testing'
+include ':litho-tooling'
 include ':litho-widget'
-include ':litho-widget-material'
 include ':litho-widget-kotlin'
+include ':litho-widget-material'
+include ':litho-zoomable'
+include ':range-manager'
+include ':sample'
+include ':systrace'
 include ':test-processor'
 include ':test-specs'
-include ':sample'
-include ':sample-barebones'
-include ':sample-codelab'
 include ':yoga'
-include ':yogajni'
-include ':litho-flexlayout'
 
+// The IntelliJ plugin isn't part of the regular build. Its buildPlugin.sh and testPlugin.sh pass
+// -PwithIntellijPlugin to include it.
+if (providers.gradleProperty('withIntellijPlugin').isPresent()) {
+    include ':litho-intellij-plugin'
+}
+
+project(':litho-compiler-plugin').projectDir = file('litho-compiler-plugin/compiler')
+project(':litho-gradle-plugin').projectDir = file('litho-compiler-plugin/gradle-plugin')
 project(':yoga').projectDir = file('lib/yoga')
-project(':yogajni').projectDir = file('lib/yogajni')
 project(':test-processor').projectDir = file('litho-it/processor')
 project(':test-specs').projectDir = file('litho-it/specs')
-project(':litho-primitive-canvas').projectDir = file("litho-rendercore-primitive-components/canvas")
-project(':litho-primitive-utils').projectDir = file("litho-rendercore-primitive-components/utils")
+project(':litho-primitive-canvas').projectDir = file('litho-rendercore-primitive-components/canvas')
+project(':litho-primitive-utils').projectDir = file('litho-rendercore-primitive-components/utils')

@@ -20,10 +20,8 @@ object TempComponentsConfigurations {
 
   private val original: ComponentsConfiguration = ComponentsConfiguration.defaultInstance
 
-  private val shouldCompareCommonPropsInIsEquivalentTo =
-      ComponentsConfiguration.shouldCompareCommonPropsInIsEquivalentTo
-
   @JvmStatic
+  @Suppress("DATA_CLASS_INVISIBLE_COPY_USAGE_WARNING")
   fun setShouldAddHostViewForRootComponent(value: Boolean) {
     ComponentsConfiguration.defaultInstance =
         ComponentsConfiguration.defaultInstance.copy(shouldAddHostViewForRootComponent = value)
@@ -32,19 +30,5 @@ object TempComponentsConfigurations {
   @JvmStatic
   fun restoreShouldAddHostViewForRootComponent() {
     ComponentsConfiguration.defaultInstance = original
-  }
-
-  @JvmStatic
-  fun setShouldCompareCommonPropsInIsEquivalentTo(
-      shouldCompareCommonPropsInIsEquivalentTo: Boolean
-  ) {
-    ComponentsConfiguration.shouldCompareCommonPropsInIsEquivalentTo =
-        shouldCompareCommonPropsInIsEquivalentTo
-  }
-
-  @JvmStatic
-  fun restoreShouldCompareCommonPropsInIsEquivalentTo() {
-    ComponentsConfiguration.shouldCompareCommonPropsInIsEquivalentTo =
-        shouldCompareCommonPropsInIsEquivalentTo
   }
 }

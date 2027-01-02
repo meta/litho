@@ -1,431 +1,211 @@
 ---
 id: getting-started
 title: Getting Started
-hide_table_of_contents: true
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 import VersionedCodeBlock from '@theme/VersionedCodeBlock';
+import {FbInternalOnly, OssOnly} from 'docusaurus-plugin-internaldocs-fb/internal';
 
-<Tabs
-  defaultValue="gradle-java"
-  values={[
-    {label: 'Gradle/Java', value: 'gradle-java'},
-    {label: 'Gradle/Kotlin', value: 'gradle-kotlin'},
-    {label: 'Buck/Java', value: 'buck-java'},
-    {label: 'Testing/Java', value: 'testing-java'},
-    {label: 'Testing/Kotlin', value: 'testing-kotlin'},
-  ]}>
-  <TabItem value="gradle-java">
+This guide covers how to add Litho to your Android project.
 
-## Adding Litho to your Project
+## Adding Litho Dependencies
 
-We publish the Litho artifacts to Maven Central. To include Litho to your Android project,
-make sure you include the reference to the repository in your `build.gradle` file:
+<OssOnly>
 
-```groovy
-repositories {
-  mavenCentral()
-}
-```
-Then add the dependencies like this:
+Litho is published to Maven Central. Add the dependencies to your module's `build.gradle`:
 
-export const dependenciesCode = `dependencies {
-  // ...
-  // Litho
+<VersionedCodeBlock language="groovy" code={`
+dependencies {
   implementation 'com.facebook.litho:litho-core:{{site.lithoVersion}}'
-  implementation 'com.facebook.litho:litho-widget:{{site.lithoVersion}}'
-  annotationProcessor 'com.facebook.litho:litho-processor:{{site.lithoVersion}}'\n
-  // SoLoader
-  implementation 'com.facebook.soloader:soloader:{{site.soloaderVersion}}'\n
-  // For integration with Fresco
-  implementation 'com.facebook.litho:litho-fresco:{{site.lithoVersion}}'\n
-  // For testing
-  testImplementation 'com.facebook.litho:litho-testing:{{site.lithoVersion}}'
-}`;
+  implementation 'com.facebook.litho:litho-widget-kotlin:{{site.lithoVersion}}'
+}
+`} />
 
-<VersionedCodeBlock language="groovy" code={dependenciesCode} />
-
-## Adding Sections to your Project
-
-Litho comes with an optional library called Sections for declaratively building lists. You can include Sections by adding the following additional dependencies to your `build.gradle` file:
-
-export const additionalDependenciesCode = `dependencies {\n
-  // Sections
-  implementation 'com.facebook.litho:litho-sections-core:{{site.lithoVersion}}'
-  implementation 'com.facebook.litho:litho-sections-widget:{{site.lithoVersion}}'
-  compileOnly 'com.facebook.litho:litho-sections-annotations:{{site.lithoVersion}}'\n
-  annotationProcessor 'com.facebook.litho:litho-sections-processor:{{site.lithoVersion}}'
-}`;
-
-<VersionedCodeBlock language="groovy" code={additionalDependenciesCode} />
-
-## Using Snapshot releases
-
-:::caution
-This will break and may set your house on fire. Snapshots are unsigned and automatically published by our CI system. Use them for testing purposes only.
-:::
-
-First, add the Sonatype Snapshots repository to your gradle config:
+From Litho 0.51.0, Kotlin code that calls Litho hooks also has to be built with the Litho Gradle plugin. Apply it with the same version as the Litho dependencies, and add `mavenCentral()` to `pluginManagement.repositories` in `settings.gradle`:
 
 ```groovy
-repositories {
-  maven { url "https://oss.sonatype.org/content/repositories/snapshots/" }
+plugins {
+  id 'com.facebook.litho' version '<Litho version>'
 }
 ```
 
-Then you can access the snapshot versions of all Litho artifacts that we
-publish:
+</OssOnly>
 
-export const snapshotDependenciesCode = `dependencies {
-  // ...
-  // Litho
-  implementation 'com.facebook.litho:litho-core:{{site.lithoSnapshotVersion}}'
-  implementation 'com.facebook.litho:litho-widget:{{site.lithoSnapshotVersion}}'
-  annotationProcessor 'com.facebook.litho:litho-processor:{{site.lithoSnapshotVersion}}'\n
-  // SoLoader
-  implementation 'com.facebook.soloader:soloader:{{site.soloaderVersion}}'\n
-  // For integration with Fresco
-  implementation 'com.facebook.litho:litho-fresco:{{site.lithoSnapshotVersion}}'\n
-  // For testing
-  testImplementation 'com.facebook.litho:litho-testing:{{site.lithoSnapshotVersion}}'
-}`;
+<FbInternalOnly>
 
-<VersionedCodeBlock language="groovy" code={snapshotDependenciesCode}/>
-
-  </TabItem>
-  <TabItem value="gradle-kotlin">
-
-## Adding Litho to your Kotlin Project
-
-:::caution
-Kotlin support for Litho is experimental at this point.
-:::
-
-In order to use Litho's annotation processor, you need to opt in to the Kotlin KAPT plugin at the
-top of your application's `build.gradle` file:
-
-```groovy
-apply plugin: 'kotlin-kapt'
-```
-
-We publish the Litho artifacts to Maven Central. To include Litho to your Android project,
-make sure you include the reference to the repository in your `build.gradle` file:
-
-```groovy
-repositories {
-  mavenCentral()
-}
-```
-
-Then add the dependencies like this:
-
-export const kaptDependenciesCode = `dependencies {
-  // ...
-  // Litho
-  implementation 'com.facebook.litho:litho-core:{{site.lithoVersion}}'
-  implementation 'com.facebook.litho:litho-widget:{{site.lithoVersion}}'
-  kapt 'com.facebook.litho:litho-processor:{{site.lithoVersion}}'\n
-  // SoLoader
-  implementation 'com.facebook.soloader:soloader:{{site.soloaderVersion}}'\n
-  // For integration with Fresco
-  implementation 'com.facebook.litho:litho-fresco:{{site.lithoVersion}}'\n
-  // For testing
-  testImplementation 'com.facebook.litho:litho-testing:{{site.lithoVersion}}'
-}`
-
-<VersionedCodeBlock language="groovy" code={kaptDependenciesCode} />
-
-## Adding Sections to your Project
-
-Litho comes with an optional library called Sections for declaratively building lists. You can include Sections by adding the following additional dependencies to your `build.gradle` file:
-
-export const kaptAdditionalDependenciesCode = `dependencies {\n
-  // Sections
-  implementation 'com.facebook.litho:litho-sections-core:{{site.lithoVersion}}'
-  implementation 'com.facebook.litho:litho-sections-widget:{{site.lithoVersion}}'
-  compileOnly 'com.facebook.litho:litho-sections-annotations:{{site.lithoVersion}}'\n
-  kapt 'com.facebook.litho:litho-sections-processor:{{site.lithoVersion}}'
-}`;
-
-<VersionedCodeBlock language="groovy" code={kaptAdditionalDependenciesCode} />
-
-## Using Snapshot releases
-
-:::caution
-This will break and may set your house on fire. Snapshots are unsigned and automatically published by our CI system. Use them for testing purposes only.
-:::
-
-First, add the Sonatype Snapshots repository to your gradle config:
-
-```groovy
-repositories {
-  maven { url "https://oss.sonatype.org/content/repositories/snapshots/" }
-}
-```
-
-Then you can access the snapshot versions of all Litho artifacts that we
-publish:
-
-export const kaptSnapshotsDependenciesCode = `dependencies {
-  // ...
-  // Litho
-  implementation 'com.facebook.litho:litho-core:{{site.lithoSnapshotVersion}}'
-  implementation 'com.facebook.litho:litho-widget:{{site.lithoSnapshotVersion}}'\n
-  kapt 'com.facebook.litho:litho-processor:{{site.lithoSnapshotVersion}}'\n
-  // SoLoader
-  implementation 'com.facebook.soloader:soloader:{{site.soloaderVersion}}'\n
-  // For integration with Fresco
-  implementation 'com.facebook.litho:litho-fresco:{{site.lithoSnapshotVersion}}'\n
-  // For testing
-  testImplementation 'com.facebook.litho:litho-testing:{{site.lithoSnapshotVersion}}'
-}`
-
-<VersionedCodeBlock language="groovy" code={kaptSnapshotsDependenciesCode} />
-
-  </TabItem>
-  <TabItem value="buck-java">
-
-## Adding Litho to your Project
-
-You can include Litho to your Android project via Buck by adding the following to your `BUCK` file:
-
-export const buckCode = `android_prebuilt_aar(
-    name = "litho",
-    aar = ":litho-core.aar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-core.aar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-core:aar:{{site.lithoVersion}}",
-)\n
-prebuilt_jar(
-    name = "litho-annotation",
-    binary_jar = ":litho-annotation.jar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-processor.jar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-processor:jar:{{site.lithoVersion}}",
-)\n
-prebuilt_jar(
-    name = "litho-processor",
-    binary_jar = ":litho-processor.jar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-annotation.jar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-annotation:jar:{{site.lithoVersion}}",
-)\n
-android_prebuilt_aar(
-    name = "litho-widget",
-    aar = ":litho-widget.aar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-widget.aar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-widget:aar:{{site.lithoVersion}}",
-)\n
-android_library(
-    ...
-    # Your target here
-    ...
-    annotation_processor_deps = [
-        ":litho-annotation",
-        ":litho-processor",
-    ],
-    annotation_processors = [
-        "com.facebook.litho.specmodels.processor.ComponentsProcessor",
-    ],
-    provided_deps = [
-        "litho-annotation",
-    ],
-    deps = [
-        ":litho",
-        ":litho-widget",
-        ...
-    ]
-)`;
-
-<VersionedCodeBlock language="python" code={buckCode} />
-
-## Adding Sections to your Project
-
-Litho comes with an optional library called Sections for declaratively building lists. You can include Sections by adding the following additional dependencies to your `BUCK` file:
-
-export const additionalBuckCode = `android_prebuilt_aar(
-    name = "litho-sections",
-    aar = ":litho-sections-core.aar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-sections-core.aar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-sections-core:aar:{{site.lithoVersion}}",
-)\n
-prebuilt_jar(
-    name = "litho-sections-annotation",
-    binary_jar = ":litho-sections-annotation.jar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-sections-processor.jar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-sections-processor:jar:{{site.lithoVersion}}",
-)\n
-prebuilt_jar(
-    name = "litho-sections-processor",
-    binary_jar = ":litho-sections-processor.jar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-sections-annotation.jar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-sections-annotation:jar:{{site.lithoVersion}}",
-)\n
-android_prebuilt_aar(
-    name = "litho-sections-widget",
-    aar = ":litho-sections-widget.aar",
-    visibility = ["PUBLIC"],
-)\n
-remote_file(
-    name = "litho-sections-widget.aar",
-    sha1 = "sha1here",
-    url = "mvn:com.facebook.litho:litho-sections-widget:aar:{{site.lithoVersion}}",
-)`;
-
-<VersionedCodeBlock language="python" code={additionalBuckCode} />
-
-Then modify your `android_library` target as such:
+Add the following dependencies to your `BUCK` file:
 
 ```python
 android_library(
     ...
-    # Your target here
-    ...
-    annotation_processor_deps = [
-        ":litho-annotation",
-        ":litho-processor",
-        ":litho-sections-annotations",
-        ":litho-sections-processor",
-    ],
-    annotation_processors = [
-        "com.facebook.litho.specmodels.processor.ComponentsProcessor",
-        "com.facebook.litho.specmodels.processor.sections.SectionsComponentProcessor",
-    ],
-    provided_deps = [
-        "litho-annotations",
-        "litho-sections-annotations",
-    ],
     deps = [
-        ":litho",
-        ":litho-widget",
-        ":litho-sections",
-        ":litho-sections-widget",
-        ...
-    ]
+        # Litho core
+        "//fbandroid/libraries/components/litho-core/src/main/java/com/facebook/litho:litho",
+
+        # Litho widgets (Text, Image, etc.)
+        "//fbandroid/libraries/components/litho-widget/src/main/kotlin/com/facebook/litho/kotlin/widget:widget",
+
+        # Lazy lists & grids 
+        "//fbandroid/libraries/components/litho-widget/src/main/kotlin/com/facebook/litho/widget/collection:collection",
+
+        # RenderCore (for dp, sp, px units)
+        "//fbandroid/libraries/rendercore/rendercore:rendercore",
+
+        # AndroidX Core
+        "//third-party/java/androidx/core/core:core",
+    ],
 )
 ```
 
-  </TabItem>
-  <TabItem value="testing-java">
+<h3>Additional Dependencies</h3>
 
-## Testing your Installation
+Depending on your use case, you may also need:
 
-You can test your install by adding a view created with Litho to an activity.
+| Use Case | Buck Target |
+|----------|-------------|
+| Yoga layout enums | `//xplat/yoga/java:java-interfaceAndroid` |
+| RecyclerView orientation | `//third-party/java/androidx/recyclerview/recyclerview:recyclerview` |
 
-First, initialize `SoLoader`. Litho has a dependency on [SoLoader](https://github.com/facebook/SoLoader) to help load native libraries provided by the underlying layout engine, [Yoga](https://yogalayout.dev/docs/about-yoga). Your `Application` class is a good place to do this:
+</FbInternalOnly>
 
-```java title="MyApplication.java"
-public class MyApplication extends Application {
+## Creating Your First Component
 
-  @Override
-  public void onCreate() {
-    super.onCreate();
+Every Litho component extends `KComponent()` and overrides `ComponentScope.render()`:
 
-    SoLoader.init(this, false);
-  }
+```kotlin
+import com.facebook.litho.Component
+import com.facebook.litho.ComponentScope
+import com.facebook.litho.KComponent
+import com.facebook.litho.kotlin.widget.Text
+import com.facebook.rendercore.sp
+
+class HelloWorldComponent : KComponent() {
+    override fun ComponentScope.render(): Component {
+        return Text(text = "Hello, World!", textSize = 24.sp)
+    }
 }
 ```
 
-Then, add a predefined Litho `Text` widget to an activity that displays "Hello World!":
+## Displaying a Component in an Activity
 
-```java title="MyActivity.java"
-import com.facebook.litho.ComponentContext;
-import com.facebook.litho.LithoView;
+Use `LithoView` to display your component:
 
-public class MyActivity extends Activity {
-
-  @Override
-  public void onCreate(Bundle savedInstanceState) {
-    super.onCreate(savedInstanceState);
-
-    final ComponentContext c = new ComponentContext(this);
-
-    final LithoView lithoView = LithoView.create(
-    	this /* context */,
-    	Text.create(c)
-            .text("Hello, World!")
-            .textSizeDip(50)
-            .build());
-
-    setContentView(lithoView);
-  }
-}
-```
-
-Now, when you run the app you should see "Hello World!" displayed on the screen.
-
-  </TabItem>
-  <TabItem value="testing-kotlin">
-
-## Testing your Installation
-
-You can test your install by adding a view created with Litho to an activity.
-
-First, initialize `SoLoader`. Litho has a dependency on [SoLoader](https://github.com/facebook/SoLoader) to help load native libraries provided by the underlying layout engine, [Yoga](https://yogalayout.dev/docs/about-yoga). Your `Application` class is a good place to do this:
-
-```kotlin title="MyApplication.kt"
-class MyApplication: Application() {
-
-  override fun onCreate() {
-    super.onCreate()
-    SoLoader.init(this, false)
-  }
-}
-```
-
-Then, add a predefined Litho `Text` widget to an activity that displays "Hello World!":
-
-```kotlin title="MyActivity.kt"
-import com.facebook.litho.ComponentContext
+```kotlin
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
 import com.facebook.litho.LithoView
+import com.facebook.litho.kotlin.widget.Text
+import com.facebook.rendercore.sp
 
 class MyActivity : AppCompatActivity() {
 
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-    val c = ComponentContext(this)
+        val lithoView = LithoView.create(this) {
+            Text(text = "Hello, World!", textSize = 50.sp)
+        }
 
-    val lithoView = LithoView.create(
-        this /* context */,
-        Text.create(c)
-            .text("Hello, World!")
-            .textSizeDip(50)
-            .build())
-
-    setContentView(lithoView)
-  }
+        setContentView(lithoView)
+    }
 }
 ```
 
-Now, when you run the app you should see "Hello World!" displayed on the screen.
+## Adding Props and State
 
-  </TabItem>
-</Tabs>
+Components can accept props (constructor parameters) and use hooks for state:
+
+```kotlin
+import com.facebook.litho.Column
+import com.facebook.litho.Component
+import com.facebook.litho.ComponentScope
+import com.facebook.litho.KComponent
+import com.facebook.litho.Style
+import com.facebook.litho.core.padding
+import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.useState
+import com.facebook.litho.view.onClick
+import com.facebook.rendercore.dp
+import com.facebook.rendercore.sp
+
+class GreetingComponent(
+    private val name: String,
+    private val style: Style = Style
+) : KComponent() {
+    override fun ComponentScope.render(): Component {
+        val clickCount = useState { 0 }
+
+        // Put the caller's style last so it can override the default padding
+        return Column(style = Style.padding(all = 16.dp) + style) {
+            child(Text(
+                text = "Hello, $name!",
+                textSize = 24.sp
+            ))
+            child(Text(
+                text = "Clicked ${clickCount.value} times",
+                textSize = 16.sp,
+                style = Style.onClick { clickCount.update { it + 1 } }
+            ))
+        }
+    }
+}
+```
+
+## Using Layouts
+
+Use `Row` for horizontal layout and `Column` for vertical layout:
+
+```kotlin
+import com.facebook.litho.Column
+import com.facebook.litho.Row
+import com.facebook.litho.Style
+import com.facebook.litho.core.margin
+import com.facebook.litho.core.padding
+import com.facebook.litho.flexbox.flex
+import com.facebook.rendercore.dp
+import com.facebook.yoga.YogaAlign
+
+Column(
+    alignItems = YogaAlign.CENTER,
+    style = Style.padding(all = 16.dp)
+) {
+    child(Text(text = "Title"))
+    child(Row(style = Style.margin(top = 8.dp)) {
+        child(Text(text = "Left", style = Style.flex(grow = 1f)))
+        child(Text(text = "Right"))
+    })
+}
+```
+
+## Creating Scrollable Lists
+
+Use `LazyList` for efficient scrollable lists backed by RecyclerView:
+
+```kotlin
+import com.facebook.litho.widget.collection.LazyList
+
+LazyList {
+    children(items = users, id = { it.id }) { user ->
+        UserRowComponent(name = user.name)
+    }
+}
+```
+
+<FbInternalOnly>
+
+Add this dependency for LazyList:
+
+```python
+"//fbandroid/libraries/components/litho-widget/src/main/kotlin/com/facebook/litho/widget/collection:collection"
+```
+
+</FbInternalOnly>
+
+## Next Steps
+
+- [Component Basics](components-basics.mdx) - Learn core component concepts
+- [Layout & Styling](layout/layout-intro.mdx) - Master Flexbox layouts
+- [Managing State](state-and-side-effects/hooks-intro.mdx) - Use hooks effectively
+- [Lazy Collections](lazycollections/lazycollections.mdx) - Build efficient lists

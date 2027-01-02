@@ -29,11 +29,11 @@ class DeferredLithoLayoutResult
 constructor(
     c: ComponentContext,
     deferredNode: DeferredLithoNode,
-    layoutOutput: YogaLayoutOutput,
-) : LithoLayoutResult(c, deferredNode, layoutOutput) {
+    measureOutput: LithoMeasureOutput,
+) : LithoLayoutResult(c, deferredNode, measureOutput) {
 
   val result: LithoLayoutResult?
-    get() = layoutOutput.actualDeferredNodeResult
+    get() = actualDeferredNodeResult
 
   override val node: DeferredLithoNode
     get() = super.node as DeferredLithoNode
@@ -43,7 +43,11 @@ constructor(
       throw IllegalArgumentException("Deferred Node Result has only one child")
     }
 
-    return result?.layoutOutput?.x ?: 0
+    val content = result ?: return 0
+    return when (val output = content.measureOutput) {
+      is YogaLayoutOutput -> output.yogaNode.layoutX.toInt()
+      else -> content.resolvedMargins?.left ?: 0
+    }
   }
 
   override fun getYForChildAtIndex(index: Int): Int {
@@ -51,7 +55,11 @@ constructor(
       throw IllegalArgumentException("Deferred Node Result has only one child")
     }
 
-    return result?.layoutOutput?.y ?: 0
+    val content = result ?: return 0
+    return when (val output = content.measureOutput) {
+      is YogaLayoutOutput -> output.yogaNode.layoutY.toInt()
+      else -> content.resolvedMargins?.top ?: 0
+    }
   }
 
   override fun releaseLayoutPhaseData() {

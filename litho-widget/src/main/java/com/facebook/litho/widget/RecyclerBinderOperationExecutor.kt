@@ -17,8 +17,6 @@
 package com.facebook.litho.widget
 
 import com.facebook.litho.ComponentContext
-import com.facebook.litho.widget.collection.OnDataBound
-import com.facebook.litho.widget.collection.OnDataRendered
 
 /**
  * An implementation of [RecyclerBinderUpdateCallback.OperationExecutor] that uses [RecyclerBinder].
@@ -26,15 +24,23 @@ import com.facebook.litho.widget.collection.OnDataRendered
 class RecyclerBinderOperationExecutor(
     private val recyclerBinder: RecyclerBinder,
     private val useBackgroundChangeSets: Boolean = false,
-    private val onDataBound: OnDataBound? = null,
-    private val onDataRendered: OnDataRendered? = null,
+    private val onDataBound: (() -> Unit)? = null,
+    private val onDataRendered:
+        ((
+            isDataChanged: Boolean,
+            isMounted: Boolean,
+            monoTimestampMs: Long,
+            firstVisibleIndex: Int,
+            lastVisibleIndex: Int,
+        ) -> Unit)? =
+        null,
 ) : RecyclerBinderUpdateCallback.OperationExecutor {
 
   constructor(recyclerBinder: RecyclerBinder) : this(recyclerBinder, false, null, null)
 
   override fun executeOperations(
-      context: ComponentContext,
-      operations: List<RecyclerBinderUpdateCallback.Operation>
+      c: ComponentContext,
+      operations: List<RecyclerBinderUpdateCallback.Operation>,
   ) {
 
     for (operation in operations) {
@@ -80,7 +86,7 @@ class RecyclerBinderOperationExecutor(
 
   private fun applyChangeSetSetSync(
       operation: RecyclerBinderUpdateCallback.Operation,
-      renderInfos: MutableList<RenderInfo>?
+      renderInfos: MutableList<RenderInfo>?,
   ) {
     when (operation.type) {
       RecyclerBinderUpdateCallback.Operation.INSERT ->
@@ -88,7 +94,9 @@ class RecyclerBinderOperationExecutor(
             recyclerBinder.insertRangeAt(operation.index, renderInfos)
           } else {
             recyclerBinder.insertItemAt(
-                operation.index, operation.componentContainers?.get(0)?.renderInfo)
+                operation.index,
+                operation.componentContainers?.get(0)?.renderInfo,
+            )
           }
       RecyclerBinderUpdateCallback.Operation.DELETE ->
           recyclerBinder.removeRangeAt(operation.index, operation.toIndex)
@@ -99,14 +107,16 @@ class RecyclerBinderOperationExecutor(
             recyclerBinder.updateRangeAt(operation.index, renderInfos)
           } else {
             recyclerBinder.updateItemAt(
-                operation.index, operation.componentContainers?.get(0)?.renderInfo)
+                operation.index,
+                operation.componentContainers?.get(0)?.renderInfo,
+            )
           }
     }
   }
 
   private fun applyChangeSetSetAsync(
       operation: RecyclerBinderUpdateCallback.Operation,
-      renderInfos: MutableList<RenderInfo>?
+      renderInfos: MutableList<RenderInfo>?,
   ) {
     when (operation.type) {
       RecyclerBinderUpdateCallback.Operation.INSERT ->
@@ -116,7 +126,8 @@ class RecyclerBinderOperationExecutor(
             recyclerBinder.insertItemAtAsync(
                 operation.index,
                 operation.componentContainers?.get(0)?.renderInfo
-                    ?: ComponentRenderInfo.createEmpty())
+                    ?: ComponentRenderInfo.createEmpty(),
+            )
           }
       RecyclerBinderUpdateCallback.Operation.DELETE ->
           recyclerBinder.removeRangeAtAsync(operation.index, operation.toIndex)
@@ -127,7 +138,9 @@ class RecyclerBinderOperationExecutor(
             recyclerBinder.updateRangeAtAsync(operation.index, renderInfos)
           } else {
             recyclerBinder.updateItemAtAsync(
-                operation.index, operation.componentContainers?.get(0)?.renderInfo)
+                operation.index,
+                operation.componentContainers?.get(0)?.renderInfo,
+            )
           }
     }
   }

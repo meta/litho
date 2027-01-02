@@ -16,6 +16,9 @@
 
 package com.facebook.litho
 
+import androidx.collection.ScatterSet
+import com.facebook.litho.layout.LayoutDirection
+import com.facebook.litho.state.StateId
 import com.facebook.rendercore.LayoutResult
 import com.facebook.rendercore.primitives.Primitive
 import com.facebook.rendercore.visibility.VisibilityOutput
@@ -24,17 +27,19 @@ import com.facebook.rendercore.visibility.VisibilityOutput
  * A lightweight representation of a layout node, used to cache measurements between two Layout tree
  * calculations.
  */
-interface DiffNode : java.lang.Cloneable {
+interface DiffNode : Cloneable {
 
   val childCount: Int
 
   fun getChildAt(i: Int): DiffNode?
 
   val component: Component
-  val componentGlobalKey: String
+  val componentGlobalKey: GlobalKey
   val scopedComponentInfo: ScopedComponentInfo
   var layoutData: Any?
   var effects: List<Attachable>?
+  var stateReads: ScatterSet<StateId>?
+
   /**
    * The last value the measure function associated with this node [Component] returned for the
    * width. This is used together with [lastWidthSpec] to implement measure caching. Also sets the
@@ -49,14 +54,17 @@ interface DiffNode : java.lang.Cloneable {
   var lastMeasuredHeight: Int
   var lastWidthSpec: Int
   var lastHeightSpec: Int
+  /**
+   * The direction this node was last laid out in. A layout can depend on it, so its last
+   * measurement is only reused in the same direction.
+   */
+  var layoutDirection: LayoutDirection?
   val children: List<DiffNode>
 
   fun addChild(node: DiffNode)
 
   var contentOutput: LithoRenderUnit?
   var visibilityOutput: VisibilityOutput?
-  var backgroundOutput: LithoRenderUnit?
-  var foregroundOutput: LithoRenderUnit?
   var borderOutput: LithoRenderUnit?
   var hostOutput: LithoRenderUnit?
   var delegate: LayoutResult?

@@ -21,16 +21,18 @@ import static com.facebook.litho.widget.ViewportInfo.State.SCROLLING;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.facebook.litho.testing.testrunner.LithoTestRunner;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.annotation.GraphicsMode;
 
 /** Tests for {@link ViewportManager} */
 @RunWith(LithoTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.LEGACY)
 public class ViewportManagerTest {
 
   private LayoutInfo mLayoutInfo;
@@ -99,7 +101,7 @@ public class ViewportManagerTest {
     viewportManager.setShouldUpdate(false);
     viewportManager.onViewportChanged(SCROLLING);
 
-    verifyZeroInteractions(mViewportChangedListener);
+    verifyNoMoreInteractions(mViewportChangedListener);
   }
 
   @Test

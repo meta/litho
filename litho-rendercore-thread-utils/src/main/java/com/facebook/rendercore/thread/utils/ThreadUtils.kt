@@ -36,21 +36,22 @@ object ThreadUtils {
   private val defaultBackgroundThreadHandler: Handler by
       lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         Handler(
-            HandlerThread(THREAD_NAME, DEFAULT_BACKGROUND_THREAD_PRIORITY)
-                .also { it.start() }
-                .looper)
+            requireNotNull(
+                HandlerThread(THREAD_NAME, DEFAULT_BACKGROUND_THREAD_PRIORITY)
+                    .also { it.start() }
+                    .looper,
+            ),
+        )
       }
 
   @JvmStatic
   @JvmOverloads
   fun assertMainThread(message: String? = null) {
-    if (RenderCoreThreadUtilsConfig.isEndToEndTestRun) {
-      return
-    }
     if (!isMainThread) {
       throw IllegalStateException(
           message
-              ?: "This must run on the main thread; but is running on ${Thread.currentThread().name}")
+              ?: "This must run on the main thread; but is running on ${Thread.currentThread().name}",
+      )
     }
   }
 
@@ -88,10 +89,14 @@ object ThreadUtils {
           Process.setThreadPriority(runningThreadId, originalThreadPriority)
         } catch (e: IllegalArgumentException) {
           throw RuntimeException(
-              "Unable to restore priority: $runningThreadId, $originalThreadPriority", e)
+              "Unable to restore priority: $runningThreadId, $originalThreadPriority",
+              e,
+          )
         } catch (e: SecurityException) {
           throw RuntimeException(
-              "Unable to restore priority: $runningThreadId, $originalThreadPriority", e)
+              "Unable to restore priority: $runningThreadId, $originalThreadPriority",
+              e,
+          )
         }
       }
     }

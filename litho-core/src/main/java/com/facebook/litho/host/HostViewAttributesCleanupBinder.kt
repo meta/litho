@@ -28,6 +28,7 @@ import com.facebook.litho.ViewAttributes.Companion.unsetAmbientShadowColor
 import com.facebook.litho.ViewAttributes.Companion.unsetClickHandler
 import com.facebook.litho.ViewAttributes.Companion.unsetContentDescription
 import com.facebook.litho.ViewAttributes.Companion.unsetFocusChangeHandler
+import com.facebook.litho.ViewAttributes.Companion.unsetForeground
 import com.facebook.litho.ViewAttributes.Companion.unsetInterceptTouchEventHandler
 import com.facebook.litho.ViewAttributes.Companion.unsetLongClickHandler
 import com.facebook.litho.ViewAttributes.Companion.unsetSpotShadowColor
@@ -41,13 +42,14 @@ import com.facebook.litho.ViewAttributes.Companion.unsetViewTags
 import com.facebook.rendercore.Host
 import com.facebook.rendercore.RenderUnit
 
-class HostViewAttributesCleanupBinder : RenderUnit.Binder<Any?, Host, Any> {
+class HostViewAttributesCleanupBinder(private val resetTranslation: Boolean = false) :
+    RenderUnit.Binder<Any?, Host, Any> {
 
   override fun shouldUpdate(
       currentModel: Any?,
       newModel: Any?,
       currentLayoutData: Any?,
-      nextLayoutData: Any?
+      nextLayoutData: Any?,
   ): Boolean = false
 
   override fun bind(context: Context, content: Host, model: Any?, layoutData: Any?): Any? {
@@ -59,16 +61,16 @@ class HostViewAttributesCleanupBinder : RenderUnit.Binder<Any?, Host, Any> {
       content: Host,
       model: Any?,
       layoutData: Any?,
-      bindData: Any?
+      bindData: Any?,
   ) {
-    unsetAllViewAttributes(content)
+    unsetAllViewAttributes(content, resetTranslation)
     if (content is ComponentHost) {
       content.cleanup()
     }
   }
 }
 
-private fun unsetAllViewAttributes(content: Host) {
+private fun unsetAllViewAttributes(content: Host, resetTranslation: Boolean) {
 
   if (content is ComponentHost) {
     content.setSafeViewModificationsEnabled(true)
@@ -98,6 +100,10 @@ private fun unsetAllViewAttributes(content: Host) {
   content.rotation = 0f
   content.rotationX = 0f
   content.rotationY = 0f
+  if (resetTranslation) {
+    content.translationX = 0f
+    content.translationY = 0f
+  }
   content.isClickable = true
   content.isLongClickable = true
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -107,11 +113,11 @@ private fun unsetAllViewAttributes(content: Host) {
   }
   content.isEnabled = true
   content.isSelected = false
-  content.foreground = null
   ViewCompat.setKeyboardNavigationCluster(content, false)
   ViewCompat.setImportantForAccessibility(content, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_AUTO)
   unsetAccessibilityDelegate(content)
   setBackgroundCompat(content, null)
+  unsetForeground(content)
   unsetViewLayoutDirection(content)
   content.setLayerType(View.LAYER_TYPE_NONE, null)
   ViewCompat.setSystemGestureExclusionRects(content, emptyList())

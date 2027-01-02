@@ -23,6 +23,7 @@ import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.widget.TextComponent
 import com.facebook.litho.widget.layoutstate.withoutdrawableoutput.RootComponent
+import com.facebook.rendercore.extensions.VisibilityChangeReason
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Before
 import org.junit.Test
@@ -44,72 +45,6 @@ class LayoutStateCalculationWithoutDrawableOutputsTest {
   }
 
   @Test
-  fun whenDrawableOutputsEnabledAndChildrenNotWrappedInView_shouldHaveExplicitDrawableOutputsForBackgroundAndForeground() {
-    var output: LithoRenderUnit? = null
-    componentTree =
-        ComponentTree.create(context)
-            .componentsConfiguration(
-                ComponentsConfiguration.defaultInstance.copy(
-                    shouldAddHostViewForRootComponent = false))
-            .build()
-    lithoView.componentTree = componentTree
-    attach()
-    componentTree.setRootSync(RootComponent.create(context).shouldWrapInView(false).build())
-    val state: LayoutState =
-        requireNotNull(lithoView.componentTree?.mainThreadLayoutState) { "empty layout state" }
-    assertThat(state.getMountableOutputCount()).isEqualTo(7)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(0)) // root host view
-    assertThat(output.component).isOfAnyClassIn(HostComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(1)) // background 1
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(2)) // text 1
-    assertThat(output.component).isOfAnyClassIn(TextComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(3)) // foreground 1
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(4)) // background 2
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(5)) // text 2
-    assertThat(output.component).isOfAnyClassIn(TextComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(6)) // foreground 2
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-  }
-
-  @Test
-  fun whenDrawableOutputsEnabledAndChildrenWrappedInView_shouldHaveExplicitDrawableOutputsForBackgroundAndForeground() {
-    var output: LithoRenderUnit? = null
-    componentTree =
-        ComponentTree.create(context)
-            .componentsConfiguration(
-                ComponentsConfiguration.defaultInstance.copy(
-                    shouldAddHostViewForRootComponent = false))
-            .build()
-    lithoView.componentTree = componentTree
-    componentTree.setRootSync(RootComponent.create(context).shouldWrapInView(true).build())
-    attach()
-    val state: LayoutState =
-        requireNotNull(lithoView.componentTree?.mainThreadLayoutState) { "empty layout state" }
-    assertThat(state.getMountableOutputCount()).isEqualTo(9)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(0)) // root host view
-    assertThat(output.component).isOfAnyClassIn(HostComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(1)) // host view 1
-    assertThat(output.component).isOfAnyClassIn(HostComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(2)) // background 1
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(3)) // text 1
-    assertThat(output.component).isOfAnyClassIn(TextComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(4)) // foreground 1
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(5)) // host view 2
-    assertThat(output.component).isOfAnyClassIn(HostComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(6)) // background 2
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(7)) // text 2
-    assertThat(output.component).isOfAnyClassIn(TextComponent::class.java)
-    output = LithoRenderUnit.getRenderUnit(state.getMountableOutputAt(8)) // foreground 2
-    assertThat(output.component).isOfAnyClassIn(DrawableComponent::class.java)
-  }
-
-  @Test
   fun whenDrawableOutputsDisabledAndChildrenNotWrappedInView_shouldNotHaveDrawableOutputsForBackgroundAndForeground() {
     var output: LithoRenderUnit? = null
     // disable layout outputs for drawables
@@ -117,7 +52,9 @@ class LayoutStateCalculationWithoutDrawableOutputsTest {
         ComponentTree.create(context)
             .componentsConfiguration(
                 ComponentsConfiguration.defaultInstance.copy(
-                    shouldAddHostViewForRootComponent = true))
+                    shouldAddHostViewForRootComponent = true,
+                ),
+            )
             .build()
     lithoView.componentTree = componentTree
     componentTree.setRootSync(RootComponent.create(context).shouldWrapInView(false).build())
@@ -143,7 +80,9 @@ class LayoutStateCalculationWithoutDrawableOutputsTest {
         ComponentTree.create(context)
             .componentsConfiguration(
                 ComponentsConfiguration.defaultInstance.copy(
-                    shouldAddHostViewForRootComponent = true))
+                    shouldAddHostViewForRootComponent = true,
+                ),
+            )
             .build()
     lithoView.componentTree = componentTree
     componentTree.setRootSync(RootComponent.create(context).shouldWrapInView(true).build())
@@ -165,8 +104,9 @@ class LayoutStateCalculationWithoutDrawableOutputsTest {
     lithoView.onAttachedToWindow()
     lithoView.measure(
         View.MeasureSpec.makeMeasureSpec(1_080, View.MeasureSpec.EXACTLY),
-        View.MeasureSpec.makeMeasureSpec(1_920, View.MeasureSpec.UNSPECIFIED))
+        View.MeasureSpec.makeMeasureSpec(1_920, View.MeasureSpec.UNSPECIFIED),
+    )
     lithoView.layout(0, 0, 1_080, 1_920)
-    lithoView.notifyVisibleBoundsChanged()
+    lithoView.notifyVisibleBoundsChanged(VisibilityChangeReason.UNKNOWN)
   }
 }

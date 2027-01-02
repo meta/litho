@@ -17,6 +17,8 @@
 package com.facebook.litho
 
 import com.facebook.litho.kotlin.widget.Text
+import com.facebook.litho.layout.flexbox.Column
+import com.facebook.litho.layout.flexbox.Row
 import com.facebook.litho.testing.LithoTestRule
 import com.facebook.litho.testing.testrunner.LithoTestRunner
 import com.facebook.litho.view.onClick
@@ -35,6 +37,41 @@ import org.robolectric.annotation.LooperMode
 class KCachedTest {
 
   @JvmField @Rule val lithoViewRule = LithoTestRule()
+
+  @Test
+  fun `many cached hooks reuse warm values and update only changed dependencies`() {
+    val calculations = IntArray(64)
+    val dependency = AtomicInteger(0)
+    class TestComponent : KComponent() {
+      override fun ComponentScope.render(): Component {
+        val count = useState { 0 }
+        var total = 0
+        for (index in calculations.indices) {
+          val input = if (index == 0) dependency.get() else 0
+          total +=
+              useCached(index, input) {
+                calculations[index]++
+                index + input
+              }
+        }
+        return Text("$total:${count.value}", style = Style.onClick { count.update { it + 1 } })
+      }
+    }
+
+    val handle = lithoViewRule.render { TestComponent() }
+    assertThat(calculations).containsOnly(1)
+    handle.findViewWithText("2016:0").performClick()
+    lithoViewRule.idle()
+    assertThat(handle.findViewWithText("2016:1")).isNotNull
+    assertThat(calculations).containsOnly(1)
+
+    dependency.incrementAndGet()
+    handle.findViewWithText("2016:1").performClick()
+    lithoViewRule.idle()
+    assertThat(handle.findViewWithText("2017:2")).isNotNull
+    assertThat(calculations[0]).isEqualTo(2)
+    assertThat(calculations.drop(1)).containsOnly(1)
+  }
 
   @Test
   fun `when component is removed then cached value should be cleared`() {
@@ -61,7 +98,8 @@ class KCachedTest {
     lithoViewRule.render(lithoView = handle.lithoView) { EmptyComponent() }
     lithoViewRule.render(lithoView = handle.lithoView) { TestComponent() }
 
-    if (lithoViewRule.context.componentsConfig.useStateForCachedValues) {
+    val config = lithoViewRule.context.componentsConfig
+    if (config.useStateForCachedValues) {
       assertThat(initCounter.get()).isEqualTo(2)
     } else {
       assertThat(initCounter.get()).isEqualTo(1)
@@ -1006,7 +1044,7 @@ class KCachedTest {
   private class ComponentWithTwoCachedValuesWithSameInputs(
       val str: String,
       val repeatNum: Int,
-      val initCounter: AtomicInteger
+      val initCounter: AtomicInteger,
   ) : KComponent() {
     override fun ComponentScope.render(): Component? {
       val expensiveString1 =
@@ -1031,7 +1069,7 @@ class KCachedTest {
   private class PrimitiveLeaf1(
       val str: String,
       val repeatNum: Int,
-      val initCounter: AtomicInteger
+      val initCounter: AtomicInteger,
   ) : PrimitiveComponent() {
     override fun PrimitiveComponentScope.render(): LithoPrimitive {
       val expensiveString =
@@ -1046,7 +1084,7 @@ class KCachedTest {
   private class PrimitiveLeaf2(
       val str: String,
       val repeatNum: Int,
-      val initCounter: AtomicInteger
+      val initCounter: AtomicInteger,
   ) : PrimitiveComponent() {
     override fun PrimitiveComponentScope.render(): LithoPrimitive {
       val expensiveString =
@@ -1061,7 +1099,7 @@ class KCachedTest {
   private class PrimitiveComponentWithTwoCachedValuesWithSameInputs(
       val str: String,
       val repeatNum: Int,
-      val initCounter: AtomicInteger
+      val initCounter: AtomicInteger,
   ) : PrimitiveComponent() {
     override fun PrimitiveComponentScope.render(): LithoPrimitive {
       val expensiveString1 =
@@ -1077,7 +1115,9 @@ class KCachedTest {
           }
 
       return LithoPrimitive(
-          TestTextPrimitive(text = expensiveString1, tag = expensiveString2), null)
+          TestTextPrimitive(text = expensiveString1, tag = expensiveString2),
+          null,
+      )
     }
   }
 

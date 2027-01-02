@@ -1,4 +1,4 @@
-# Copyright (c) Facebook, Inc. and its affiliates.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -37,7 +37,7 @@ jobs:
       release-version-info: ${{ steps.version_info.outputs.VERSION_INFO }}
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
     - name: Extract version info
       id: version_info
       run: echo "VERSION_INFO=`git log --format=%B -n 1 . | egrep '^[rR]elease version' | egrep -o '([[:digit:]]+\.){2}[[:digit:]]+' | xargs -0 printf v%s`" >> $GITHUB_OUTPUT
@@ -61,81 +61,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
-    - name: Set up JDK
-      uses: actions/setup-java@v3
-      with:
-        distribution: 'adopt'
-        java-version: 17
-    - name: Setup Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.9.16'
-    - name: Fetch buck
-      run: |
-        (rm -rf buck && mkdir buck && \
-        wget https://jitpack.io/com/github/facebook/buck/v2022.05.05.01/buck-v2022.05.05.01-java11.pex && \
-        mv buck-v2022.05.05.01-java11.pex buck/buck && \
-        chmod +x buck/buck && \
-        ls -l buck)
+      uses: actions/checkout@v4
+    - name: Set up build
+      uses: ./.github/actions/setup-build
+    - name: Build Yoga for the host
+      uses: ./.github/actions/build-yoga-host
+    # litho-it's tests compile litho-processor's test helpers, which use javax.lang.model.
+    # Android unit-test compilation doesn't provide it.
     - name: Run tests
       uses: nick-invision/retry@v1
       with:
         timeout_minutes: 60
         max_attempts: 2
-        command: BUCK_PATH=`realpath buck/buck` ./gradlew test -x :litho-intellij-plugin:test -x :litho-core:test -x :litho-it:test --stacktrace
+        command: ./gradlew test -x :litho-it:test --stacktrace
   sample-app-job:
     name: Assemble Sample App
     needs: [start-release-job]
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
-    - name: Set up JDK
-      uses: actions/setup-java@v3
-      with:
-        distribution: 'adopt'
-        java-version: 17
-    - name: Setup Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.9.16'
-    - name: Fetch buck
-      run: |
-        (rm -rf buck && mkdir buck && \
-        wget https://jitpack.io/com/github/facebook/buck/v2022.05.05.01/buck-v2022.05.05.01-java11.pex && \
-        mv buck-v2022.05.05.01-java11.pex buck/buck && \
-        chmod +x buck/buck && \
-        ls -l buck)
+      uses: actions/checkout@v4
+    - name: Set up build
+      uses: ./.github/actions/setup-build
     - name: Assemble sample app
-      run: BUCK_PATH=`realpath buck/buck` ./gradlew :sample:assembleRelease --stacktrace
+      run: ./gradlew :sample:assembleRelease --stacktrace
   publish-job:
     name: Maven Publish
     runs-on: ubuntu-latest
     needs: [test-job, sample-app-job]
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
-    - name: Set up JDK
-      uses: actions/setup-java@v3
-      with:
-        distribution: 'adopt'
-        java-version: 17
-    - name: Setup Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.9.16'
+      uses: actions/checkout@v4
+    - name: Set up build
+      uses: ./.github/actions/setup-build
     - name: Write GPG Sec Ring
       run: echo '${{ secrets.GPG_KEY_CONTENTS }}' | base64 -d > /tmp/secring.gpg
     - name: Update gradle.properties
       run: echo -e "signing.secretKeyRingFile=/tmp/secring.gpg\nsigning.keyId=${{ secrets.SIGNING_KEY_ID }}\nsigning.password=${{ secrets.SIGNING_PASSWORD }}\nmavenCentralPassword=${{ secrets.SONATYPE_NEXUS_PASSWORD }}\nmavenCentralUsername=${{ secrets.SONATYPE_NEXUS_USERNAME }}" >> gradle.properties
-    - name: Fetch buck
-      run: |
-        (rm -rf buck && mkdir buck && \
-        wget https://jitpack.io/com/github/facebook/buck/v2022.05.05.01/buck-v2022.05.05.01-java11.pex && \
-        mv buck-v2022.05.05.01-java11.pex buck/buck && \
-        chmod +x buck/buck && \
-        ls -l buck)
     - name: Upload Android Archives
       run: ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache -PforceReleaseBuild=true
     - name: Clean secrets
@@ -147,7 +109,7 @@ jobs:
     needs: [check-release-job, publish-job]
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
     - name: Set Git tag
       uses: tvdias/github-tagger@v0.0.1
       with:

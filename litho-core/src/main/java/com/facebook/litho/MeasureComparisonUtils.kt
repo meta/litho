@@ -39,7 +39,7 @@ object MeasureComparisonUtils {
       newWidthSpec: Int,
       newHeightSpec: Int,
       oldMeasuredWidth: Int,
-      oldMeasuredHeight: Int
+      oldMeasuredHeight: Int,
   ): Boolean {
     val widthIsCompatible = isMeasureSpecCompatible(oldWidthSpec, newWidthSpec, oldMeasuredWidth)
     val heightIsCompatible =
@@ -50,25 +50,37 @@ object MeasureComparisonUtils {
   private fun newSizeIsExactAndMatchesOldMeasuredSize(
       newSizeSpecMode: Int,
       newSizeSpecSize: Int,
-      oldMeasuredSize: Int
+      oldMeasuredSize: Int,
   ): Boolean = newSizeSpecMode == SizeSpec.EXACTLY && newSizeSpecSize == oldMeasuredSize
 
   private fun oldSizeIsUnspecifiedAndStillFits(
       oldSizeSpecMode: Int,
       newSizeSpecMode: Int,
       newSizeSpecSize: Int,
-      oldMeasuredSize: Int
+      oldMeasuredSize: Int,
   ): Boolean =
       newSizeSpecMode == SizeSpec.AT_MOST &&
           oldSizeSpecMode == SizeSpec.UNSPECIFIED &&
           newSizeSpecSize >= oldMeasuredSize
 
-  private fun newMeasureSizeIsStricterAndStillValid(
+  /**
+   * Whether a size measured under an "at most" spec is still what a stricter "at most" spec gives:
+   * the new limit is lower than the old one and the measured size fits it.
+   *
+   * @param oldSizeSpecMode the mode of the spec the size was measured under.
+   * @param newSizeSpecMode the mode of the new spec.
+   * @param oldSizeSpecSize the limit of the spec the size was measured under.
+   * @param newSizeSpecSize the limit of the new spec.
+   * @param oldMeasuredSize the size measured under the old spec.
+   * @return true when both specs are AT_MOST, the new limit is lower, and the size fits it.
+   */
+  @JvmStatic
+  fun newMeasureSizeIsStricterAndStillValid(
       oldSizeSpecMode: Int,
       newSizeSpecMode: Int,
       oldSizeSpecSize: Int,
       newSizeSpecSize: Int,
-      oldMeasuredSize: Int
+      oldMeasuredSize: Int,
   ): Boolean =
       oldSizeSpecMode == SizeSpec.AT_MOST &&
           newSizeSpecMode == SizeSpec.AT_MOST &&
@@ -92,6 +104,11 @@ object MeasureComparisonUtils {
         newSizeIsExactAndMatchesOldMeasuredSize(newSpecMode, newSpecSize, oldMeasuredSize) ||
         oldSizeIsUnspecifiedAndStillFits(oldSpecMode, newSpecMode, newSpecSize, oldMeasuredSize) ||
         newMeasureSizeIsStricterAndStillValid(
-            oldSpecMode, newSpecMode, oldSpecSize, newSpecSize, oldMeasuredSize)
+            oldSpecMode,
+            newSpecMode,
+            oldSpecSize,
+            newSpecSize,
+            oldMeasuredSize,
+        )
   }
 }

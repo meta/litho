@@ -1,0 +1,931 @@
+---
+id: state-based-animations
+title: State-Based Animations
+keywords:
+    - animations
+    - state-based animations
+    - useAnimatedFloat
+    - useAnimatedInt
+    - useAnimatedColor
+    - useAnimatedDimen
+    - useAnimatedValue
+    - useAnimationGroup
+    - LithoAnimationTestRule
+    - spring
+    - tween
+    - keyframes
+    - AnimationSpec
+    - Value
+    - useInfiniteAnimationGroup
+    - useAnimationScope
+    - launchLatest
+    - AnimationRunScope
+    - awaitMotion
+    - isMotionEnabled
+    - infiniteRepeatable
+    - StartOffset
+    - FiniteAnimationSpec
+    - DurationBasedAnimationSpec
+    - InfiniteAnimationSpec
+---
+
+## Overview
+
+State-based animations let you declare *what* value you want and *how* it should animate
+— Litho handles the rest. When the target changes, a new animation starts automatically.
+If the target changes again mid-flight, the running animation is smoothly retargeted with
+velocity preservation.
+
+```kotlin
+val alpha: Value<Float> = useAnimatedFloat(if (visible) 1f else 0f)
+
+Column(style = Style.alpha(alpha))
+```
+
+That's it — `alpha` animates between `0f` and `1f` whenever `visible` changes.
+
+### How it works
+
+When an animated value updates each frame, only the appropriate phase re-runs. E.g, using the
+example above, when the alpha animates, layout and resolve are skipped entirely. This is possible
+because `Value<T>` integrates with Litho's state read tracking: the framework knows exactly which
+phases read the value and only re-runs those. As a result, updates are smooth and efficient.
+
+## System duration scale
+
+Modern Litho animations follow Android's animator duration scale, including springs and
+`Style.transition`. Changes preserve progress. Positive scales below `0.01` use `0.01`.
+
+When animations are disabled, finite runs reach their natural endpoint on the next eligible
+frame and deliver normal completion callbacks. Reverse repeats can end at their starting value.
+Infinite groups show each slot's `from` value and restart when animations are enabled again.
+Explicitly paused animations hold until played.
+
+For coroutine loops that should wait while motion is disabled, see [`awaitMotion()`](#waiting-for-motion).
+
+## Quick Start
+
+```kotlin
+class FadeExample : KComponent() {
+    override fun ComponentScope.render(): Component {
+        val visible = useState { true }
+        val alpha = useAnimatedFloat(if (visible.value) 1f else 0f)
+
+        return Column(
+            style = Style
+                .alpha(alpha)
+                .onClick { visible.update { !it } }
+        ) {
+            child(Text(text = "Tap to toggle"))
+        }
+    }
+}
+```
+
+## Animation Hooks
+
+### useAnimatedFloat
+
+Animates a `Float` value. Starts a new animation whenever `targetValue` changes.
+
+```kotlin
+fun ComponentScope.useAnimatedFloat(
+    targetValue: Float,
+    spec: FiniteAnimationSpec<Float> = spring(),
+    label: String = "float",
+    playback: AnimationPlayback? = null,
+    onSettled: ((Float) -> Unit)? = null,
+): Value<Float>
+```
+
+```kotlin
+val alpha = useAnimatedFloat(if (visible) 1f else 0f)
+val scale = useAnimatedFloat(if (expanded) 1.2f else 1f, spec = spring(stiffness = Stiffness.Low))
+```
+
+### useAnimatedInt
+
+Animates an `Int` value.
+
+```kotlin
+fun ComponentScope.useAnimatedInt(
+    targetValue: Int,
+    spec: FiniteAnimationSpec<Int> = spring(),
+    label: String = "int",
+    playback: AnimationPlayback? = null,
+    onSettled: ((Int) -> Unit)? = null,
+): Value<Int>
+```
+
+### useAnimatedColor
+
+Animates a `Color` value with per-channel interpolation.
+
+```kotlin
+fun ComponentScope.useAnimatedColor(
+    targetValue: Color,
+    spec: FiniteAnimationSpec<Color> = spring(),
+    label: String = "color",
+    playback: AnimationPlayback? = null,
+    onSettled: ((Color) -> Unit)? = null,
+): Value<Color>
+```
+
+### useAnimatedDimen
+
+Animates a `Dimen` value. Dimensions are converted to pixels for animation computation.
+
+```kotlin
+fun ComponentScope.useAnimatedDimen(
+    targetValue: Dimen,
+    spec: FiniteAnimationSpec<Dimen> = spring(),
+    label: String = "dimen",
+    playback: AnimationPlayback? = null,
+    onSettled: ((Dimen) -> Unit)? = null,
+): Value<Dimen>
+```
+
+```kotlin
+val height = useAnimatedDimen(
+    targetValue = if (expanded) 200.dp else 56.dp,
+    spec = spring(stiffness = Stiffness.Low),
+)
+
+Column(style = Style.height(height))
+```
+
+### useAnimatedValue
+
+Generic hook for custom types. Use this when the built-in typed hooks don't cover your
+value type and you need to provide a custom `TypeConverter`.
+
+```kotlin
+fun <T> ComponentScope.useAnimatedValue(
+    targetValue: T,
+    typeConverter: TypeConverter<T>,
+    spec: FiniteAnimationSpec<T> = spring(),
+    label: String = "",
+    playback: AnimationPlayback? = null,
+    onSettled: ((T) -> Unit)? = null,
+): Value<T>
+```
+
+All typed hooks (`useAnimatedFloat`, `useAnimatedInt`, etc.) delegate to this internally.
+
+### Completion callbacks
+
+Pass `onSettled` to a target hook to receive its latest committed target after settlement:
+
+```kotlin
+val alpha = useAnimatedFloat(
+    targetValue = if (enabled) 1f else 0.4f,
+    onSettled = { target -> /* animation settled at target */ },
+)
+```
+
+Delivery is asynchronous, after animation invalidations, and uses the latest committed callback.
+Initial composition is silent, including the first mount after restoring tree state. A target superseded
+before delivery and an unmounted owner do not notify. Updating only the callback preserves animation progress.
+
+A no-op target change settles asynchronously without starting an animation. A positive duration or
+explicit delay is timed work even when its displayed value is constant; keyframes can also make an
+excursion between equal endpoints. A no-op does not need a deferred-start gate to open; timed work does.
+
+### Imperative animation with useAnimatable
+
+`useAnimatable` retains a component-owned handle across renders. Invoke its commands on the main
+thread from event handlers, and pass its `value` directly to a `Style` binding:
+
+```kotlin
+val alpha = useAnimatable(0.4f)
+// In an event handler:
+alpha.startAnimation(1f, tween(300.ms)) { outcome ->
+    when (outcome) {
+        AnimationEnd.Finished -> { /* reached the command target */ }
+        AnimationEnd.Interrupted -> { /* replaced by startAnimation or jumpTo */ }
+        AnimationEnd.Cancelled -> { /* stopped or unmounted */ }
+    }
+}
+// In a later event handler, publish the accepted target immediately:
+alpha.finish()
+
+Row(style = Style.alpha(alpha.value))
+```
+
+| Command | Value behavior | Outcome for an active command |
+|---------|----------------|-------------------------------|
+| `startAnimation(target, spec, onEnd)` | Animates toward the new target | `Interrupted` for the replaced command |
+| `jumpTo(target)` | Publishes the new value immediately | `Interrupted` |
+| `stop()` | Holds the current value | `Cancelled` |
+| `finish()` | Publishes the active command's target immediately | `Finished` |
+
+`onEnd` is queued, including for no-op commands. Each command retains its own callback and immutable
+outcome even if a replacement arrives before delivery. Starting another command from `onEnd` is safe.
+Owner unmount cancels active commands.
+
+### Retargeting
+
+If the target value changes while an animation is running, the current animation is
+interrupted and a new one starts from the current position. For spring animations,
+the current velocity is captured and passed to the new animation, producing smooth
+retargeting without visual discontinuities.
+
+No explicit cancellation or restart is needed — just change the state and the animation
+adapts.
+
+### Coroutine sequences
+
+Use `startAnimation` with a `chain` for a fixed sequence on one value. The optional
+`litho-coroutines-kotlin` module adds suspending `animateTo` and `snapTo` extensions, plus
+`useAnimationScope` for conditional steps, parallel work, shared playback, and cancellation:
+
+```kotlin
+import com.facebook.litho.animation.animateTo
+import com.facebook.litho.animation.snapTo
+import com.facebook.litho.animation.useAnimationScope
+
+val opacity = useAnimatable(0f)
+val position = useAnimatable(120.dp)
+val animations = useAnimationScope(playback = playback)
+
+Style.onClick {
+  animations.launchLatest {
+    opacity.snapTo(0f)
+    opacity.animateTo(1f, tween(150.ms))
+    wait(100.ms)
+    position.animateTo(0.dp, spring())
+    onShown()
+  }
+}
+```
+
+`launchLatest` cancels the previous run and returns a `Job`. Its block receives an
+`AnimationRunScope`, a `CoroutineScope` whose children share the run's ownership and playback.
+Use `launch` for parallel steps.
+
+`animateTo` waits for natural completion or `finish()`. Replacement, stop, unmount, or coroutine
+cancellation cancels the await. `snapTo` checks cancellation and sets the value immediately without
+suspending. Both extensions also work outside an animation run.
+
+#### Ownership and cancellation
+
+Cancel the returned job or call `animations.cancel()` to stop the whole run. Owned motion stops
+before cleanup finishes; `join()` waits for the body and all its children, including cleanup.
+`cancelChildren()` only cancels child coroutines; it does not cancel the run job or bypass
+`NonCancellable` work.
+
+Removing the hook cancels its run. Launching after removal returns a cancelled job. An explicit
+launch from cancellation cleanup is still a new request.
+
+Within a run, `animateTo` and `snapTo` retain ownership between steps until the run ends. A newer
+command on the same value interrupts the older await. External takeover of an owned value cancels
+its whole run and siblings. Replacement runs preserve interruption velocity. Values not reused by
+the replacement stop and retain velocity until it ends; commands on those values remain independent.
+
+Synchronous `startAnimation`, `jumpTo`, and `stop` are external controls, even inside a run. Using
+them in stale cancellation cleanup can take over a newer run. Suspending commands check cancellation
+even in `NonCancellable` cleanup and cannot change a cancelled run's replacement.
+Cancelling the run also cancels pending `wait()` and `awaitMotion()` calls inside `NonCancellable`.
+
+#### Playback and waits
+
+These members belong to `AnimationRunScope`. Run commands must execute on the main thread within
+that run's coroutine tree; they check the calling child's context.
+
+| Member | Behavior |
+|--------|----------|
+| `wait(duration)` | Waits on animation time, respecting playback pauses and duration scale. Zero returns immediately. |
+| `awaitMotion()` | Waits for system motion to be enabled and playback to permit progress. |
+| `isMotionEnabled` | Live, untracked query of whether the system duration scale is positive, independent of playback and cancellation. |
+
+Wait durations must be finite and nonnegative. With motion disabled, a positive `wait` completes
+on the next frame that playback permits. Ordinary `delay` and external awaits keep their usual
+coroutine timing and are unaffected by animation playback. Dispatch and skipped frames can introduce
+gaps between sequential awaits; use `chain` for exact leg timing.
+
+#### Waiting for motion
+
+Call `awaitMotion()` at the start of an iteration to suspend while Android's animator duration
+scale is zero or the run's playback is paused:
+
+```kotlin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+animations.launchLatest {
+  launch {
+    while (isActive) {
+      awaitMotion()
+      opacity.animateTo(1f, tween(800.ms))
+      opacity.animateTo(0.4f, tween(800.ms))
+    }
+  }
+  position.animateTo(0.dp, spring())
+}
+```
+
+`awaitMotion()` returns immediately when motion is available. Otherwise it waits without polling,
+then rechecks system motion, playback, and cancellation before returning. Cancelling its child,
+replacing the run, or unmounting the hook cancels the await.
+
+`awaitMotion()` provides no frame pacing. A loop containing only `awaitMotion()` and `snapTo()`
+can block the main thread. Use timed animation work or a positive `wait` for pacing.
+
+Repetition uses ordinary Kotlin `while`, `repeat`, `break`, and `return`. Wrap parallel iteration
+work in `coroutineScope` to wait for its children before starting the next iteration. Finite commands
+and `wait` already follow duration scale and settle when motion is disabled; add `awaitMotion`
+when that work should wait until motion is available.
+
+If a loop exits when `isMotionEnabled` becomes false, it needs an explicit relaunch to start again.
+
+## Testing Animations
+
+Use `LithoAnimationTestRule` from `com.facebook.litho.testing` when tests need
+deterministic control over animation frames and frame timestamps. The rule
+installs a test frame driver for `AnimationController` during the test and lets
+you advance animation time directly instead of waiting for real frames.
+
+```kotlin
+@get:Rule
+val animationRule = LithoAnimationTestRule { lithoTestRule.idleAndLayout() }
+```
+
+The optional `afterFrame` callback flushes work after each frame. When render, layout
+or an effect reads an animated value, the frame's update can require a layout pass.
+`LithoTestRule.idleAndLayout()` runs that pass, including for nested trees such
+as collection items; `idle()` alone drains pending Litho and main-looper work and can
+leave the update pending. Views in manual resize mode still need `measure().layout()`.
+
+```kotlin
+testView.setRoot(FadeComponent(visible = true))
+
+animationRule.advanceBy(250.ms)
+assertThat(testView.lithoView.alpha).isEqualTo(0.25f)
+assertThat(animationRule.hasScheduledFrames()).isTrue()
+
+animationRule.advanceBy(750.ms)
+assertThat(testView.lithoView.alpha).isEqualTo(1f)
+assertThat(animationRule.hasScheduledFrames()).isFalse()
+```
+
+`LithoAnimationTestRule` works with `useAnimatedValue`, typed `useAnimated*`
+hooks, `useAnimatable`, and `Style.transition {}` because they all receive
+frames through the shared `AnimationController`.
+
+| Method                     | Behavior                                                                           |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| `runNextFrame(frameDelay)` | Dispatches one frame. New duration-based animations start on this frame.           |
+| `advanceBy(duration)`      | Advances elapsed animation time by `duration`, bootstrapping scheduled animations. |
+| `advanceTo(frameTime)`     | Advances animation time to an absolute test timestamp.                             |
+| `hasScheduledFrames()`     | Reports whether a frame is scheduled, including completion delivery.               |
+
+Cancellation stops owned motion, but pending waits may schedule a final frame to deliver cancellation
+callbacks, including after unmount. If a frame is scheduled, use `runNextFrame()` to drain those
+callbacks before checking that the controller is idle.
+
+To assert a bind-only property updates within the frame, keep `afterFrame` empty
+and assert right after `runNextFrame()`.
+
+### Playback and deferred start
+
+Animations play immediately by default. Use a stable playback controller to defer work until an
+item becomes visible, and to pause it later without losing progress:
+
+```kotlin
+val playback = useAnimationPlayback(autoPlay = false)
+val alpha = useAnimatedFloat(
+    targetValue = if (visible) 1f else 0f,
+    playback = playback,
+)
+
+Style.alpha(alpha)
+    .onVisible { playback.play() }
+    .onInvisible { playback.pause() }
+```
+
+`autoPlay` sets the initial state only. `play()` starts prepared work, resumes paused work, and
+permits future runs. To play once visibility first permits it, call `play()` without pausing on
+subsequent invisibility events. Calling `play()` before work exists permits later runs too.
+
+Control and diagnostics require the main thread. `state` records desired playback and is
+observable: reading it in render, layout, an effect or a binder updates that scope on `play()` or
+`pause()`, so a Pause/Resume label needs no extra state. A controller nobody reads causes no
+renders. `isRunning` reports actual activity after a frame has started. Initial targets remain
+silent, except an initial `AnimatedVisibility` entrance with `animateInitialEnter = true`.
+Genuine no-motion target changes still settle asynchronously while paused; timed work
+and snaps to a different value wait for play or finite owner finish.
+
+Pass the same controller explicitly to value hooks, finite or infinite groups, and animated
+containers to control them together. Each mounted owner stays attached between runs. Rebinding
+uses the new controller's state and preserves play time; unmount detaches the owner. Paused
+container exits remain retained until owned work settles. `playback = null` means independent
+playback; there is no automatic inheritance. Direct `useAnimatable` remains imperative.
+
+## Animation Specs
+
+Animation specs describe *how* an animation behaves. They are lightweight, immutable
+configuration objects — think of them as recipes. The default spec for all hooks is
+`spring()`.
+
+Specs form a small hierarchy: `spring` is a `FiniteAnimationSpec` (it settles); `tween`,
+`keyframes`, and `snap` are `DurationBasedAnimationSpec`s (finite, with a known cycle duration);
+and `infiniteRepeatable` produces an `InfiniteAnimationSpec` that never settles. Target-settling
+APIs (`useAnimated*`, `useAnimationGroup`, `Style.transition`, `AnimatedVisibility`,
+`AnimatedContent`) require a `FiniteAnimationSpec`, so an infinite spec can only be used with
+[`useInfiniteAnimationGroup`](#infinite-animations).
+
+### delayed and chain
+
+Use `delayed` to wait before running any finite spec, including springs:
+
+```kotlin
+val entrance = spring<Float>().delayed(80.ms)
+```
+
+Use `chain` for absolute intermediate targets and waits. End with `animateToTarget`, which uses the
+target supplied to the animation:
+
+```kotlin
+val pulse = chain<Float> {
+  animateTo(1.2f, spring(stiffness = Stiffness.High))
+  wait(80.ms)
+  animateToTarget(tween(200.ms))
+}
+scale.startAnimation(1f, pulse)
+```
+
+A chain can move even when its initial and target values are equal. Each leg keeps its
+natural endpoint; velocity does not carry between legs. Delays and waits follow playback
+pause and system duration scale. A positive delay discards incoming velocity; zero delay
+preserves it. Delayed duration-based specs remain usable with repeat combinators.
+Repeating a delayed spec holds at the start of each forward or reverse leg. Use `keyframes`
+for repeated motion through several intermediate values.
+
+### spring
+
+Physics-based spring animation. Produces natural, interruptible motion.
+
+```kotlin
+fun <T> spring(
+    stiffness: Stiffness = Stiffness.Medium,
+    dampingRatio: DampingRatio = DampingRatio.NoBouncy,
+    visibilityThreshold: T? = null,
+): FiniteAnimationSpec<T>
+```
+
+`visibilityThreshold` controls how close the value must stay to its target for the
+spring to settle. It uses the animated value's units; for sizes, specify a threshold for
+each dimension:
+
+```kotlin
+val preciseSpring = spring<Float>(visibilityThreshold = 0.001f)
+val dimensionSpring = spring<Dimen>(visibilityThreshold = 0.4.dp)
+val sizeSpring = spring<IntSize>(visibilityThreshold = IntSize(1, 1))
+```
+
+Smaller thresholds preserve more of the spring's motion and can delay `onSettled` and
+exiting-content removal. Once settled, the value is exactly the target. Omit the threshold
+to use the default for the value type and animation; an explicit threshold overrides it.
+
+Stiffness, damping ratio, and threshold values must be finite and positive. Zero damping
+is unsupported because the spring would never settle. For fractional dimension thresholds,
+use dp or sp: pixel literals discard fractions, so `0.4.px` is zero.
+
+**Stiffness presets:**
+
+| Preset | Value | Feel |
+|--------|-------|------|
+| `Stiffness.VeryHigh` | 10,000 | Very fast, stiff |
+| `Stiffness.High` | 1,500 | Fast, snappy |
+| `Stiffness.Medium` | 200 | Balanced (default) |
+| `Stiffness.MediumLow` | 120 | Moderately loose |
+| `Stiffness.Low` | 50 | Loose, slow |
+| `Stiffness.VeryLow` | 10 | Very loose, very slow |
+
+**Damping ratio presets:**
+
+| Preset | Value | Feel |
+|--------|-------|------|
+| `DampingRatio.HighBouncy` | 0.2 | Significant overshoot and oscillation |
+| `DampingRatio.MediumBouncy` | 0.5 | Moderate overshoot |
+| `DampingRatio.LowBouncy` | 0.75 | Slight overshoot |
+| `DampingRatio.NoBouncy` | 1.0 | No overshoot (default) |
+
+```kotlin
+// Bouncy expand animation
+val scale = useAnimatedFloat(
+    targetValue = if (expanded) 1f else 0.8f,
+    spec = spring(stiffness = Stiffness.Low, dampingRatio = DampingRatio.MediumBouncy),
+)
+```
+
+### tween
+
+Duration-based animation with an easing curve.
+
+```kotlin
+fun <T> tween(
+    duration: Duration = 300.ms,
+    easing: Easing = Easing.FastOutSlowIn,
+    delay: Duration = ZERO,
+): DurationBasedAnimationSpec<T>
+```
+
+**Easing presets:**
+
+| Preset | Description |
+|--------|-------------|
+| `Easing.Linear` | Constant rate |
+| `Easing.EaseIn` | Starts slow, accelerates |
+| `Easing.EaseOut` | Starts fast, decelerates |
+| `Easing.EaseInOut` | Slow start and end |
+| `Easing.FastOutSlowIn` | Material standard curve (default) |
+| `Easing.FastOutLinearIn` | Elements leaving screen |
+| `Easing.LinearOutSlowIn` | Elements entering screen |
+
+```kotlin
+val alpha = useAnimatedFloat(
+    targetValue = if (visible) 1f else 0f,
+    spec = tween(200.ms, easing = Easing.EaseOut),
+)
+```
+
+Custom cubic bezier easing:
+
+```kotlin
+val customEasing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
+val alpha = useAnimatedFloat(0f, spec = tween(300.ms, easing = customEasing))
+```
+
+### keyframes
+
+Piecewise animation with per-segment easing. Useful for multi-step animations within a
+single value.
+
+```kotlin
+fun <T> keyframes(
+    duration: Duration,
+    block: KeyframesBuilder<T>.() -> Unit,
+): DurationBasedAnimationSpec<T>
+```
+
+```kotlin
+val scale = useAnimatedFloat(
+    targetValue = if (pressed) 0.95f else 1f,
+    spec = keyframes(300.ms) {
+        1f at 0.ms
+        0.9f at 100.ms using Easing.EaseIn
+        0.95f at 300.ms using Easing.EaseOut
+    },
+)
+```
+
+### snap
+
+Immediately jumps to the target value with no animation. Useful for testing or when you
+want an instant state change.
+
+```kotlin
+fun <T> snap(): DurationBasedAnimationSpec<T>
+```
+
+### repeatable / infiniteRepeatable
+
+Repeat a duration-based inner spec. `repeatable` returns a `FiniteAnimationSpec` (it settles after
+its iterations); `infiniteRepeatable` returns an `InfiniteAnimationSpec` that never settles and can
+only be consumed by [`useInfiniteAnimationGroup`](#infinite-animations).
+
+```kotlin
+fun <T> repeatable(
+    iterations: Int,
+    animation: DurationBasedAnimationSpec<T>,
+    repeatMode: RepeatMode = RepeatMode.Restart,
+    initialStartOffset: StartOffset = StartOffset(0),
+): FiniteAnimationSpec<T>
+
+fun <T> infiniteRepeatable(
+    animation: DurationBasedAnimationSpec<T>,
+    repeatMode: RepeatMode = RepeatMode.Restart,
+    initialStartOffset: StartOffset = StartOffset(0),
+): InfiniteAnimationSpec<T>
+```
+
+The inner `animation` must be **duration-based** (`tween`, `keyframes`, `snap`) — a cycle can only
+repeat if its length is known up front, so springs are excluded. `RepeatMode.Restart` resets to the
+start each iteration; `RepeatMode.Reverse` alternates direction. `infiniteRepeatable` rejects a
+zero-duration cycle (e.g. `snap()`). See [StartOffset](#startoffset) for `initialStartOffset`.
+
+## Infinite Animations
+
+Use `useInfiniteAnimationGroup` for continuous loops that run while a component is mounted, such as pulse
+indicators, spinners, shimmer sweeps, breathing effects, and typing dots. Infinite animations are
+separate from target-settling APIs because they never complete: they do not drive `onSettled`, enter/exit
+unmount, or `Style.transition` convergence.
+
+```kotlin
+fun ComponentScope.useInfiniteAnimationGroup(
+    shouldRun: Boolean = true,
+    label: String = "infinite",
+    playback: AnimationPlayback? = null,
+): InfiniteAnimationGroup
+```
+
+The returned `InfiniteAnimationGroup` declares child loops; each loops between an explicit `from` and
+`to`. `animateInt`, `animateColor`, `animateDimen`, and a generic `animateValue(..., typeConverter)`
+mirror `animateFloat`:
+
+```kotlin
+fun animateFloat(
+    from: Float,
+    to: Float,
+    animation: DurationBasedAnimationSpec<Float> = tween(),
+    repeatMode: RepeatMode = RepeatMode.Reverse,
+    initialStartOffset: StartOffset = StartOffset(0),
+    label: String = "float",
+): Value<Float>
+```
+
+```kotlin
+// Pulse: alpha + scale breathe together.
+val infinite = useInfiniteAnimationGroup()
+val alpha = infinite.animateFloat(from = 0.4f, to = 1f, animation = tween(700.ms))
+val scale = infinite.animateFloat(from = 0.85f, to = 1.1f, animation = tween(700.ms))
+Dot(style = Style.alpha(alpha).scale(scale))
+```
+
+```kotlin
+// Spinner: constant-rate rotation. Restart (never reverse) + Linear.
+val rotation = infinite.animateFloat(
+    from = 0f, to = 360f,
+    animation = tween(900.ms, easing = Easing.Linear),
+    repeatMode = RepeatMode.Restart,
+)
+Icon(style = Style.rotation(rotation))
+```
+
+```kotlin
+// Staggered "typing" dots: a FastForward phase offset staggers otherwise-identical loops.
+val dots = (0..2).map { i ->
+    infinite.animateFloat(
+        from = 0f, to = -14f, animation = tween(360.ms),
+        initialStartOffset = StartOffset(i * 120, StartOffsetType.FastForward),
+    )
+}
+Row { dots.forEach { y -> Dot(style = Style.translationY(y)) } }
+```
+
+### StartOffset
+
+A `StartOffset` is a one-time shift of a loop's first cycle — distinct from a tween's `delay`, which
+is baked into the spec and so repeats every cycle:
+
+- `StartOffset(ms, StartOffsetType.Delay)` — hold at `from` for `ms`, then begin the first cycle.
+- `StartOffset(ms, StartOffsetType.FastForward)` — begin immediately, already `ms` into the cycle. Because the loop is periodic this is a persistent phase shift — the natural way to stagger several otherwise-identical loops.
+
+### Stopping loops with `shouldRun`
+
+`shouldRun = false` unregisters the loops and holds their current values; flipping back to `true`
+restarts each loop from its `from` (a stop/hold + restart, not an elapsed-time resume). Wire it to
+visibility so off-screen content isn't animating:
+
+```kotlin
+val infinite = useInfiniteAnimationGroup(shouldRun = isVisible)
+```
+
+:::caution Performance
+A running infinite animation keeps a frame callback scheduled every frame for as long as it is
+mounted — even a cheap alpha pulse, and even when scrolled off-screen but still mounted. Prefer
+bind-phase properties (alpha / scale / rotation / translation); a loop that animates layout
+(width / height) re-lays-out every frame. Gate `shouldRun` on visibility for off-screen content.
+:::
+
+### When to use which
+
+| API | Use for |
+|-----|---------|
+| `useInfiniteAnimationGroup` | continuous loops (shimmer, pulse, spinner, dots) |
+| `useAnimated*` | a single value animating to a new target |
+| `useAnimationGroup` | several values retargeting together on a state change |
+| `AnimatedVisibility` / `AnimatedContent` | enter/exit and content swaps with retention |
+| `Style.transition` | diff-based mount-space changes (move / resize) |
+
+Polished, runnable demos (pulse, spinner, shimmer, staggered dots, with a pause/resume toggle built on
+`useAnimationPlayback`) live in
+`sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/animations/statebased/InfiniteAnimationDemos.kt`.
+
+## Style Properties
+
+The following `Style` extensions accept `Value<T>` for animated binding.
+
+### Layout time styles
+
+Package: `com.facebook.litho.animation`
+
+| Style | Type |
+|-------|------|
+| `Style.height(height)` | `Value<Dimen>` |
+| `Style.width(width)` | `Value<Dimen>` |
+
+### Bind time styles
+
+Package: `com.facebook.litho.animation`
+
+| Style | Type | Default (on unbind) |
+|-------|------|---------------------|
+| `Style.alpha(alpha)` | `Value<Float>` | 1f |
+| `Style.rotation(rotation)` | `Value<Float>` | 0f |
+| `Style.rotationX(rotationX)` | `Value<Float>` | 0f |
+| `Style.rotationY(rotationY)` | `Value<Float>` | 0f |
+| `Style.scale(scale)` | `Value<Float>` | 1f |
+| `Style.scaleX(scaleX)` | `Value<Float>` | 1f |
+| `Style.scaleY(scaleY)` | `Value<Float>` | 1f |
+| `Style.elevation(elevation)` | `Value<Float>` | 0f |
+| `Style.translationX(translationX)` | `Value<Float>` | 0f |
+| `Style.translationY(translationY)` | `Value<Float>` | 0f |
+| `Style.backgroundColor(backgroundColor)` | `Value<Color>` | `Color.fromInt(android.graphics.Color.TRANSPARENT)` |
+
+:::note
+These APIs are currently annotated with `@ExperimentalLithoApi`.
+:::
+
+## Coordinated Animations with useAnimationGroup
+
+When multiple properties should animate together in response to a shared state change,
+use `useAnimationGroup` instead of individual hooks. It provides:
+
+- **Directional spec selection** — choose different animation specs based on the direction
+  of a state change (e.g., bouncy spring for expand, quick tween for collapse)
+- **Coordinated completion** — `onSettled` receives the target when all slots finish
+- **Unified retargeting** — all animations retarget together when state changes mid-flight
+
+```kotlin
+fun <S> ComponentScope.useAnimationGroup(
+    targetState: S,
+    label: String = "transition",
+    playback: AnimationPlayback? = null,
+    onSettled: ((S) -> Unit)? = null,
+): AnimationGroup<S>
+```
+
+### Adding animated properties
+
+Call `animateFloat`, `animateInt`, `animateColor`, or `animateDimen` on the returned group
+to add animations:
+
+```kotlin
+val group = useAnimationGroup(expanded)
+
+val height = group.animateDimen { state -> if (state) 200.dp else 56.dp }
+val alpha = group.animateFloat { state -> if (state) 1f else 0f }
+```
+
+Each child maps the target state to a target value via the `targetValueByState` lambda.
+
+### Directional specs with Segment
+
+The `transitionSpec` parameter receives a `Segment<S>` — it knows both the initial state
+and target state, so you can choose different animations for different directions:
+
+```kotlin
+val height = group.animateDimen(
+    transitionSpec = {
+        when {
+            false.isTransitioningTo(true) ->
+                spring(stiffness = Stiffness.Low)           // expand: bouncy spring
+            true.isTransitioningTo(false) ->
+                tween(200.ms, easing = Easing.FastOutSlowIn) // collapse: quick tween
+            else -> spring()
+        }
+    },
+) { state -> if (state) 200.dp else 56.dp }
+```
+
+This works with any state type — booleans, enums, sealed classes:
+
+```kotlin
+enum class Screen { Feed, Profile, Settings }
+
+val group = useAnimationGroup(currentScreen)
+
+val offsetX = group.animateFloat(
+    transitionSpec = {
+        when {
+            Feed.isTransitioningTo(Profile) -> tween(300.ms, easing = Easing.EaseInOut)
+            Profile.isTransitioningTo(Feed) -> tween(300.ms, easing = Easing.EaseInOut)
+            else -> tween(200.ms)
+        }
+    },
+) { screen ->
+    when (screen) {
+        Feed -> 0f
+        Profile -> -1f
+        Settings -> -2f
+    }
+}
+```
+
+### Group completion and interruption
+
+Register the callback on the hook, rather than mutating the returned group:
+
+```kotlin
+val group = useAnimationGroup(
+    expanded,
+    onSettled = { target -> /* all slots settled at target */ },
+)
+```
+
+The group follows the [completion callback rules](#completion-callbacks) above. Empty groups and
+no-op slots still settle asynchronously on a target change. Slots with remaining timed work keep the
+group pending, even when their endpoints are equal.
+
+`targetState` is the render's target. Runtime settled state is internal; inside `transitionSpec`, the
+`Segment` exposes `initialState` and `targetState`. On interruption, `initialState` advances to the
+previous target so the spec describes the new leg. Use `onSettled` to observe completion.
+
+### Finishing a group
+
+Call `group.finish()` from an event or effect on the main thread to complete the latest committed
+run. Every pending slot publishes its target before observers are notified, and `onSettled` remains
+asynchronous. An older group handle still finishes the current committed run. Finish works while
+paused and preserves playback state for future targets. Repeated finish calls and initially settled
+groups do nothing. Do not call it during render.
+
+### Complete example
+
+```kotlin
+class ExpandableCard(
+    private val title: String,
+    private val content: String,
+) : KComponent() {
+    override fun ComponentScope.render(): Component {
+        val expanded = useState { false }
+        val group = useAnimationGroup(expanded.value, label = "expand")
+
+        val height = group.animateDimen(
+            label = "height",
+            transitionSpec = {
+                when {
+                    false.isTransitioningTo(true) ->
+                        spring(stiffness = Stiffness.Low, dampingRatio = DampingRatio.LowBouncy)
+                    else ->
+                        tween(250.ms, easing = Easing.FastOutSlowIn)
+                }
+            },
+        ) { state -> if (state) 200.dp else 56.dp }
+
+        val contentAlpha = group.animateFloat(
+            label = "contentAlpha",
+            transitionSpec = {
+                when {
+                    false.isTransitioningTo(true) -> tween(200.ms, easing = Easing.EaseIn)
+                    else -> tween(150.ms, easing = Easing.EaseOut)
+                }
+            },
+        ) { state -> if (state) 1f else 0f }
+
+        val chevronRotation = group.animateFloat(
+            label = "chevronRotation",
+        ) { state -> if (state) 180f else 0f }
+
+        return Column(
+            style = Style
+                .height(height)
+                .onClick { expanded.update { !it } }
+        ) {
+            child(
+                Row {
+                    child(Text(text = title))
+                    child(
+                        Image(
+                            drawable = chevronDrawable,
+                            style = Style.rotation(chevronRotation),
+                        )
+                    )
+                }
+            )
+            child(
+                Text(
+                    text = content,
+                    style = Style.alpha(contentAlpha),
+                )
+            )
+        }
+    }
+}
+```
+
+## Interruption and Retargeting
+
+The animation system handles interruption automatically. When a target changes mid-flight:
+
+1. The current animation's velocity is captured
+2. A new animation starts from the current position toward the new target
+3. The captured velocity is passed to the new animation
+
+For springs, this produces physically correct retargeting — the animation continues with
+its current momentum. For tweens, the velocity is ignored and the new tween starts fresh
+from the current position.
+
+No explicit `cancel()`, `stop()`, or `restart()` calls are needed. Simply update the
+state and the animation system handles the transition smoothly.

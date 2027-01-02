@@ -18,24 +18,30 @@ package com.facebook.litho.view
 
 import android.animation.StateListAnimator
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.SparseArray
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import androidx.annotation.ColorInt
 import androidx.annotation.FloatRange
 import androidx.annotation.IdRes
+import androidx.annotation.VisibleForTesting
 import com.facebook.kotlin.compilerplugins.dataclassgenerate.annotation.DataClassGenerate
 import com.facebook.litho.ClickEvent
 import com.facebook.litho.CommonProps
 import com.facebook.litho.Component
 import com.facebook.litho.ComponentContext
+import com.facebook.litho.ComponentHost
 import com.facebook.litho.FocusChangedEvent
 import com.facebook.litho.InterceptTouchEvent
 import com.facebook.litho.LayerType
@@ -51,12 +57,18 @@ import com.facebook.litho.binders.onBindViewWithDescription
 import com.facebook.litho.config.ComponentsConfiguration
 import com.facebook.litho.debug.DebugInfoReporter
 import com.facebook.litho.debug.getComponentStackTraceElement
+import com.facebook.litho.drawable.ComparableCircleDrawable
 import com.facebook.litho.drawable.ComparableColorDrawable
+import com.facebook.litho.drawable.ComparableGradientDrawable
+import com.facebook.litho.drawable.DrawableUtils
+import com.facebook.litho.drawable.inscribedSquare
 import com.facebook.litho.eventHandler
 import com.facebook.litho.eventHandlerWithReturn
 import com.facebook.rendercore.Dimen
-import com.facebook.rendercore.LogLevel
+import com.facebook.rendercore.ResourceResolver
+import com.facebook.rendercore.px
 import com.facebook.yoga.YogaEdge
+import kotlin.math.ceil
 
 /** Enums for [ObjectStyleItem]. */
 @PublishedApi
@@ -64,12 +76,14 @@ internal enum class ObjectField : StyleItemField {
   BACKGROUND,
   CLICKABLE,
   CLIP_CHILDREN,
+  DEFAULT_FOCUS_HIGHLIGHT_ENABLED,
   CLIP_TO_OUTLINE,
   DUPLICATE_CHILDREN_STATES,
   DUPLICATE_PARENT_STATE,
   FOCUSABLE,
   FOREGROUND,
   ON_CLICK,
+  ADDITIONAL_ON_CLICK,
   ON_FOCUS_CHANGED,
   ON_INTERCEPT_TOUCH,
   ON_LONG_CLICK,
@@ -89,6 +103,7 @@ internal enum class ObjectField : StyleItemField {
   TOOLTIP_TEXT,
   LAYER_TYPE,
   RENDER_EFFECT,
+  COMPONENT_TAG,
 }
 
 /** Enums for [FloatStyleItem]. */
@@ -101,7 +116,7 @@ internal enum class FloatField : StyleItemField {
   SCALE,
 }
 
-/** Enums for [FloatStyleItem]. */
+/** Enums for [DimenStyleItem]. */
 @PublishedApi
 internal enum class DimenField : StyleItemField {
   TOUCH_EXPANSION_START,
@@ -116,16 +131,43 @@ internal enum class DimenField : StyleItemField {
   ELEVATION,
 }
 
+/** Enums for [IntStyleItem]. */
+@PublishedApi
+internal enum class IntField : StyleItemField {
+  Z_INDEX,
+}
+
+/**
+ * Background style item that carries the background's padding, read once when the [Style] is
+ * created. The same [Drawable] instance is shared by every resolve of the owning Component, which
+ * can run concurrently on different threads, so the drawable must not be queried during resolve.
+ */
+@DataClassGenerate
+internal data class BackgroundStyleItem(
+    override val value: Drawable?,
+    private val paddingFromBackground: Rect?,
+) : StyleItem<Drawable?> {
+  override val field: ObjectField = ObjectField.BACKGROUND
+
+  override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
+    commonProps.background(value, paddingFromBackground)
+  }
+}
+
 /** Common style item for all object styles. See note on [DimenField] about this pattern. */
 @PublishedApi
 @DataClassGenerate
 internal data class ObjectStyleItem(override val field: ObjectField, override val value: Any?) :
     StyleItem<Any?> {
+  @Suppress("UNCHECKED_CAST")
   override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
     when (field) {
       ObjectField.BACKGROUND -> commonProps.background(value as Drawable?)
       ObjectField.CLICKABLE -> commonProps.clickable(value as Boolean)
       ObjectField.CLIP_CHILDREN -> commonProps.clipChildren(value as Boolean)
+      ObjectField.DEFAULT_FOCUS_HIGHLIGHT_ENABLED ->
+          // value is always a non-null Boolean here (set by Style.defaultFocusHighlightEnabled).
+          commonProps.defaultFocusHighlightEnabled(checkNotNull(value) as Boolean)
       ObjectField.CLIP_TO_OUTLINE -> commonProps.clipToOutline(value as Boolean)
       ObjectField.DUPLICATE_CHILDREN_STATES -> commonProps.duplicateChildrenStates(value as Boolean)
       ObjectField.DUPLICATE_PARENT_STATE -> commonProps.duplicateParentState(value as Boolean)
@@ -133,12 +175,17 @@ internal data class ObjectStyleItem(override val field: ObjectField, override va
       ObjectField.FOREGROUND -> commonProps.foreground(value as Drawable?)
       ObjectField.ON_FOCUS_CHANGED -> {
         val focusChangedHandler =
-            if (value != null) eventHandler(value as (FocusChangedEvent) -> Unit) else null
+            if (value != null) eventHandler(value as (FocusChangedEvent) -> Unit, null, context)
+            else null
         commonProps.focusChangeHandler(focusChangedHandler)
       }
       ObjectField.ON_CLICK -> {
-        val clickHandler = if (value != null) eventHandler(value as (ClickEvent) -> Unit) else null
+        val clickHandler =
+            if (value != null) eventHandler(value as (ClickEvent) -> Unit, null, context) else null
         commonProps.clickHandler(clickHandler)
+      }
+      ObjectField.ADDITIONAL_ON_CLICK -> {
+        (value as? ClickListenerHolder)?.let { commonProps.addClickListener(it) }
       }
       ObjectField.ON_LONG_CLICK -> {
         val longClickHandler =
@@ -154,7 +201,8 @@ internal data class ObjectStyleItem(override val field: ObjectField, override va
       }
       ObjectField.ON_TOUCH -> {
         val touchHandler =
-            if (value != null) eventHandler(value as ((TouchEvent) -> Unit)) else null
+            if (value != null) eventHandler(value as ((TouchEvent) -> Unit), null, context)
+            else null
         commonProps.touchHandler(touchHandler)
       }
       ObjectField.SELECTED -> commonProps.selected(value as Boolean)
@@ -177,6 +225,7 @@ internal data class ObjectStyleItem(override val field: ObjectField, override va
         commonProps.layerType(layerType, paint)
       }
       ObjectField.RENDER_EFFECT -> commonProps.renderEffect(value as LithoRenderEffect?)
+      ObjectField.COMPONENT_TAG -> commonProps.componentTag(value)
     }
   }
 }
@@ -221,6 +270,18 @@ internal data class DimenStyleItem(override val field: DimenField, override val 
   }
 }
 
+/** Common style item for all int styles. See note on [IntField] about this pattern. */
+@PublishedApi
+@DataClassGenerate
+internal data class IntStyleItem(override val field: IntField, override val value: Int) :
+    StyleItem<Int> {
+  override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
+    when (field) {
+      IntField.Z_INDEX -> commonProps.zIndex(value)
+    }
+  }
+}
+
 /**
  * Sets an alpha on the View this Component mounts to. Setting this property will cause the
  * Component to be represented as a View at mount time if it wasn't going to already.
@@ -234,7 +295,7 @@ fun Style.alpha(alpha: Float): Style {
 
 fun maybeLogZeroAlpha(alpha: Float) {
   if (ComponentsConfiguration.isZeroAlphaLoggingEnabled && alpha <= 0) {
-    DebugInfoReporter.report(category = "ZeroAlphaComponent", level = LogLevel.WARNING) {
+    DebugInfoReporter.report(category = "ZeroAlphaComponent") {
       val attribution = getComponentStackTraceElement()
       val component = "<cls>${attribution?.className ?: "nothing"}</cls>"
       this["isSpec"] = false
@@ -248,10 +309,16 @@ fun maybeLogZeroAlpha(alpha: Float) {
  * Sets a background on the View this Component mounts to. Setting this property will cause the
  * Component to be represented as a View at mount time if it wasn't going to already.
  *
+ * The background's padding is read once, when this Style is created, and applied as padding on
+ * every layout. Padding that depends on the drawable's later state (e.g. the layout direction of an
+ * auto-mirrored drawable, which is set at mount) is not reflected; create a new Style to pick it
+ * up.
+ *
  * See [android.view.View.setBackground]
  */
-inline fun Style.background(background: Drawable?): Style =
-    this + ObjectStyleItem(ObjectField.BACKGROUND, background)
+fun Style.background(background: Drawable?): Style {
+  return this + BackgroundStyleItem(background, background?.let(DrawableUtils::getPaddingOrNull))
+}
 
 /**
  * Sets ColorDrawable of the given color as a background on the View this Component mounts to.
@@ -260,11 +327,33 @@ inline fun Style.background(background: Drawable?): Style =
  *
  * See [android.view.View.setBackgroundColor]
  */
-inline fun Style.backgroundColor(@ColorInt backgroundColor: Int): Style =
+fun Style.backgroundColor(@ColorInt backgroundColor: Int): Style =
     this + ObjectStyleItem(ObjectField.BACKGROUND, ComparableColorDrawable.create(backgroundColor))
 
-inline fun Style.backgroundColor(@ColorInt backgroundColor: Long): Style =
+fun Style.backgroundColor(@ColorInt backgroundColor: Long): Style =
     backgroundColor(backgroundColor.toInt())
+
+/**
+ * Draws a filled background of the given [color] in the given [shape] on the View this Component
+ * mounts to, without clipping its children (for [Shape.Circle] and [Shape.RoundedRectangle]; other
+ * shapes fall back to [clip], see below).
+ *
+ * Unlike [clip] — which uses [android.view.View.setClipToOutline] and therefore also clips children
+ * — this paints a drawable shaped like [shape]. For filled rounded or circular surfaces, prefer
+ * [backgroundColor] + [clip]; use this only when children must draw outside the shape.
+ *
+ * [Shape.Circle] and [Shape.RoundedRectangle] are drawn exactly on all API levels, matching the
+ * region [clip] would use. Any other [Shape] only exposes a [ViewOutlineProvider], so it falls back
+ * to [backgroundColor] + [clip], which does clip children.
+ */
+fun Style.background(@ColorInt color: Int, shape: Shape): Style =
+    if (shape !is PaintableShape) {
+      backgroundColor(color).clip(shape)
+    } else {
+      this + BackgroundShapeStyleItem(BackgroundShapeStyleItemParams(color, shape))
+    }
+
+fun Style.background(@ColorInt color: Long, shape: Shape): Style = background(color.toInt(), shape)
 
 /**
  * Sets if the View this Component mounts to should be clickable. Setting this property will cause
@@ -272,7 +361,7 @@ inline fun Style.backgroundColor(@ColorInt backgroundColor: Long): Style =
  *
  * See [android.view.View.setClickable]
  */
-inline fun Style.clickable(isClickable: Boolean): Style =
+fun Style.clickable(isClickable: Boolean): Style =
     this + ObjectStyleItem(ObjectField.CLICKABLE, isClickable)
 
 /**
@@ -281,7 +370,7 @@ inline fun Style.clickable(isClickable: Boolean): Style =
  *
  * See [android.view.View.setClickable]
  */
-inline fun Style.enabled(isEnabled: Boolean): Style =
+fun Style.enabled(isEnabled: Boolean): Style =
     this + ObjectStyleItem(ObjectField.ENABLED, isEnabled)
 
 /**
@@ -289,8 +378,23 @@ inline fun Style.enabled(isEnabled: Boolean): Style =
  * default behavior. It only applies to direct children. Setting this property will cause the
  * Component to be represented as a View at mount time if it wasn't going to already.
  */
-inline fun Style.clipChildren(clipChildren: Boolean): Style =
+fun Style.clipChildren(clipChildren: Boolean): Style =
     this + ObjectStyleItem(ObjectField.CLIP_CHILDREN, clipChildren)
+
+/**
+ * Sets whether this View should have a default focus highlight when it gets focus but doesn't have
+ * R.attr.state_focused defined in its background. Setting this property will cause the Component to
+ * be represented as a View at mount time if it wasn't already. Only effective on API 26+ (Android
+ * O); a no-op on older API levels.
+ *
+ * See [android.view.View.setDefaultFocusHighlightEnabled]
+ */
+fun Style.defaultFocusHighlightEnabled(defaultFocusHighlightEnabled: Boolean): Style =
+    this +
+        ObjectStyleItem(
+            ObjectField.DEFAULT_FOCUS_HIGHLIGHT_ENABLED,
+            defaultFocusHighlightEnabled,
+        )
 
 /**
  * Sets whether the View's Outline should be used to clip the contents of the View. Setting this
@@ -299,7 +403,7 @@ inline fun Style.clipChildren(clipChildren: Boolean): Style =
  *
  * See [android.view.View.setClipToOutline]
  */
-inline fun Style.clipToOutline(clipToOutline: Boolean): Style =
+fun Style.clipToOutline(clipToOutline: Boolean): Style =
     this + ObjectStyleItem(ObjectField.CLIP_TO_OUTLINE, clipToOutline)
 
 /**
@@ -310,7 +414,7 @@ inline fun Style.clipToOutline(clipToOutline: Boolean): Style =
  *
  * See [android.view.ViewGroup.setAddStatesFromChildren]
  */
-inline fun Style.duplicateChildrenStates(duplicateChildrenStates: Boolean): Style =
+fun Style.duplicateChildrenStates(duplicateChildrenStates: Boolean): Style =
     this + ObjectStyleItem(ObjectField.DUPLICATE_CHILDREN_STATES, duplicateChildrenStates)
 
 /**
@@ -320,19 +424,28 @@ inline fun Style.duplicateChildrenStates(duplicateChildrenStates: Boolean): Styl
  *
  * See [android.view.View.setDuplicateParentStateEnabled]
  */
-inline fun Style.duplicateParentState(duplicateParentState: Boolean): Style =
+fun Style.duplicateParentState(duplicateParentState: Boolean): Style =
     this + ObjectStyleItem(ObjectField.DUPLICATE_PARENT_STATE, duplicateParentState)
 
 /**
  * Sets an elevation on the View this Component mounts to. Setting this property will cause the
  * Component to be represented as a View at mount time if it wasn't going to already.
  *
- * NOTE: This style will be ignored pre-API 21.
- *
  * See [android.view.View.setElevation]
  */
-inline fun Style.elevation(elevation: Dimen): Style =
+fun Style.elevation(elevation: Dimen): Style =
     this + DimenStyleItem(DimenField.ELEVATION, elevation)
+
+/**
+ * Defines the drawing order for sibling components within the same container. It only orders the
+ * drawing of the children within their immediate container. Components with higher order values are
+ * drawn on top of components with lower values. Components with the same drawing order are drawn in
+ * their natural mount order. Setting this style will wrap any non-view content in a View.
+ *
+ * @param order The zIndex index.
+ */
+internal fun Style.zIndex(order: Int): Style =
+    this + wrapInView() + IntStyleItem(IntField.Z_INDEX, order)
 
 /**
  * Setting this property will cause the Component to be focusable. Setting this property will cause
@@ -340,7 +453,7 @@ inline fun Style.elevation(elevation: Dimen): Style =
  *
  * See [android.view.View.setFocusable]
  */
-inline fun Style.focusable(isFocusable: Boolean): Style =
+fun Style.focusable(isFocusable: Boolean): Style =
     this + ObjectStyleItem(ObjectField.FOCUSABLE, isFocusable)
 
 /**
@@ -349,7 +462,7 @@ inline fun Style.focusable(isFocusable: Boolean): Style =
  *
  * See [android.view.View.setForeground]
  */
-inline fun Style.foreground(foreground: Drawable?): Style =
+fun Style.foreground(foreground: Drawable?): Style =
     this + ObjectStyleItem(ObjectField.FOREGROUND, foreground)
 
 /**
@@ -359,7 +472,7 @@ inline fun Style.foreground(foreground: Drawable?): Style =
  *
  * See [android.view.View.setForeground]
  */
-inline fun Style.foregroundColor(@ColorInt foregroundColor: Int): Style =
+fun Style.foregroundColor(@ColorInt foregroundColor: Int): Style =
     this + ObjectStyleItem(ObjectField.FOREGROUND, ComparableColorDrawable.create(foregroundColor))
 
 /**
@@ -369,7 +482,7 @@ inline fun Style.foregroundColor(@ColorInt foregroundColor: Int): Style =
  *
  * See [android.view.View.OnFocusChangeListener]
  */
-inline fun Style.onFocusedChanged(noinline action: (FocusChangedEvent) -> Unit): Style =
+fun Style.onFocusedChanged(action: (FocusChangedEvent) -> Unit): Style =
     this + ObjectStyleItem(ObjectField.ON_FOCUS_CHANGED, action)
 
 /**
@@ -379,9 +492,9 @@ inline fun Style.onFocusedChanged(noinline action: (FocusChangedEvent) -> Unit):
  *
  * See [android.view.View.OnFocusChangeListener]
  */
-inline fun Style.onFocusedChanged(
+fun Style.onFocusedChanged(
     enabled: Boolean,
-    noinline action: (FocusChangedEvent) -> Unit
+    action: (FocusChangedEvent) -> Unit,
 ): Style = this + ObjectStyleItem(ObjectField.ON_FOCUS_CHANGED, if (enabled) action else null)
 
 /**
@@ -389,23 +502,77 @@ inline fun Style.onFocusedChanged(
  * property will cause the Component to be represented as a View at mount time if it wasn't going to
  * already.
  */
-inline fun Style.onClick(noinline action: (ClickEvent) -> Unit): Style =
+// Implementation note: click handlers (both [onClick] and [additionalOnClick]) always route
+// through `CommonProps`, not the `onBindViewWithDescription` binder path. Independent binders run
+// in non-deterministic order at bind time, so the "new primary clears additionals" rule would not
+// hold reliably if binders were used.
+fun Style.onClick(action: (ClickEvent) -> Unit): Style =
     this + ObjectStyleItem(ObjectField.ON_CLICK, action)
+
+/**
+ * Adds an additional click listener identified by [key] that fires alongside any primary handler
+ * installed via [onClick] or by the underlying component's `CommonProps.clickHandler`. Multiple
+ * additional listeners with distinct keys can coexist on the same view and all fire on click in
+ * insertion order.
+ *
+ * Adding another `Style.onClick { … }` to the same style chain after this `additionalOnClick`
+ * clears all additional listeners registered before it — matching the "last `onClick` wins"
+ * semantics of plain `Style.onClick`. Note: this is about chain composition at render time, not
+ * about runtime click dispatch.
+ *
+ * [key] must be a stable `R.id` value — using the same key for two registrations on the same view
+ * throws. Namespace keys per call-site (declare them in your module's `ids.xml`).
+ *
+ * Setting this property will cause the Component to be represented as a View at mount time if it
+ * wasn't going to already.
+ */
+fun Style.additionalOnClick(@IdRes key: Int, onClick: (ClickEvent) -> Unit): Style =
+    this + ObjectStyleItem(ObjectField.ADDITIONAL_ON_CLICK, ClickListenerHolder(key, onClick))
 
 /**
  * Sets a listener that will invoke the given lambda when this Component is clicked but only if
  * [enabled] is true. If enabled, setting this property will cause the Component to be represented
  * as a View at mount time if it wasn't going to already.
  */
-inline fun Style.onClick(enabled: Boolean, noinline action: (ClickEvent) -> Unit): Style =
+fun Style.onClick(enabled: Boolean, action: (ClickEvent) -> Unit): Style =
     this + ObjectStyleItem(ObjectField.ON_CLICK, if (enabled) action else null)
+
+/**
+ * Sets a listener that will invoke the given lambda when key event is received by this Component.
+ * Setting this property will cause the Component to be represented as a View at mount time if it
+ * wasn't going to already.
+ *
+ * @param listener lambda that will be invoked when key event is received by this Component. The
+ *   lambda parameters are: the view the key has been dispatched to, the keyCode for the physical
+ *   key that was pressed event, and the KeyEvent object containing full information about the
+ *   event.
+ *
+ * See [android.view.View.OnKeyListener]
+ */
+@Suppress("NOTHING_TO_INLINE")
+inline fun Style.onKeyEvent(noinline listener: (View, Int, KeyEvent) -> Boolean): Style =
+    this +
+        Style.onBindViewWithDescription({ "on-key-event-listener" }, listener) { content ->
+          if (content is ComponentHost) {
+            content.componentKeyListener = listener
+          } else {
+            content.setOnKeyListener(listener)
+          }
+          onUnbind {
+            if (content is ComponentHost) {
+              content.componentKeyListener = null
+            } else {
+              content.setOnKeyListener(null)
+            }
+          }
+        }
 
 /**
  * Sets a listener that will invoke the given lambda when this Component is long clicked. Setting
  * this property will cause the Component to be represented as a View at mount time if it wasn't
  * going to already.
  */
-inline fun Style.onLongClick(noinline action: (LongClickEvent) -> Boolean): Style =
+fun Style.onLongClick(action: (LongClickEvent) -> Boolean): Style =
     this + ObjectStyleItem(ObjectField.ON_LONG_CLICK, action)
 
 /**
@@ -413,9 +580,9 @@ inline fun Style.onLongClick(noinline action: (LongClickEvent) -> Boolean): Styl
  * [enabled] is true. If enabled, setting this property will cause the Component to be represented
  * as a View at mount time if it wasn't going to already.
  */
-inline fun Style.onLongClick(
+fun Style.onLongClick(
     enabled: Boolean,
-    noinline action: (LongClickEvent) -> Boolean
+    action: (LongClickEvent) -> Boolean,
 ): Style = this + ObjectStyleItem(ObjectField.ON_LONG_CLICK, if (enabled) action else null)
 
 /**
@@ -423,7 +590,7 @@ inline fun Style.onLongClick(
  * property will cause the Component to be represented as a View at mount time if it wasn't going to
  * already.
  */
-inline fun Style.onTouch(noinline action: (TouchEvent) -> Boolean): Style =
+fun Style.onTouch(action: (TouchEvent) -> Boolean): Style =
     this + ObjectStyleItem(ObjectField.ON_TOUCH, action)
 
 /**
@@ -431,7 +598,7 @@ inline fun Style.onTouch(noinline action: (TouchEvent) -> Boolean): Style =
  * [enabled] is true. If enabled, setting this property will cause the Component to be represented
  * as a View at mount time if it wasn't going to already.
  */
-inline fun Style.onTouch(enabled: Boolean, noinline action: (TouchEvent) -> Boolean): Style =
+fun Style.onTouch(enabled: Boolean, action: (TouchEvent) -> Boolean): Style =
     this + ObjectStyleItem(ObjectField.ON_TOUCH, if (enabled) action else null)
 
 /**
@@ -443,7 +610,7 @@ inline fun Style.onTouch(enabled: Boolean, noinline action: (TouchEvent) -> Bool
  *
  * See [android.view.ViewGroup.onInterceptTouchEvent]
  */
-inline fun Style.onInterceptTouch(noinline action: (InterceptTouchEvent) -> Boolean): Style =
+fun Style.onInterceptTouch(action: (InterceptTouchEvent) -> Boolean): Style =
     this + ObjectStyleItem(ObjectField.ON_INTERCEPT_TOUCH, action)
 
 /**
@@ -456,21 +623,66 @@ inline fun Style.onInterceptTouch(noinline action: (InterceptTouchEvent) -> Bool
  *
  * See [android.view.ViewGroup.onInterceptTouchEvent]
  */
-inline fun Style.onInterceptTouch(
+fun Style.onInterceptTouch(
     enabled: Boolean,
-    noinline action: (InterceptTouchEvent) -> Boolean
+    action: (InterceptTouchEvent) -> Boolean,
 ): Style = this + ObjectStyleItem(ObjectField.ON_INTERCEPT_TOUCH, if (enabled) action else null)
 
 /**
  * Sets a listener that will invoke the given lambda when this Component is hovered on. If the
  * component does not render a view then the framework will render it inside a View.
  */
+@Suppress("NOTHING_TO_INLINE")
 inline fun Style.onHover(noinline handler: (View, MotionEvent) -> Boolean): Style =
     this +
         Style.onBindViewWithDescription({ "hover-handler" }, handler) { content ->
           content.setOnHoverListener(handler)
           onUnbind { content.setOnHoverListener(null) }
         }
+
+/**
+ * Sets the requested frame rate for the View this Component mounts to. Only effective on API 35+
+ * (Android 15). On older API levels, this is a no-op.
+ *
+ * The value is reset to the default frame rate category on unbind.
+ *
+ * See [android.view.View.setRequestedFrameRate]
+ */
+fun Style.requestedFrameRate(frameRate: Float): Style {
+  // Use hardcoded 35 instead of Build.VERSION_CODES.VANILLA_ICE_CREAM because some consumers
+  // (e.g., ARVR) compile against API 34 where that constant does not exist.
+  return if (Build.VERSION.SDK_INT >= 35) {
+    this +
+        Style.onBindViewWithDescription({ "requestedFrameRate" }, frameRate) { content ->
+          invokeSetRequestedFrameRate(content, frameRate)
+          onUnbind { invokeSetRequestedFrameRate(content, REQUESTED_FRAME_RATE_CATEGORY_DEFAULT) }
+        }
+  } else {
+    this
+  }
+}
+
+/**
+ * Inlined value of `View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT`, which cannot be referenced
+ * directly for the same reason [invokeSetRequestedFrameRate] uses reflection. Anything else,
+ * including 0f, leaves a recycled View holding a real frame rate vote.
+ */
+private const val REQUESTED_FRAME_RATE_CATEGORY_DEFAULT: Float = Float.NaN
+
+/**
+ * Reflection-based wrapper for View.setRequestedFrameRate (API 35+). Reflection is required because
+ * some consumers (e.g., ARVR) compile against API 34 where this method does not exist.
+ */
+@PublishedApi
+internal fun invokeSetRequestedFrameRate(view: View, frameRate: Float) {
+  try {
+    view.javaClass
+        .getMethod("setRequestedFrameRate", Float::class.javaPrimitiveType)
+        .invoke(view, frameRate)
+  } catch (_: ReflectiveOperationException) {
+    // Method unavailable on this API level; ignore.
+  }
+}
 
 /**
  * Sets the transform pivot of a View (used for scale and rotation transforms) to be centered at the
@@ -491,9 +703,9 @@ inline fun Style.onHover(noinline handler: (View, MotionEvent) -> Boolean): Styl
  * @see android.view.View.setPivotX
  * @see android.view.View.setPivotY
  */
-inline fun Style.pivotPercent(
+fun Style.pivotPercent(
     @FloatRange(0.0, 100.0) pivotXPercent: Float = 50f,
-    @FloatRange(0.0, 100.0) pivotYPercent: Float = 50f
+    @FloatRange(0.0, 100.0) pivotYPercent: Float = 50f,
 ): Style {
   check(pivotXPercent in 0f..100f && pivotYPercent in 0f..100f) {
     "Pivot values must be between 0 and 100f. Got ($pivotXPercent, $pivotYPercent)."
@@ -516,8 +728,7 @@ inline fun Style.pivotPercent(
  * @see android.view.View.setRotation
  * @see pivotPercent to set the pivot point to a percentage of the component's size
  */
-inline fun Style.rotation(rotation: Float): Style =
-    this + FloatStyleItem(FloatField.ROTATION, rotation)
+fun Style.rotation(rotation: Float): Style = this + FloatStyleItem(FloatField.ROTATION, rotation)
 
 /**
  * Sets the degree that this component is rotated around the horizontal axis through the pivot
@@ -527,7 +738,7 @@ inline fun Style.rotation(rotation: Float): Style =
  * @see android.view.View.setRotationX
  * @see pivotPercent to set the pivot point to a percentage of the component's size
  */
-inline fun Style.rotationX(rotationX: Float): Style =
+fun Style.rotationX(rotationX: Float): Style =
     this + FloatStyleItem(FloatField.ROTATION_X, rotationX)
 
 /**
@@ -538,7 +749,7 @@ inline fun Style.rotationX(rotationX: Float): Style =
  * @see android.view.View.setRotationY
  * @see pivotPercent to set the pivot point to a percentage of the component's size
  */
-inline fun Style.rotationY(rotationY: Float): Style =
+fun Style.rotationY(rotationY: Float): Style =
     this + FloatStyleItem(FloatField.ROTATION_Y, rotationY)
 
 /**
@@ -551,7 +762,7 @@ inline fun Style.rotationY(rotationY: Float): Style =
  * @see android.view.View.setScaleY
  * @see pivotPercent to set the pivot point to a percentage of the component's size
  */
-inline fun Style.scale(scale: Float): Style = this + FloatStyleItem(FloatField.SCALE, scale)
+fun Style.scale(scale: Float): Style = this + FloatStyleItem(FloatField.SCALE, scale)
 
 /**
  * Changes the selection state of this Component. Setting this property will cause the Component to
@@ -559,7 +770,7 @@ inline fun Style.scale(scale: Float): Style = this + FloatStyleItem(FloatField.S
  *
  * See [android.view.View.setSelected]
  */
-inline fun Style.selected(isSelected: Boolean): Style =
+fun Style.selected(isSelected: Boolean): Style =
     this + ObjectStyleItem(ObjectField.SELECTED, isSelected)
 
 /**
@@ -567,18 +778,15 @@ inline fun Style.selected(isSelected: Boolean): Style =
  * Component to be represented as a View at mount time if it wasn't going to already.
  *
  * See [android.view.View.setStateListAnimator]
- *
- * NOTE: This style will be ignored pre-API 21.
  */
-inline fun Style.stateListAnimator(stateListAnimator: StateListAnimator?): Style =
+fun Style.stateListAnimator(stateListAnimator: StateListAnimator?): Style =
     this + ObjectStyleItem(ObjectField.STATE_LIST_ANIMATOR, stateListAnimator)
 
 /**
  * Sets testKey on the View this Component mounts to. Setting this property will cause the Component
  * to be represented as a View at mount time if it wasn't going to already.
  */
-inline fun Style.testKey(testKey: String?): Style =
-    this + ObjectStyleItem(ObjectField.TEST_KEY, testKey)
+fun Style.testKey(testKey: String?): Style = this + ObjectStyleItem(ObjectField.TEST_KEY, testKey)
 
 /**
  * Sets Activity transition name on the View this Component mounts to. Setting this property will
@@ -586,7 +794,7 @@ inline fun Style.testKey(testKey: String?): Style =
  *
  * See [android.view.View.setTransitionName]
  */
-inline fun Style.transitionName(transitionName: String?): Style =
+fun Style.transitionName(transitionName: String?): Style =
     this + ObjectStyleItem(ObjectField.TRANSITION_NAME, transitionName)
 
 /**
@@ -597,7 +805,7 @@ inline fun Style.transitionName(transitionName: String?): Style =
  * - The Component has styles that require a View (like [background])
  * - The Component has the wrapInView style
  */
-inline fun Style.wrapInView(): Style = this + ObjectStyleItem(ObjectField.WRAP_IN_VIEW, null)
+fun Style.wrapInView(): Style = this + ObjectStyleItem(ObjectField.WRAP_IN_VIEW, null)
 
 /**
  * Adds a View tag to the [View] this [Component] mounts to. Setting this property will cause the
@@ -605,8 +813,7 @@ inline fun Style.wrapInView(): Style = this + ObjectStyleItem(ObjectField.WRAP_I
  *
  * See [android.view.View.setId]
  */
-inline fun Style.viewId(@IdRes viewId: Int): Style =
-    this + ObjectStyleItem(ObjectField.VIEW_ID, viewId)
+fun Style.viewId(@IdRes viewId: Int): Style = this + ObjectStyleItem(ObjectField.VIEW_ID, viewId)
 
 /**
  * Adds a View tag to the View this Component mounts to. Setting this property will cause the
@@ -614,8 +821,16 @@ inline fun Style.viewId(@IdRes viewId: Int): Style =
  *
  * See [android.view.View.setTag]
  */
-inline fun Style.viewTag(viewTag: Any): Style =
-    this + ObjectStyleItem(ObjectField.VIEW_TAG, viewTag)
+fun Style.viewTag(viewTag: Any?): Style = this + ObjectStyleItem(ObjectField.VIEW_TAG, viewTag)
+
+/**
+ * Sets a component-level tag on this Component, readable via [com.facebook.litho.DebugComponent]'s
+ * `componentTag` / `InspectableComponent.getComponentTag` (test / inspection tooling). Unlike
+ * [viewTag], this is not an Android `View` tag: it has no mount- or layout-time effect and does not
+ * force the Component to be represented as a View.
+ */
+fun Style.componentTag(componentTag: Any?): Style =
+    this + ObjectStyleItem(ObjectField.COMPONENT_TAG, componentTag)
 
 /**
  * Adds a set of View tags to the View this Component mounts to. Setting this property will cause
@@ -626,22 +841,34 @@ inline fun Style.viewTag(viewTag: Any): Style =
  *
  * See [android.view.View.setTag]
  */
-inline fun Style.viewTags(viewTags: SparseArray<out Any>): Style =
+fun Style.viewTags(viewTags: SparseArray<out Any>): Style =
     this + ObjectStyleItem(ObjectField.VIEW_TAGS, viewTags)
 
 /**
  * Sets a [ViewOutlineProvider] on the View this Component mounts to. Setting this property will
  * cause the Component to be represented as a View at mount time if it wasn't going to already.
  *
- * NOTE: This style will be ignored pre-API 21.
+ * Note: This only sets the outline provider. To also clip to the outline, use [clipToOutline] or
+ * prefer the [clip] function with a [Shape] parameter which handles both.
  *
  * See [android.view.View.setOutlineProvider]
  */
-inline fun Style.outlineProvider(outlineProvider: ViewOutlineProvider?): Style =
+fun Style.clip(outlineProvider: ViewOutlineProvider?): Style =
     this + ObjectStyleItem(ObjectField.OUTLINE_PROVIDER, outlineProvider)
 
+/**
+ * Sets a [ViewOutlineProvider] on the View this Component mounts to. Setting this property will
+ * cause the Component to be represented as a View at mount time if it wasn't going to already.
+ *
+ * See [android.view.View.setOutlineProvider]
+ *
+ * @deprecated Use [clip] instead for consistency with the Shape-based clipping API.
+ */
+@Deprecated("Use clip() instead", ReplaceWith("clip(outlineProvider)"))
+fun Style.outlineProvider(outlineProvider: ViewOutlineProvider?): Style = clip(outlineProvider)
+
 /** Defines touch Expansion area around the component on a per-edge basis. */
-inline fun Style.touchExpansion(
+fun Style.touchExpansion(
     all: Dimen? = null,
     horizontal: Dimen? = null,
     vertical: Dimen? = null,
@@ -671,8 +898,12 @@ enum class ShadowStyleField : StyleItemField {
 data class ShadowStyleItemParams(
     val elevation: Dimen,
     val outlineProvider: ViewOutlineProvider,
-    @ColorInt val ambientShadowColor: Int,
-    @ColorInt val spotShadowColor: Int
+    @Suppress("ANNOTATION_WILL_BE_APPLIED_ALSO_TO_PROPERTY_OR_FIELD")
+    @ColorInt
+    val ambientShadowColor: Int,
+    @Suppress("ANNOTATION_WILL_BE_APPLIED_ALSO_TO_PROPERTY_OR_FIELD")
+    @ColorInt
+    val spotShadowColor: Int,
 )
 
 @PublishedApi
@@ -680,8 +911,12 @@ data class ShadowStyleItemParams(
 internal data class ShadowStyleItem(
     val elevation: Dimen,
     val outlineProvider: ViewOutlineProvider,
-    @ColorInt val ambientShadowColor: Int,
-    @ColorInt val spotShadowColor: Int
+    @Suppress("ANNOTATION_WILL_BE_APPLIED_ALSO_TO_PROPERTY_OR_FIELD")
+    @ColorInt
+    val ambientShadowColor: Int,
+    @Suppress("ANNOTATION_WILL_BE_APPLIED_ALSO_TO_PROPERTY_OR_FIELD")
+    @ColorInt
+    val spotShadowColor: Int,
 ) : StyleItem<ShadowStyleItemParams> {
 
   override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
@@ -710,11 +945,11 @@ internal data class ShadowStyleItem(
  * - **outlineShadowColor**: Sets the color of the spotlight shadow. Ignored on < API 28 devices.
  *   See https://developer.android.com/reference/android/view/View#setOutlineSpotShadowColor(int)
  */
-inline fun Style.shadow(
+fun Style.shadow(
     elevation: Dimen,
     outlineProvider: ViewOutlineProvider = ViewOutlineProvider.BOUNDS,
     @ColorInt ambientShadowColor: Int = Color.BLACK,
-    @ColorInt spotShadowColor: Int = Color.BLACK
+    @ColorInt spotShadowColor: Int = Color.BLACK,
 ): Style = this + ShadowStyleItem(elevation, outlineProvider, ambientShadowColor, spotShadowColor)
 
 /**
@@ -724,7 +959,7 @@ inline fun Style.shadow(
  *
  * See [android.view.View.setKeyboardNavigationCluster]
  */
-inline fun Style.keyboardNavigationCluster(isKeyboardNavigationCluster: Boolean): Style =
+fun Style.keyboardNavigationCluster(isKeyboardNavigationCluster: Boolean): Style =
     this + ObjectStyleItem(ObjectField.KEYBOARD_NAVIGATION_CLUSTER, isKeyboardNavigationCluster)
 
 /**
@@ -733,6 +968,7 @@ inline fun Style.keyboardNavigationCluster(isKeyboardNavigationCluster: Boolean)
  *
  * The bounds of the content's location in the layout is passed as passed as exclusion's parameter.
  */
+@Suppress("NOTHING_TO_INLINE")
 inline fun Style.addSystemGestureExclusionZone(noinline exclusion: (bounds: Rect) -> Rect): Style {
   return this + ObjectStyleItem(ObjectField.ADD_TOUCH_EXCLUSION_ZONE, exclusion)
 }
@@ -742,7 +978,7 @@ inline fun Style.addSystemGestureExclusionZone(noinline exclusion: (bounds: Rect
  *
  * See [android.view.View.setTooltipText]
  */
-inline fun Style.tooltipText(tooltipText: String?): Style =
+fun Style.tooltipText(tooltipText: String?): Style =
     this + ObjectStyleItem(ObjectField.TOOLTIP_TEXT, tooltipText)
 
 /**
@@ -756,7 +992,7 @@ inline fun Style.tooltipText(tooltipText: String?): Style =
  *   is ignored when the layer type is [LayerType.LAYER_TYPE_NONE].
  * @see [android.view.View.setLayerType]
  */
-inline fun Style.layerType(@LayerType layerType: Int, paint: Paint? = null): Style =
+fun Style.layerType(@LayerType layerType: Int, paint: Paint? = null): Style =
     this + ObjectStyleItem(ObjectField.LAYER_TYPE, Pair(layerType, paint))
 
 /**
@@ -772,10 +1008,10 @@ inline fun Style.layerType(@LayerType layerType: Int, paint: Paint? = null): Sty
  *
  * See [android.view.View.setRenderEffect] and [RenderEffect.createBlurEffect]
  */
-inline fun Style.blur(
+fun Style.blur(
     radiusX: Float,
     radiusY: Float,
-    edgeTreatment: Shader.TileMode = Shader.TileMode.CLAMP
+    edgeTreatment: Shader.TileMode = Shader.TileMode.CLAMP,
 ): Style {
   return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
     val blurEffect =
@@ -791,3 +1027,215 @@ inline fun Style.blur(
     this
   }
 }
+
+/**
+ * Defines a shape for clipping a Component's content via [ViewOutlineProvider].
+ *
+ * Custom shapes can be created by implementing this interface.
+ */
+fun interface Shape {
+  /** Returns a [ViewOutlineProvider] that defines the clipping region for this shape. */
+  fun getOutlineProvider(context: ComponentContext): ViewOutlineProvider
+
+  companion object {
+    /** A circle inscribed within the view bounds, using `min(width, height)` as diameter. */
+    val Circle: Shape = CircleShape
+
+    /** A rounded rectangle with the specified corner radius applied to all corners. */
+    fun RoundedRectangle(cornerRadius: Dimen): Shape = RoundedRectangleShape(cornerRadius)
+
+    /**
+     * A rounded rectangle with a separate radius per corner. Start and end follow the layout
+     * direction.
+     *
+     * The clip is exact on API 33+. Before API 33 Android can only clip to a single-radius rounded
+     * rectangle, so on those versions the clip is exact only when no corner is rounded, or the
+     * rounded corners share one radius and are either all four corners or the two corners of one
+     * side (with an approximate elevation shadow). On those versions any other combination applies
+     * the smallest non-zero radius to all corners.
+     */
+    fun RoundedRectangle(
+        topStart: Dimen = 0.px,
+        topEnd: Dimen = 0.px,
+        bottomEnd: Dimen = 0.px,
+        bottomStart: Dimen = 0.px,
+    ): Shape = PerCornerRoundedRectangleShape(topStart, topEnd, bottomEnd, bottomStart)
+  }
+}
+
+/**
+ * A [Shape] that [background] can paint as well as clip to. Its background and its outline must
+ * cover the same region.
+ */
+internal interface PaintableShape : Shape {
+  fun createBackground(@ColorInt color: Int, resourceResolver: ResourceResolver): Drawable
+}
+
+internal object CircleShape : ViewOutlineProvider(), PaintableShape {
+  override fun getOutlineProvider(context: ComponentContext): ViewOutlineProvider = this
+
+  override fun getOutline(view: View, outline: Outline) {
+    val box = Rect(0, 0, view.width, view.height)
+    outline.setOval(inscribedSquare(box, box))
+  }
+
+  override fun createBackground(color: Int, resourceResolver: ResourceResolver): Drawable =
+      ComparableCircleDrawable.create(color)
+}
+
+@DataClassGenerate
+internal data class RoundedRectangleShape(val cornerRadius: Dimen) : PaintableShape {
+  override fun getOutlineProvider(context: ComponentContext): ViewOutlineProvider {
+    val cornerRadiusPx = cornerRadius.toPixels(context.resourceResolver).toFloat()
+    return RoundedRectangleOutlineProvider(cornerRadiusPx)
+  }
+
+  override fun createBackground(color: Int, resourceResolver: ResourceResolver): Drawable {
+    val cornerRadiusPx = cornerRadius.toPixels(resourceResolver).toFloat()
+    return ComparableGradientDrawable.create().apply {
+      setCornerRadius(cornerRadiusPx)
+      setColor(color)
+    }
+  }
+}
+
+internal class RoundedRectangleOutlineProvider(private val cornerRadiusPx: Float) :
+    ViewOutlineProvider() {
+  override fun getOutline(view: View, outline: Outline) {
+    outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
+  }
+}
+
+@DataClassGenerate
+internal data class PerCornerRoundedRectangleShape(
+    val topStart: Dimen,
+    val topEnd: Dimen,
+    val bottomEnd: Dimen,
+    val bottomStart: Dimen,
+) : Shape {
+  override fun getOutlineProvider(context: ComponentContext): ViewOutlineProvider {
+    val resolver = context.resourceResolver
+    return PerCornerRoundedRectangleOutlineProvider(
+        topStartPx = topStart.toPixels(resolver).toFloat(),
+        topEndPx = topEnd.toPixels(resolver).toFloat(),
+        bottomEndPx = bottomEnd.toPixels(resolver).toFloat(),
+        bottomStartPx = bottomStart.toPixels(resolver).toFloat(),
+    )
+  }
+}
+
+internal class PerCornerRoundedRectangleOutlineProvider(
+    private val topStartPx: Float,
+    private val topEndPx: Float,
+    private val bottomEndPx: Float,
+    private val bottomStartPx: Float,
+) : ViewOutlineProvider() {
+  override fun getOutline(view: View, outline: Outline) {
+    setOutline(
+        outline,
+        view.width,
+        view.height,
+        view.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+    )
+  }
+
+  @VisibleForTesting
+  internal fun setOutline(outline: Outline, width: Int, height: Int, isRtl: Boolean) {
+    val topLeft = (if (isRtl) topEndPx else topStartPx).coerceAtLeast(0f)
+    val topRight = (if (isRtl) topStartPx else topEndPx).coerceAtLeast(0f)
+    val bottomRight = (if (isRtl) bottomStartPx else bottomEndPx).coerceAtLeast(0f)
+    val bottomLeft = (if (isRtl) bottomEndPx else bottomStartPx).coerceAtLeast(0f)
+    val rounded = listOf(topLeft, topRight, bottomRight, bottomLeft).filter { it > 0f }
+    if (rounded.isEmpty()) {
+      outline.setRect(0, 0, width, height)
+      return
+    }
+    val radius = rounded.min()
+    val sameRadius = rounded.all { it == radius }
+    if (sameRadius && rounded.size == 4) {
+      outline.setRoundRect(0, 0, width, height, radius)
+      return
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val path = Path()
+      path.addRoundRect(
+          RectF(0f, 0f, width.toFloat(), height.toFloat()),
+          floatArrayOf(
+              topLeft,
+              topLeft,
+              topRight,
+              topRight,
+              bottomRight,
+              bottomRight,
+              bottomLeft,
+              bottomLeft,
+          ),
+          Path.Direction.CW,
+      )
+      outline.setPath(path)
+      return
+    }
+    // Path outlines can't clip before API 33. When only one side is rounded, a single-radius round
+    // rect extended past the opposite edge clips exactly; the elevation shadow follows the extended
+    // outline, so it is approximate.
+    val extension = ceil(radius).toInt()
+    when {
+      sameRadius && rounded.size == 2 && topLeft > 0f && topRight > 0f ->
+          outline.setRoundRect(0, 0, width, height + extension, radius)
+      sameRadius && rounded.size == 2 && bottomLeft > 0f && bottomRight > 0f ->
+          outline.setRoundRect(0, -extension, width, height, radius)
+      sameRadius && rounded.size == 2 && topLeft > 0f && bottomLeft > 0f ->
+          outline.setRoundRect(0, 0, width + extension, height, radius)
+      sameRadius && rounded.size == 2 && topRight > 0f && bottomRight > 0f ->
+          outline.setRoundRect(-extension, 0, width, height, radius)
+      else -> outline.setRoundRect(0, 0, width, height, radius)
+    }
+  }
+}
+
+enum class ClipStyleField : StyleItemField {
+  CLIP,
+}
+
+enum class BackgroundShapeStyleField : StyleItemField {
+  BACKGROUND_SHAPE,
+}
+
+@DataClassGenerate
+internal data class BackgroundShapeStyleItem(
+    override val value: BackgroundShapeStyleItemParams,
+) : StyleItem<BackgroundShapeStyleItemParams> {
+  override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
+    commonProps.background(
+        value.shape.createBackground(value.color, context.resourceResolver),
+    )
+  }
+
+  override val field: BackgroundShapeStyleField = BackgroundShapeStyleField.BACKGROUND_SHAPE
+}
+
+@DataClassGenerate
+internal data class BackgroundShapeStyleItemParams(
+    @Suppress("ANNOTATION_WILL_BE_APPLIED_ALSO_TO_PROPERTY_OR_FIELD") @ColorInt val color: Int,
+    val shape: PaintableShape,
+)
+
+@PublishedApi
+@DataClassGenerate
+internal data class ClipStyleItem(val shape: Shape) : StyleItem<Shape> {
+  override fun applyCommonProps(context: ComponentContext, commonProps: CommonProps) {
+    commonProps.outlineProvider(shape.getOutlineProvider(context))
+    commonProps.clipToOutline(true)
+  }
+
+  override val field: ClipStyleField = ClipStyleField.CLIP
+  override val value: Shape = shape
+}
+
+/**
+ * Clips the Component to the specified [Shape]. Setting this property will cause the Component to
+ * be represented as a View at mount time if it wasn't going to already.
+ *
+ * See [android.view.View.setClipToOutline]
+ */
+fun Style.clip(shape: Shape): Style = this + ClipStyleItem(shape)

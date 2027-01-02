@@ -4,6 +4,10 @@ title: Manual Measurement
 ---
 import useBaseUrl from '@docusaurus/useBaseUrl';
 
+:::tip
+To measure children and position them yourself, or to choose a child by whether it fits, use a [`Layout`](layout/custom-layout.mdx). See [Migrating to Layout](#migrating-to-layout) below.
+:::
+
 Litho relies on [Yoga](https://yogalayout.dev/docs/), a powerful layout engine that can create very complex UIs for layout calculations.  However, there are few exceptions where Yoga is not sufficient and you may need to implement your own measuring and layout logic.
 
 Litho provides a manual component measurement API for determining component sizes during layout creation, which enables Developers to implement dynamic logic based on component sizes.
@@ -23,7 +27,7 @@ Litho provides a manual component measurement API for determining component size
 
 ## Size Specs
 
-Before diving into the API, it's recommended that you familiarise yourself with how the [onMeasure](https://developer.android.com/reference/android/view/View.html#onMeasure(int,%20int)) function works in a regular Android `View`.  Also,  what a [MeasureSpec](https://developer.android.com/reference/android/view/View.MeasureSpec.html) is, since Litho uses an analogous concept called [SizeSpec](pathname:///javadoc/com/facebook/litho/SizeSpec.html).
+Before diving into the API, it's recommended that you familiarise yourself with how the [onMeasure](https://developer.android.com/reference/android/view/View.html#onMeasure(int,%20int)) function works in a regular Android `View`.  Also,  what a [MeasureSpec](https://developer.android.com/reference/android/view/View.MeasureSpec.html) is, since Litho uses an analogous concept called `SizeSpec`.
 
 Similar to the Android `MeasureSpec` equivalent, Litho's `SizeSpec` is composed of a size and a mode. The possible modes, same as for `MeasureSpec`, are: `UNSPECIFIED`, `EXACTLY`, and `AT_MOST`.
 
@@ -52,13 +56,13 @@ final int textComponentHeight = outputSize.height;
 
 ## SizeSpec Information During Layout
 
-During layout creation, the API can provide information about the `SizeSpec`s with which the component is going to be measured. To access this information, the [@OnCreateLayoutWithSizeSpec](pathname:///javadoc/com/facebook/litho/annotations/OnCreateLayoutWithSizeSpec.html) annotation needs to be used instead of `@OnCreateLayout`. The arguments of the annotated method, besides the standard `ComponentContext`, are two more integers representing the width spec and the height spec.
+During layout creation, the API can provide information about the `SizeSpec`s with which the component is going to be measured. To access this information, the `@OnCreateLayoutWithSizeSpec` annotation needs to be used instead of `@OnCreateLayout`. The arguments of the annotated method, besides the standard `ComponentContext`, are two more integers representing the width spec and the height spec.
 
 Similar to Android's `MeasureSpec`, you can resolve the exact size of a width or height spec integers by using `SizeSpec.getSize(widthSpec)`, and the mode with `SizeSpec.getMode(widthSpec)`.
 
 In the following example, a `Text` component is measured to check if the given text fits in the available space. An `Image` component is otherwise used.
 
-``` java file=sample/src/main/java/com/facebook/samples/litho/java/documentation/LongTextReplacerComponentSpec.java start=start_example end=end_example
+``` java file=sample-java/src/main/java/com/facebook/samples/litho/documentation/LongTextReplacerComponentSpec.java start=start_example end=end_example
 ```
 
 ## Kotlin Integration
@@ -67,9 +71,28 @@ Kotlin equivalent of `@OnCreateLayoutWithSizeSpec` is called `RenderWithConstrai
 
 Below, there is an example that uses `SizeConstraints` provided by `RenderWithConstraints`:
 
-``` kotlin file=sample/src/main/java/com/facebook/samples/litho/kotlin/renderwithconstraints/RenderWithConstraintsKComponent.kt start=start_renderwithconstraints_example end=end_renderwithconstraints_example
+``` kotlin file=sample-kotlin/src/main/java/com/facebook/samples/litho/kotlin/renderwithconstraints/RenderWithConstraintsKComponent.kt start=start_renderwithconstraints_example end=end_renderwithconstraints_example
 ```
 
 :::note
 In Kotlin the `SizeSpec` has been replaced with `SizeConstraints`. It's an object that provides the minimum and maximum width and height available for a Component. SizeConstraints are provided by parent Component to a child component. A child Component should define its size within those constraints.
 :::
+
+## Migrating to Layout
+
+`RenderWithConstraints` and `@OnCreateLayoutWithSizeSpec` choose content from the constraints a component is measured under. A [`Layout`](layout/custom-layout.mdx) does that too, and can also choose from its children's measured sizes.
+
+| Before | With a `Layout` |
+|---|---|
+| `RenderWithConstraints { constraints -> … }`, or `widthSpec` and `heightSpec` in `@OnCreateLayoutWithSizeSpec` | The layout function's `constraints` |
+| `SizeSpec.EXACTLY`, `AT_MOST`, `UNSPECIFIED` | `SizeConstraints` whose axis is exact (`hasExactWidth`), at most (`hasBoundedWidth && !hasExactWidth`), or unbounded (`!hasBoundedWidth`) |
+| `component.measure(…)` on a candidate | `candidate.measure(room)`, where the candidate is one of the `Layout`'s children |
+| Returning the chosen component | Placing the chosen child, and leaving the others unplaced |
+
+The guide's [`ActionBarLayout`](layout/custom-layout.mdx#1-choose-a-child-by-whether-it-fits) step is a complete example. Things that change:
+
+- Every candidate is a child of the `Layout`, declared up front, and rendered each time. One that's measured and not placed costs its render and its measurement, but is never mounted.
+- The children are part of the parent's tree, not a nested one. A child that renders nothing keeps its slot, as an empty child that measures 0 x 0.
+- The `Layout`'s own padding and border narrow the constraints its function receives.
+- Positions are yours to set: a `RenderWithConstraints` returns one component, which its parent positions, while a `Layout` places each child it keeps.
+- Hooks stay in `render`: the layout function only measures and places.

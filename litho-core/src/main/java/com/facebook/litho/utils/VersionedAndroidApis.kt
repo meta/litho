@@ -27,6 +27,14 @@ import androidx.annotation.RequiresApi
 
 object VersionedAndroidApis {
 
+  @RequiresApi(Build.VERSION_CODES.O)
+  object O {
+    @DoNotInline
+    fun setDefaultFocusHighlightEnabled(view: View, enabled: Boolean) {
+      view.defaultFocusHighlightEnabled = enabled
+    }
+  }
+
   @RequiresApi(Build.VERSION_CODES.P)
   object P {
     @DoNotInline

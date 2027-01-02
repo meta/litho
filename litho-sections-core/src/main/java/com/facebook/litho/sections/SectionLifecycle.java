@@ -25,6 +25,7 @@ import com.facebook.litho.EventDispatchInfo;
 import com.facebook.litho.EventDispatcher;
 import com.facebook.litho.EventHandler;
 import com.facebook.litho.EventTrigger;
+import com.facebook.litho.EventTriggerKey;
 import com.facebook.litho.EventTriggerTarget;
 import com.facebook.litho.EventTriggersContainer;
 import com.facebook.litho.Handle;
@@ -33,12 +34,14 @@ import com.facebook.litho.StateContainer;
 import com.facebook.litho.TreePropContainer;
 import com.facebook.litho.annotations.EventHandlerRebindMode;
 import com.facebook.litho.annotations.OnCreateTreeProp;
+import com.facebook.litho.config.ComponentsConfiguration;
 import com.facebook.litho.sections.annotations.DiffSectionSpec;
 import com.facebook.litho.sections.annotations.GroupSectionSpec;
 import com.facebook.litho.sections.annotations.OnDataBound;
 import com.facebook.litho.sections.annotations.OnDataRendered;
 import com.facebook.litho.sections.annotations.OnDiff;
 import com.facebook.litho.widget.SmoothScrollAlignmentType;
+import java.util.Objects;
 
 public abstract class SectionLifecycle implements EventDispatcher, EventTriggerTarget {
   static final String WRONG_CONTEXT_FOR_EVENT_HANDLER =
@@ -91,6 +94,7 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
 
   protected void createService(SectionContext c) {}
 
+  @SuppressWarnings({"rawtypes"}) // heterogeneous event plumbing (raw by design)
   @Nullable
   @Override
   public final Object dispatchOnEvent(EventHandler eventHandler, Object eventState) {
@@ -105,11 +109,13 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     }
   }
 
+  @SuppressWarnings({"rawtypes"}) // heterogeneous event plumbing (raw by design)
   protected @Nullable Object dispatchOnEventImpl(EventHandler eventHandler, Object eventState) {
     // Do nothing by default.
     return null;
   }
 
+  @SuppressWarnings({"rawtypes"}) // heterogeneous event plumbing (raw by design)
   @Override
   @Nullable
   public final Object acceptTriggerEvent(
@@ -125,6 +131,7 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     }
   }
 
+  @SuppressWarnings({"rawtypes"}) // heterogeneous event plumbing (raw by design)
   protected @Nullable Object acceptTriggerEventImpl(
       EventTrigger eventTrigger, Object eventState, Object[] params) {
     // Do nothing by default
@@ -211,6 +218,7 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     return null;
   }
 
+  @SuppressWarnings({"rawtypes", "unchecked"})
   protected static <E> EventHandler<E> newEventHandler(
       final Class<? extends Section> reference,
       final String className,
@@ -220,10 +228,12 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
       final EventHandlerRebindMode mode) {
     Section section;
     if (c == null || (section = c.getSectionScope()) == null) {
-      ComponentsReporter.emitMessage(
-          ComponentsReporter.LogLevel.FATAL,
-          NO_SCOPE_EVENT_HANDLER,
-          "Creating event handler without scope.");
+      if (c == null || !c.hasCollectedSectionTree()) {
+        ComponentsReporter.emitMessage(
+            ComponentsReporter.LogLevel.FATAL,
+            NO_SCOPE_EVENT_HANDLER,
+            "Creating event handler without scope.");
+      }
       return NoOpEventHandler.getNoOpEventHandler();
     } else if (reference != section.getClass()) {
       ComponentsReporter.emitMessage(
@@ -234,16 +244,12 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
                   + "Event Handlers must be created using a SectionContext from its Section.",
               className, section.getSimpleName()));
     }
-    final EventHandler eventHandler =
+    final EventHandler<E> eventHandler =
         new EventHandler<>(id, mode, new EventDispatchInfo(section, c), params);
     final ChangeSetCalculationState calculationState = c.getChangeSetCalculationState();
     if (calculationState != null && calculationState.isActive()) {
-      if (c.shouldUseNonRebindingEventHandlers()) {
-        if (mode == EventHandlerRebindMode.REBIND) {
-          calculationState.recordEventHandler(c.getGlobalKey(), eventHandler);
-        }
-      } else {
-        calculationState.recordEventHandler(c.getGlobalKey(), eventHandler);
+      if (mode == EventHandlerRebindMode.REBIND) {
+        calculationState.recordEventHandler(c.getGlobalKey().toString(), eventHandler);
       }
     }
     return eventHandler;
@@ -268,14 +274,18 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     return c.newEventTrigger(methodId, childKey, null);
   }
 
+  @SuppressWarnings({"rawtypes", "unchecked"}) // heterogeneous event plumbing (raw by design)
   @Nullable
   protected static EventTrigger getEventTrigger(SectionContext c, int id, String key) {
-    if (c.getSectionScope() == null) {
+    final Section scope = c.getSectionScope();
+    final SectionTree sectionTree = c.getSectionTree();
+    if (scope == null || (ComponentsConfiguration.weakSectionTreeHandles && sectionTree == null)) {
       return null;
     }
 
     EventTrigger trigger =
-        c.getSectionTree().getEventTrigger(c.getSectionScope().getGlobalKey() + id + key);
+        Objects.requireNonNull(sectionTree)
+            .getEventTrigger(new EventTriggerKey(scope.getGlobalKey(), id, key));
 
     if (trigger == null) {
       return null;
@@ -284,13 +294,16 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     return trigger;
   }
 
+  @SuppressWarnings({"rawtypes", "unchecked"}) // heterogeneous event plumbing (raw by design)
   @Nullable
   protected static EventTrigger getEventTrigger(SectionContext c, int id, Handle handle) {
-    if (c.getSectionScope() == null) {
+    final SectionTree sectionTree = c.getSectionTree();
+    if (c.getSectionScope() == null
+        || (ComponentsConfiguration.weakSectionTreeHandles && sectionTree == null)) {
       return null;
     }
 
-    EventTrigger trigger = c.getSectionTree().getEventTrigger(handle, id);
+    EventTrigger trigger = Objects.requireNonNull(sectionTree).getEventTrigger(handle, id);
 
     if (trigger == null) {
       return null;
@@ -311,6 +324,7 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     return previousTreeProps;
   }
 
+  @SuppressWarnings({"rawtypes"}) // heterogeneous event plumbing (raw by design)
   @Nullable
   public static EventHandler getLoadingEventHandler(SectionContext context) {
     Section scopedSection = context.getSectionScope();
@@ -328,6 +342,7 @@ public abstract class SectionLifecycle implements EventDispatcher, EventTriggerT
     return context.getTreeLoadingEventHandler();
   }
 
+  @SuppressWarnings({"unchecked"}) // heterogeneous event plumbing (raw by design)
   public static void dispatchLoadingEvent(
       SectionContext context,
       boolean isEmpty,
